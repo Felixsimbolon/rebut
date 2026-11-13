@@ -3,23 +3,18 @@ package io.github.felixsimbolon.rebut.inventory.catalog;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import com.jayway.jsonpath.JsonPath;
-import io.github.felixsimbolon.rebut.inventory.PostgresTestConfig;
+import io.github.felixsimbolon.rebut.inventory.InventoryTest;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
-import org.springframework.context.annotation.Import;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
-@SpringBootTest(properties = "inventory.sweeper.enabled=false")
-@AutoConfigureMockMvc
-@Import(PostgresTestConfig.class)
+@InventoryTest
 class CatalogApiTests {
 
     @Autowired
