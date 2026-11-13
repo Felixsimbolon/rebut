@@ -3,3 +3,9 @@ plan.md
 
 # Claude Code skills
 .claude/skills/
+
+# Build output and IDE files
+target/
+.idea/
+*.iml
+.vscode/
