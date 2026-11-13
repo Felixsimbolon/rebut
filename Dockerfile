@@ -1,0 +1,24 @@
+# syntax=docker/dockerfile:1
+# One Dockerfile for every service. docker-compose.yml picks the module with the SERVICE build arg.
+
+FROM eclipse-temurin:25-jdk AS build
+# Without unzip, mvnw fetches the .tar.gz instead, which fails the pinned SHA-256 of the .zip.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends unzip \
+    && rm -rf /var/lib/apt/lists/*
+WORKDIR /src
+COPY . .
+ARG SERVICE
+# The cache mount keeps downloaded dependencies between builds; "locked" stops parallel builds corrupting it.
+RUN --mount=type=cache,target=/root/.m2,sharing=locked \
+    ./mvnw -B -q -pl ${SERVICE} -am package -DskipTests
+
+FROM eclipse-temurin:25-jre
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends curl \
+    && rm -rf /var/lib/apt/lists/*
+RUN groupadd --system app && useradd --system --gid app app
+USER app
+ARG SERVICE
+COPY --from=build /src/${SERVICE}/target/${SERVICE}.jar /app/app.jar
+ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]
