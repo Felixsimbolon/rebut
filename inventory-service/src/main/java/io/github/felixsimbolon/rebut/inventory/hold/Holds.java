@@ -83,6 +83,77 @@ public class Holds {
         return new Hold(orderId, categoryId, quantity, HoldStatus.REJECTED, null);
     }
 
+    public enum ConfirmResult {
+        CONFIRMED,
+        /** Released or expired before the confirm arrived. The payment has to be refunded. */
+        TOO_LATE,
+        /** The hold was rejected, so there is nothing to confirm. */
+        NOT_HELD,
+        NOT_FOUND
+    }
+
+    public enum ReleaseResult {
+        /** Nothing is held for the order any more, whether by this call or an earlier one. */
+        RELEASED,
+        ALREADY_CONFIRMED,
+        NOT_FOUND
+    }
+
+    /**
+     * Turns held tickets into sold ones. The status decides, not the clock: a hold past its
+     * deadline can still be confirmed if the sweeper has not expired it yet.
+     */
+    public ConfirmResult confirm(UUID orderId) {
+        int confirmed = jdbc.sql("""
+                        UPDATE hold SET status = 'CONFIRMED', updated_at = :now
+                        WHERE order_id = :orderId AND status = 'HELD'
+                        """)
+                .param("now", utc(clock.instant()))
+                .param("orderId", orderId)
+                .update();
+        if (confirmed == 1) {
+            return ConfirmResult.CONFIRMED;
+        }
+        // Every status other than HELD is final, so this read cannot race with another change.
+        return find(orderId)
+                .map(hold -> switch (hold.status()) {
+                    case CONFIRMED -> ConfirmResult.CONFIRMED;
+                    case RELEASED, EXPIRED -> ConfirmResult.TOO_LATE;
+                    case REJECTED -> ConfirmResult.NOT_HELD;
+                    case HELD -> throw new IllegalStateException("Hold for order " + orderId + " is still HELD");
+                })
+                .orElse(ConfirmResult.NOT_FOUND);
+    }
+
+    /** Gives held tickets back on request, for example after the bank declined. */
+    public ReleaseResult release(UUID orderId) {
+        return tx.execute(status -> {
+            Optional<Hold> released = jdbc.sql("""
+                            UPDATE hold SET status = 'RELEASED', updated_at = :now
+                            WHERE order_id = :orderId AND status = 'HELD'
+                            RETURNING order_id, category_id, quantity, status, expires_at
+                            """)
+                    .param("now", utc(clock.instant()))
+                    .param("orderId", orderId)
+                    .query(Holds::mapHold)
+                    .optional();
+            if (released.isPresent()) {
+                giveBack(released.get().categoryId(), released.get().quantity());
+                return ReleaseResult.RELEASED;
+            }
+            return find(orderId)
+                    .map(hold -> hold.status() == HoldStatus.CONFIRMED ? ReleaseResult.ALREADY_CONFIRMED : ReleaseResult.RELEASED)
+                    .orElse(ReleaseResult.NOT_FOUND);
+        });
+    }
+
+    void giveBack(UUID categoryId, int quantity) {
+        jdbc.sql("UPDATE ticket_category SET available = available + :quantity WHERE id = :categoryId")
+                .param("quantity", quantity)
+                .param("categoryId", categoryId)
+                .update();
+    }
+
     public Optional<Hold> find(UUID orderId) {
         return jdbc.sql("SELECT order_id, category_id, quantity, status, expires_at FROM hold WHERE order_id = :orderId")
                 .param("orderId", orderId)
