@@ -46,10 +46,8 @@ final class Consistency {
 
         await().atMost(SETTLE_TIMEOUT).pollInterval(POLL).until(() -> {
             assertCountersAdd(categoryId, total);
-            boolean ordersSettled = Db.orderCountsByStatus(categoryId).keySet().stream().noneMatch(IN_FLIGHT::contains);
-            Set<UUID> unsettledPayments = Db.ordersWithUnsettledPayment();
-            boolean paymentsSettled = Db.orders(categoryId).stream().noneMatch(o -> unsettledPayments.contains(o.id()));
-            return ordersSettled && paymentsSettled;
+            Map<UUID, String> payments = Db.paymentStatuses();
+            return Db.orders(categoryId).stream().allMatch(order -> settled(order.status(), payments.get(order.id())));
         });
 
         Db.Counters counters = Db.counters(categoryId);
@@ -93,6 +91,25 @@ final class Consistency {
                 .mapToLong(Db.HoldRow::quantity)
                 .sum();
         return new Outcome(afterAccepted, Db.orderCountsByStatus(categoryId), granted);
+    }
+
+    /**
+     * An order can look final while its payment's result is still travelling: EXPIRED with a payment that
+     * just succeeded is on its way to a refund. So the order and its payment have to agree.
+     */
+    private static boolean settled(String order, String payment) {
+        if (IN_FLIGHT.contains(order)) {
+            return false;
+        }
+        if (payment == null) {
+            return true;
+        }
+        return switch (payment) {
+            case "CHARGING", "UNKNOWN", "REFUND_PENDING" -> false;
+            case "SUCCEEDED" -> order.equals("CONFIRMED");
+            case "REFUNDED" -> order.equals("REFUNDED");
+            default -> true;
+        };
     }
 
     /** Promise 3: money stays with the bank only for an order that got its tickets. */

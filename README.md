@@ -108,7 +108,7 @@ End-to-end scenarios against the compose stack. After each one, every order is c
 | Bank down until the deadline | `EXPIRED`, no charge at the bank. |
 | Payment succeeds after the hold expired | `REFUNDED`. |
 | Eight pay requests at once | One charge. |
-| Payment killed with SIGKILL during 40 payments | Every order settles with no money held without tickets. In the recorded run the kill came before any charge reached the bank, so all 40 ended `EXPIRED`; charges interrupted mid-call are covered by Payment's own tests. |
+| Payment killed with SIGKILL during 40 payments | Half the charges take 5 seconds at the bank, and Payment is killed once the bank has recorded at least 10. Every order settles as `CONFIRMED`, `REFUNDED` or `EXPIRED`, and the bank holds money only for the confirmed ones. |
 
 ## Inventory
 

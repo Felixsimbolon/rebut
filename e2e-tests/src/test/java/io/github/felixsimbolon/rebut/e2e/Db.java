@@ -106,16 +106,15 @@ final class Db {
         });
     }
 
-    /** Orders whose payment is still in flight: being charged, being asked about, or being refunded. */
-    static java.util.Set<UUID> ordersWithUnsettledPayment() {
-        return query("payment_db", "SELECT order_id FROM payments WHERE status IN ('CHARGING', 'UNKNOWN', 'REFUND_PENDING')",
-                rs -> {
-                    java.util.Set<UUID> ids = new java.util.HashSet<>();
-                    while (rs.next()) {
-                        ids.add(rs.getObject(1, UUID.class));
-                    }
-                    return ids;
-                });
+    /** Payment status by order id, for every order that has a payment. */
+    static Map<UUID, String> paymentStatuses() {
+        return query("payment_db", "SELECT order_id, status FROM payments", rs -> {
+            Map<UUID, String> statuses = new HashMap<>();
+            while (rs.next()) {
+                statuses.put(rs.getObject(1, UUID.class), rs.getString(2));
+            }
+            return statuses;
+        });
     }
 
     static long countOrdersByBuyerKey(String buyerId, String key) {

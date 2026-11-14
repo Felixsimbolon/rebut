@@ -6,13 +6,18 @@ import static org.awaitility.Awaitility.await;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.TreeMap;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -136,14 +141,19 @@ class PaymentTest extends E2eTest {
         Future<?> payments;
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             List<Callable<?>> requests = new ArrayList<>();
-            for (Held held : orders) {
-                requests.add(() -> Api.pay(held.orderId(), held.buyer(), "tok_ok"));
+            // Half the charges take 5 s at the bank, so some are in the middle of the call when Payment dies.
+            for (int i = 0; i < orders.size(); i++) {
+                Held held = orders.get(i);
+                String method = i % 2 == 0 ? "tok_ok" : "tok_slow";
+                requests.add(() -> Api.pay(held.orderId(), held.buyer(), method));
             }
             payments = pool.submit(() -> {
                 runAtOnce(requests);
                 return null;
             });
-            sleep(Duration.ofMillis(300));
+            // Kill only once the bank has started charging, otherwise the crash proves nothing about money.
+            await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(100))
+                    .until(() -> bankRecords(orders).size() >= 10);
             long start = System.nanoTime();
             Stack.kill("payment-service");
             sleep(Duration.ofSeconds(5));
@@ -153,12 +163,23 @@ class PaymentTest extends E2eTest {
             long downSeconds = Duration.ofNanos(System.nanoTime() - start).toSeconds();
 
             Consistency.Outcome outcome = Consistency.assertSettledAndConsistent(category.categoryId(), total, orders.size());
+            Map<String, Long> bank = bankRecords(orders).values().stream()
+                    .collect(Collectors.groupingBy(status -> status, TreeMap::new, Collectors.counting()));
+            assertThat(bank).as("charges the bank recorded for these orders").isNotEmpty();
             summary("kill payment", "orders=" + orders.size() + " downAndRecovered=" + downSeconds
-                    + "s settled=" + sorted(outcome.settled()));
+                    + "s settled=" + sorted(outcome.settled()) + " bank=" + bank);
         }
     }
 
     private record Held(UUID orderId, String buyer, Instant expiresAt) {
+    }
+
+    /** The bank's records for these orders, by order id. */
+    private static Map<String, String> bankRecords(List<Held> orders) {
+        Set<String> ids = orders.stream().map(held -> held.orderId().toString()).collect(Collectors.toSet());
+        Map<String, String> records = new HashMap<>(Api.bankCharges());
+        records.keySet().retainAll(ids);
+        return records;
     }
 
     private static Held holdTickets(Api.Category category, int quantity) {
