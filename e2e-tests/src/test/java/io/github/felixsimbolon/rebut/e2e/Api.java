@@ -40,7 +40,7 @@ final class Api {
         JsonNode event = post(Stack.INVENTORY + "/admin/events", Map.of("name", "e2e-" + UUID.randomUUID()), 201);
         UUID eventId = UUID.fromString(event.path("id").asString());
         JsonNode category = post(Stack.INVENTORY + "/admin/events/" + eventId + "/categories",
-                Map.of("name", "general", "total", total), 201);
+                Map.of("name", "general", "total", total, "price", 150_000), 201);
         return new Category(eventId, UUID.fromString(category.path("id").asString()));
     }
 

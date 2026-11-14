@@ -5,8 +5,12 @@ import static org.awaitility.Awaitility.await;
 
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.ConfirmHold;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.ReleaseHold;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.ConfirmTooLate;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldConfirmed;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
@@ -63,6 +67,7 @@ class CommandListenerTests extends HoldTestBase {
 
         TicketsHeld held = (TicketsHeld) awaitEventFor(order);
         assertThat(held.expiresAt()).isEqualTo(holds.find(order).orElseThrow().expiresAt());
+        assertThat(held.amount()).isEqualTo(2 * 150_000L);
         assertThat(available(category)).isEqualTo(8);
     }
 
@@ -124,6 +129,50 @@ class CommandListenerTests extends HoldTestBase {
     }
 
     @Test
+    void confirmIsAnsweredWithHoldConfirmed() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        holds.hold(order, category, 2);
+
+        send(new ConfirmHold(UUID.randomUUID(), order));
+
+        assertThat(awaitEventFor(order)).isInstanceOf(HoldConfirmed.class);
+        assertThat(counts(category)).isEqualTo(new Counts(8, 0, 2, 10));
+    }
+
+    @Test
+    void confirmAfterTheHoldExpiredIsAnsweredWithTooLate() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        holds.hold(order, category, 2);
+        clock.advance(Duration.ofMinutes(10));
+        sweeper.sweepAll();
+        awaitEventFor(order);
+        received.clear();
+
+        send(new ConfirmHold(UUID.randomUUID(), order));
+
+        assertThat(awaitEventFor(order)).isInstanceOf(ConfirmTooLate.class);
+        assertThat(counts(category)).isEqualTo(new Counts(10, 0, 0, 10));
+    }
+
+    @Test
+    void releaseGivesTicketsBackWithoutAnAnswer() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        holds.hold(order, category, 2);
+
+        send(new ReleaseHold(UUID.randomUUID(), order));
+
+        await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> assertThat(available(category)).isEqualTo(10));
+        assertThat(holds.find(order).orElseThrow().status()).isEqualTo(HoldStatus.RELEASED);
+        await().during(Duration.ofSeconds(1)).atMost(Duration.ofSeconds(3)).untilAsserted(() -> {
+            poll();
+            assertThat(received.stream().filter(e -> e.orderId().equals(order))).isEmpty();
+        });
+    }
+
+    @Test
     void unreadableCommandEndsUpOnTheDeadLetterTopic() {
         String garbage = "{\"type\":\"NoSuchCommand\"}";
         kafka.send(Topics.INVENTORY_COMMANDS, "not-an-order", garbage);
@@ -138,7 +187,7 @@ class CommandListenerTests extends HoldTestBase {
         }
     }
 
-    private void send(HoldTickets command) {
+    private void send(InventoryCommand command) {
         kafka.send(Topics.INVENTORY_COMMANDS, command.orderId().toString(),
                 json.writerFor(InventoryCommand.class).writeValueAsString(command));
     }

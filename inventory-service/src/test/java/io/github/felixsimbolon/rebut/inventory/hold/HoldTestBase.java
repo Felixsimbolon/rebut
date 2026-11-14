@@ -32,7 +32,7 @@ abstract class HoldTestBase {
 
     UUID category(int total) {
         UUID eventId = catalog.createEvent("Concert").id();
-        return catalog.createCategory(eventId, "CAT " + UUID.randomUUID(), total).id();
+        return catalog.createCategory(eventId, "CAT " + UUID.randomUUID(), total, 150_000).id();
     }
 
     int available(UUID categoryId) {

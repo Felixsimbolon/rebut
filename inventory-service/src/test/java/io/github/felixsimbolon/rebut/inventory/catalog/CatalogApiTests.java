@@ -32,7 +32,7 @@ class CatalogApiTests {
     void newCategoryStartsWithEveryTicketAvailable() {
         String eventId = createEvent("Concert");
 
-        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":100}"))
+        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":100,\"price\":150000}"))
                 .hasStatus(HttpStatus.CREATED);
 
         MvcTestResult categories = mvc.get().uri("/events/" + eventId + "/categories").exchange();
@@ -40,22 +40,33 @@ class CatalogApiTests {
         assertThat(categories).bodyJson().extractingPath("$[0].name").isEqualTo("CAT 1");
         assertThat(categories).bodyJson().extractingPath("$[0].total").isEqualTo(100);
         assertThat(categories).bodyJson().extractingPath("$[0].available").isEqualTo(100);
+        assertThat(categories).bodyJson().extractingPath("$[0].price").isEqualTo(150000);
     }
 
     @Test
     void categoryNeedsAtLeastOneTicket() {
         String eventId = createEvent("Concert");
 
-        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":0}"))
+        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":0,\"price\":150000}"))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void categoryNeedsAPrice() {
+        String eventId = createEvent("Concert");
+
+        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":10}"))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":10,\"price\":0}"))
                 .hasStatus(HttpStatus.BAD_REQUEST);
     }
 
     @Test
     void categoryNameIsUniqueWithinAnEvent() {
         String eventId = createEvent("Concert");
-        post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":10}");
+        post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":10,\"price\":150000}");
 
-        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":20}"))
+        assertThat(post("/admin/events/" + eventId + "/categories", "{\"name\":\"CAT 1\",\"total\":20,\"price\":150000}"))
                 .hasStatus(HttpStatus.CONFLICT);
     }
 
@@ -63,7 +74,7 @@ class CatalogApiTests {
     void unknownEventIsNotFound() {
         String unknown = UUID.randomUUID().toString();
 
-        assertThat(post("/admin/events/" + unknown + "/categories", "{\"name\":\"CAT 1\",\"total\":10}"))
+        assertThat(post("/admin/events/" + unknown + "/categories", "{\"name\":\"CAT 1\",\"total\":10,\"price\":150000}"))
                 .hasStatus(HttpStatus.NOT_FOUND);
         assertThat(mvc.get().uri("/events/" + unknown + "/categories")).hasStatus(HttpStatus.NOT_FOUND);
     }

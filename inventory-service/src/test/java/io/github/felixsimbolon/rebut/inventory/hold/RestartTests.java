@@ -27,7 +27,7 @@ class RestartTests {
             UUID category;
             try (ConfigurableApplicationContext before = start(postgres, kafka, false)) {
                 CatalogRepository catalog = before.getBean(CatalogRepository.class);
-                category = catalog.createCategory(catalog.createEvent("Concert").id(), "CAT 1", 10).id();
+                category = catalog.createCategory(catalog.createEvent("Concert").id(), "CAT 1", 10, 150_000).id();
                 Holds holds = before.getBean(Holds.class);
                 for (int i = 0; i < 5; i++) {
                     holds.hold(UUID.randomUUID(), category, 2);

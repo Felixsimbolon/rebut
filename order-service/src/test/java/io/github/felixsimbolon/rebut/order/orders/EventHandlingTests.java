@@ -21,13 +21,13 @@ class EventHandlingTests extends KafkaTestBase {
     void theSameEventDeliveredTwiceChangesTheOrderOnce() {
         UUID orderId = place("alice", "key-1", 2);
         UUID heldId = UUID.randomUUID();
-        publish(new TicketsHeld(heldId, orderId, expiresAt));
+        publish(new TicketsHeld(heldId, orderId, expiresAt, 300_000L));
         awaitStatus(orderId, OrderStatus.HELD);
 
         // Back to PENDING, so only the inbox, not the status guard, can stop the repeat.
         jdbc.sql("UPDATE orders SET status = 'PENDING', hold_expires_at = NULL WHERE id = :id")
                 .param("id", orderId).update();
-        publish(new TicketsHeld(heldId, orderId, expiresAt));
+        publish(new TicketsHeld(heldId, orderId, expiresAt, 300_000L));
         // Same key, so same partition: this is handled after the repeat.
         publish(new HoldRejected(UUID.randomUUID(), orderId, Reason.SOLD_OUT));
 
@@ -62,7 +62,7 @@ class EventHandlingTests extends KafkaTestBase {
         awaitStatus(orderId, OrderStatus.SOLD_OUT);
         UUID heldId = UUID.randomUUID();
 
-        publish(new TicketsHeld(heldId, orderId, expiresAt));
+        publish(new TicketsHeld(heldId, orderId, expiresAt, 300_000L));
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
                 assertThat(jdbc.sql("SELECT count(*) FROM inbox WHERE message_id = :id")
                         .param("id", heldId).query(Long.class).single()).isEqualTo(1L));
@@ -78,7 +78,7 @@ class EventHandlingTests extends KafkaTestBase {
 
         publish(new HoldExpired(UUID.randomUUID(), orderId));
         awaitStatus(orderId, OrderStatus.EXPIRED);
-        publish(new TicketsHeld(UUID.randomUUID(), orderId, expiresAt));
+        publish(new TicketsHeld(UUID.randomUUID(), orderId, expiresAt, 300_000L));
 
         await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
                 .untilAsserted(() -> assertThat(statusOf(orderId)).isEqualTo(OrderStatus.EXPIRED));

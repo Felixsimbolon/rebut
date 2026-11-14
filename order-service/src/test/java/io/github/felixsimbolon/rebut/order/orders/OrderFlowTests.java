@@ -48,7 +48,7 @@ class OrderFlowTests extends KafkaTestBase {
             awaitRecordFor(commands, orderId);
 
             Instant expiresAt = Instant.now().plus(10, ChronoUnit.MINUTES).truncatedTo(ChronoUnit.MICROS);
-            publish(new TicketsHeld(UUID.randomUUID(), orderId, expiresAt));
+            publish(new TicketsHeld(UUID.randomUUID(), orderId, expiresAt, 300_000L));
             awaitStatus(orderId, OrderStatus.HELD);
 
             MvcTestResult held = get(orderId, "alice");

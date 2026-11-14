@@ -2,6 +2,8 @@ package io.github.felixsimbolon.rebut.order.orders;
 
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.ConfirmTooLate;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldConfirmed;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
@@ -45,6 +47,9 @@ class InventoryEventListener {
                             orders.markFailed(rejected.orderId(), rejected.reason().name());
                 };
                 case HoldExpired expired -> orders.markExpired(expired.orderId());
+                // Payment does not exist yet, so nothing asks for a confirm.
+                case HoldConfirmed confirmed -> false;
+                case ConfirmTooLate tooLate -> false;
             };
             if (!applied) {
                 log.info("Ignored {} for order {}: the order is not in a status this event can change",
