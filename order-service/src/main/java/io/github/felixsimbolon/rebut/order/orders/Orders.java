@@ -3,6 +3,8 @@ package io.github.felixsimbolon.rebut.order.orders;
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -10,17 +12,22 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.Arrays;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.support.TransactionTemplate;
 
+/**
+ * The orders table. Every status change is one UPDATE guarded by the statuses it may start from,
+ * so a late or repeated message cannot move an order backwards.
+ */
 @Service
 public class Orders {
 
     private static final String COLUMNS =
-            "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason";
+            "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -61,7 +68,7 @@ public class Orders {
                 UUID orderId = created.get();
                 outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class,
                         new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity));
-                return new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null);
+                return new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null);
             }
 
             Order existing = jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE buyer_id = :buyerId AND idempotency_key = :key")
@@ -76,6 +83,41 @@ public class Orders {
         });
     }
 
+    /**
+     * Starts the payment of a held order. Asking again after it started returns the order as it is,
+     * so a buyer's retry never charges twice.
+     *
+     * @return empty if the buyer has no such order
+     * @throws NotPayableException if the order is not held and no payment was started
+     */
+    public Optional<Order> pay(UUID orderId, String buyerId, String paymentMethod) {
+        return tx.execute(status -> {
+            Optional<Order> found = find(orderId, buyerId);
+            if (found.isEmpty() || found.get().paymentMethod() != null) {
+                return found;
+            }
+            // A concurrent pay request waits on the row lock here, then sees PAYING and falls through.
+            int started = jdbc.sql("""
+                            UPDATE orders SET status = 'PAYING', payment_method = :method, updated_at = :now
+                            WHERE id = :id AND status = 'HELD'
+                            """)
+                    .param("method", paymentMethod)
+                    .param("now", utc(clock.instant()))
+                    .param("id", orderId)
+                    .update();
+            Order order = find(orderId, buyerId).orElseThrow();
+            if (started == 1) {
+                outbox.add(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new ChargePayment(
+                        UUID.randomUUID(), orderId, order.amount(), paymentMethod, order.holdExpiresAt()));
+                return Optional.of(order);
+            }
+            if (order.paymentMethod() != null) {
+                return Optional.of(order);
+            }
+            throw new NotPayableException(order.status());
+        });
+    }
+
     /** Only the buyer who placed the order can see it. */
     public Optional<Order> find(UUID orderId, String buyerId) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE id = :id AND buyer_id = :buyerId")
@@ -85,26 +127,26 @@ public class Orders {
                 .optional();
     }
 
-    /** Each transition below fires only from the status it expects, and returns whether it did. */
-    public boolean markHeld(UUID orderId, Instant expiresAt) {
+    Optional<Order> find(UUID orderId) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE id = :id")
+                .param("id", orderId)
+                .query(Orders::mapOrder)
+                .optional();
+    }
+
+    boolean markHeld(UUID orderId, Instant expiresAt, long amount) {
         return jdbc.sql("""
-                        UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, updated_at = :now
+                        UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
                         """)
                 .param("expiresAt", utc(expiresAt))
+                .param("amount", amount)
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
                 .update() == 1;
     }
 
-    public boolean markSoldOut(UUID orderId) {
-        return jdbc.sql("UPDATE orders SET status = 'SOLD_OUT', updated_at = :now WHERE id = :id AND status = 'PENDING'")
-                .param("now", utc(clock.instant()))
-                .param("id", orderId)
-                .update() == 1;
-    }
-
-    public boolean markFailed(UUID orderId, String reason) {
+    boolean markFailed(UUID orderId, String reason) {
         return jdbc.sql("""
                         UPDATE orders SET status = 'FAILED', failure_reason = :reason, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
@@ -115,11 +157,13 @@ public class Orders {
                 .update() == 1;
     }
 
-    /** Also from PENDING, so an expiry that overtakes its TicketsHeld cannot leave the order HELD forever. */
-    public boolean markExpired(UUID orderId) {
-        return jdbc.sql("UPDATE orders SET status = 'EXPIRED', updated_at = :now WHERE id = :id AND status IN ('PENDING', 'HELD')")
+    /** Moves the order to {@code to} only if it is in one of {@code from}. */
+    boolean transition(UUID orderId, OrderStatus to, OrderStatus... from) {
+        return jdbc.sql("UPDATE orders SET status = :to, updated_at = :now WHERE id = :id AND status IN (:from)")
+                .param("to", to.name())
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
+                .param("from", Arrays.stream(from).map(Enum::name).toList())
                 .update() == 1;
     }
 
@@ -132,7 +176,9 @@ public class Orders {
                 rs.getInt("quantity"),
                 OrderStatus.valueOf(rs.getString("status")),
                 holdExpiresAt == null ? null : holdExpiresAt.toInstant(),
-                rs.getString("failure_reason"));
+                rs.getString("failure_reason"),
+                rs.getObject("amount", Long.class),
+                rs.getString("payment_method"));
     }
 
     private static OffsetDateTime utc(Instant instant) {

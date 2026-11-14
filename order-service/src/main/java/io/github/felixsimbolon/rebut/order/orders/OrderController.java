@@ -27,7 +27,10 @@ class OrderController {
     }
 
     record OrderView(UUID orderId, OrderStatus status, UUID categoryId, int quantity,
-            Instant holdExpiresAt, String failureReason) {
+            Instant holdExpiresAt, String failureReason, Long amount) {
+    }
+
+    record Pay(@NotBlank String paymentMethod) {
     }
 
     private final Orders orders;
@@ -63,6 +66,21 @@ class OrderController {
         Order order = orders.find(orderId, buyerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + orderId + " not found"));
         return new OrderView(order.id(), order.status(), order.categoryId(), order.quantity(),
-                order.holdExpiresAt(), order.failureReason());
+                order.holdExpiresAt(), order.failureReason(), order.amount());
+    }
+
+    @PostMapping("/orders/{orderId}/pay")
+    ResponseEntity<Accepted> pay(@PathVariable UUID orderId, @RequestHeader("X-Buyer-Id") @NotBlank String buyerId,
+            @Valid @RequestBody Pay request) {
+        Order order;
+        try {
+            order = orders.pay(orderId, buyerId, request.paymentMethod())
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + orderId + " not found"));
+        } catch (NotPayableException e) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, e.getMessage());
+        }
+        return ResponseEntity.accepted()
+                .location(URI.create("/orders/" + order.id()))
+                .body(new Accepted(order.id(), order.status()));
     }
 }
