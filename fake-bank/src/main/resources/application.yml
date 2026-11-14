@@ -4,6 +4,9 @@ spring:
   threads:
     virtual:
       enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
 
 server:
   port: 8090
@@ -13,3 +16,8 @@ management:
     web:
       exposure:
         include: health
+
+# How long the slow and no-reply tokens keep the caller waiting.
+fake-bank:
+  slow-delay: 5s
+  no-reply-hold: 60s
