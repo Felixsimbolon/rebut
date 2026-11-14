@@ -13,6 +13,7 @@ import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -88,9 +89,10 @@ public class BankClient {
     }
 
     public ChargeResult charge(UUID orderId, long amount, String paymentMethod) {
+        AtomicBoolean sent = new AtomicBoolean();
         try {
             String body = json.writeValueAsString(new ChargeRequest(orderId.toString(), amount, paymentMethod));
-            Reply reply = call(request("/charges").header("Content-Type", "application/json")
+            Reply reply = call(sent, request("/charges").header("Content-Type", "application/json")
                     .POST(BodyPublishers.ofString(body)).build());
             return switch (reply.status()) {
                 case 201 -> ChargeResult.CHARGED;
@@ -107,7 +109,8 @@ public class BankClient {
                 }
             };
         } catch (CallNotPermittedException e) {
-            return ChargeResult.CIRCUIT_OPEN;
+            // The breaker can open between two attempts of one charge; then an earlier attempt did reach the bank.
+            return sent.get() ? ChargeResult.UNKNOWN : ChargeResult.CIRCUIT_OPEN;
         } catch (BankCallFailed e) {
             log.warn("Charge of order {} got no usable answer: {}", orderId, e.getMessage());
             return ChargeResult.UNKNOWN;
@@ -116,7 +119,7 @@ public class BankClient {
 
     public LookupResult lookup(UUID orderId) {
         try {
-            Reply reply = call(request("/charges/" + orderId).GET().build());
+            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId).GET().build());
             return switch (reply.status()) {
                 case 404 -> LookupResult.NEVER_RECEIVED;
                 case 200 -> switch (statusOf(reply)) {
@@ -134,7 +137,7 @@ public class BankClient {
 
     public RefundResult refund(UUID orderId) {
         try {
-            Reply reply = call(request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
+            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
             if (reply.status() == 200 && "REFUNDED".equals(statusOf(reply))) {
                 return RefundResult.REFUNDED;
             }
@@ -150,8 +153,11 @@ public class BankClient {
     }
 
     /** Retry on the outside, so every attempt goes through the circuit breaker and is counted by it. */
-    private Reply call(HttpRequest request) {
-        Supplier<Reply> guarded = CircuitBreaker.decorateSupplier(circuitBreaker, () -> send(request));
+    private Reply call(AtomicBoolean sent, HttpRequest request) {
+        Supplier<Reply> guarded = CircuitBreaker.decorateSupplier(circuitBreaker, () -> {
+            sent.set(true);
+            return send(request);
+        });
         return Retry.decorateSupplier(retry, guarded).get();
     }
 
