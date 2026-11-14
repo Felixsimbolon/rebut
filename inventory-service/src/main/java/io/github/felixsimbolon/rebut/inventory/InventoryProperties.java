@@ -1,0 +1,19 @@
+package io.github.felixsimbolon.rebut.inventory;
+
+import java.time.Duration;
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+/** Placeholder defaults until the stage 5 load test gives real numbers. */
+@ConfigurationProperties("inventory")
+public record InventoryProperties(
+        @DefaultValue("4") int maxTicketsPerOrder,
+        @DefaultValue("10m") Duration holdDuration,
+        @DefaultValue Sweeper sweeper) {
+
+    public record Sweeper(
+            @DefaultValue("true") boolean enabled,
+            @DefaultValue("1s") Duration interval,
+            @DefaultValue("500") int batchSize) {
+    }
+}

@@ -6,6 +6,9 @@ spring:
   threads:
     virtual:
       enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
   datasource:
     url: jdbc:postgresql://localhost:5432/inventory_db
     username: inventory_user
@@ -22,3 +25,12 @@ management:
   endpoint:
     health:
       show-components: always
+
+# Placeholder values, see InventoryProperties.
+inventory:
+  max-tickets-per-order: 4
+  hold-duration: 10m
+  sweeper:
+    enabled: true
+    interval: 1s
+    batch-size: 500
