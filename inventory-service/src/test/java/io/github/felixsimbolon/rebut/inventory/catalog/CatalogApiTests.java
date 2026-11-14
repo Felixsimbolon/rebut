@@ -25,7 +25,7 @@ class CatalogApiTests {
 
     @BeforeEach
     void emptyDatabase() {
-        jdbc.sql("TRUNCATE hold, ticket_category, event").update();
+        jdbc.sql("TRUNCATE hold, ticket_category, event, outbox, inbox").update();
     }
 
     @Test

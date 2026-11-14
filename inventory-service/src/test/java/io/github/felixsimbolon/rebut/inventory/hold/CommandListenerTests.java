@@ -1,0 +1,163 @@
+package io.github.felixsimbolon.rebut.inventory.hold;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.awaitility.Awaitility.await;
+
+import io.github.felixsimbolon.rebut.contracts.Topics;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.kafka.core.ConsumerFactory;
+import org.springframework.kafka.core.KafkaTemplate;
+import tools.jackson.databind.json.JsonMapper;
+
+/** Commands go in through Kafka and replies come out through Kafka, as Order will see them. */
+class CommandListenerTests extends HoldTestBase {
+
+    @Autowired
+    KafkaTemplate<String, String> kafka;
+
+    @Autowired
+    ConsumerFactory<String, String> consumerFactory;
+
+    @Autowired
+    JsonMapper json;
+
+    @Autowired
+    HoldSweeper sweeper;
+
+    Consumer<String, String> events;
+    final List<InventoryEvent> received = new ArrayList<>();
+
+    @BeforeEach
+    void listenToEvents() {
+        events = consumerFactory.createConsumer("test-" + UUID.randomUUID(), null);
+        events.subscribe(List.of(Topics.INVENTORY_EVENTS));
+    }
+
+    @AfterEach
+    void stopListening() {
+        events.close();
+    }
+
+    @Test
+    void holdCommandIsAnsweredWithTicketsHeld() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+
+        send(new HoldTickets(UUID.randomUUID(), order, category, 2));
+
+        TicketsHeld held = (TicketsHeld) awaitEventFor(order);
+        assertThat(held.expiresAt()).isEqualTo(holds.find(order).orElseThrow().expiresAt());
+        assertThat(available(category)).isEqualTo(8);
+    }
+
+    @Test
+    void theSameCommandDeliveredTwiceIsHandledOnce() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        HoldTickets command = new HoldTickets(UUID.randomUUID(), order, category, 2);
+
+        send(command);
+        send(command);
+        awaitEventFor(order);
+
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(5)).untilAsserted(() -> {
+            poll();
+            assertThat(received.stream().filter(e -> e.orderId().equals(order))).hasSize(1);
+        });
+        assertThat(available(category)).isEqualTo(8);
+        assertThat(inboxSize()).isEqualTo(1);
+    }
+
+    @Test
+    void notEnoughTicketsIsAnsweredWithSoldOut() {
+        UUID category = category(1);
+        UUID order = UUID.randomUUID();
+
+        send(new HoldTickets(UUID.randomUUID(), order, category, 2));
+
+        assertThat(awaitEventFor(order)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.SOLD_OUT));
+    }
+
+    @Test
+    void unknownCategoryAndBadQuantityAreRejectedWithoutTouchingStock() {
+        UUID category = category(10);
+        UUID unknownCategoryOrder = UUID.randomUUID();
+        UUID badQuantityOrder = UUID.randomUUID();
+
+        send(new HoldTickets(UUID.randomUUID(), unknownCategoryOrder, UUID.randomUUID(), 1));
+        send(new HoldTickets(UUID.randomUUID(), badQuantityOrder, category, 9));
+
+        assertThat(awaitEventFor(unknownCategoryOrder)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.UNKNOWN_CATEGORY));
+        assertThat(awaitEventFor(badQuantityOrder)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.INVALID_QUANTITY));
+        assertThat(available(category)).isEqualTo(10);
+    }
+
+    @Test
+    void sweeperAnnouncesEachExpiredHold() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        holds.hold(order, category, 2);
+        clock.advance(Duration.ofMinutes(10));
+
+        sweeper.sweepAll();
+
+        assertThat(awaitEventFor(order)).isInstanceOf(HoldExpired.class);
+    }
+
+    @Test
+    void unreadableCommandEndsUpOnTheDeadLetterTopic() {
+        String garbage = "{\"type\":\"NoSuchCommand\"}";
+        kafka.send(Topics.INVENTORY_COMMANDS, "not-an-order", garbage);
+
+        try (Consumer<String, String> deadLetters = consumerFactory.createConsumer("test-" + UUID.randomUUID(), null)) {
+            deadLetters.subscribe(List.of(Topics.INVENTORY_COMMANDS + ".dlt"));
+            List<String> parked = new ArrayList<>();
+            await().atMost(Duration.ofSeconds(20)).untilAsserted(() -> {
+                deadLetters.poll(Duration.ofMillis(200)).forEach(r -> parked.add(r.value()));
+                assertThat(parked).contains(garbage);
+            });
+        }
+    }
+
+    private void send(HoldTickets command) {
+        kafka.send(Topics.INVENTORY_COMMANDS, command.orderId().toString(),
+                json.writerFor(InventoryCommand.class).writeValueAsString(command));
+    }
+
+    private InventoryEvent awaitEventFor(UUID orderId) {
+        await().atMost(Duration.ofSeconds(20)).until(() -> {
+            poll();
+            return received.stream().anyMatch(e -> e.orderId().equals(orderId));
+        });
+        return received.stream().filter(e -> e.orderId().equals(orderId)).findFirst().orElseThrow();
+    }
+
+    private void poll() {
+        for (ConsumerRecord<String, String> record : events.poll(Duration.ofMillis(200))) {
+            received.add(json.readValue(record.value(), InventoryEvent.class));
+        }
+    }
+
+    private int inboxSize() {
+        return jdbc.sql("SELECT count(*) FROM inbox").query(Integer.class).single();
+    }
+}

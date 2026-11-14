@@ -26,7 +26,7 @@ abstract class HoldTestBase {
 
     @BeforeEach
     void resetDatabaseAndClock() {
-        jdbc.sql("TRUNCATE hold, ticket_category, event").update();
+        jdbc.sql("TRUNCATE hold, ticket_category, event, outbox, inbox").update();
         clock.set(TestClockConfig.START);
     }
 

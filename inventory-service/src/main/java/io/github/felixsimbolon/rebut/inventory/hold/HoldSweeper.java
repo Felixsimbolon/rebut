@@ -1,6 +1,10 @@
 package io.github.felixsimbolon.rebut.inventory.hold;
 
+import io.github.felixsimbolon.rebut.contracts.Topics;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.inventory.InventoryProperties;
+import io.github.felixsimbolon.rebut.messaging.Outbox;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -18,20 +22,23 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class HoldSweeper {
 
-    private record Expired(UUID categoryId, int quantity) {
+    private record Expired(UUID orderId, UUID categoryId, int quantity) {
     }
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Holds holds;
+    private final Outbox outbox;
     private final int batchSize;
 
-    public HoldSweeper(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Holds holds, InventoryProperties properties) {
+    public HoldSweeper(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Holds holds, Outbox outbox,
+            InventoryProperties properties) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.holds = holds;
+        this.outbox = outbox;
         this.batchSize = properties.sweeper().batchSize();
     }
 
@@ -60,17 +67,24 @@ public class HoldSweeper {
                             )
                             UPDATE hold h SET status = 'EXPIRED', updated_at = :now
                             FROM due WHERE h.id = due.id
-                            RETURNING h.category_id, h.quantity
+                            RETURNING h.order_id, h.category_id, h.quantity
                             """)
                     .param("now", Holds.utc(now))
                     .param("batchSize", batchSize)
-                    .query((rs, row) -> new Expired(rs.getObject("category_id", UUID.class), rs.getInt("quantity")))
+                    .query((rs, row) -> new Expired(
+                            rs.getObject("order_id", UUID.class),
+                            rs.getObject("category_id", UUID.class),
+                            rs.getInt("quantity")))
                     .list();
 
             // One update per category, in id order so two sweepers never wait on each other in a cycle.
             Map<UUID, Integer> perCategory = new TreeMap<>();
             expired.forEach(e -> perCategory.merge(e.categoryId(), e.quantity(), Integer::sum));
             perCategory.forEach(holds::giveBack);
+
+            for (Expired e : expired) {
+                outbox.add(Topics.INVENTORY_EVENTS, InventoryEvent.class, new HoldExpired(UUID.randomUUID(), e.orderId()));
+            }
             return expired.size();
         });
     }
