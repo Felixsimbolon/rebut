@@ -63,9 +63,9 @@ class PurchaseFlow {
             };
             // Not from CONFIRMING: the confirm is already on its way and Inventory decides.
             // From PENDING too, so an expiry that overtakes its TicketsHeld cannot leave the order HELD forever.
-            case HoldExpired expired -> orders.transition(id, EXPIRED, PENDING, HELD, PAYING, PAYMENT_CHECKING);
-            case HoldConfirmed confirmed -> orders.transition(id, CONFIRMED, CONFIRMING);
-            case ConfirmTooLate tooLate -> orders.transition(id, REFUND_PENDING, CONFIRMING, EXPIRED)
+            case HoldExpired _ -> orders.transition(id, EXPIRED, PENDING, HELD, PAYING, PAYMENT_CHECKING);
+            case HoldConfirmed _ -> orders.transition(id, CONFIRMED, CONFIRMING);
+            case ConfirmTooLate _ -> orders.transition(id, REFUND_PENDING, CONFIRMING, EXPIRED)
                     && send(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new RefundPayment(UUID.randomUUID(), id));
         };
         logIfIgnored(event, applied);
@@ -74,15 +74,15 @@ class PurchaseFlow {
     void on(PaymentEvent event) {
         UUID id = event.orderId();
         boolean applied = switch (event) {
-            case PaymentSucceeded succeeded -> paymentSucceeded(id);
-            case PaymentUnknown unknown -> orders.transition(id, PAYMENT_CHECKING, PAYING);
+            case PaymentSucceeded _ -> paymentSucceeded(id);
+            case PaymentUnknown _ -> orders.transition(id, PAYMENT_CHECKING, PAYING);
             case PaymentFailed failed -> switch (failed.reason()) {
                 case DECLINED, BANK_UNAVAILABLE -> orders.transition(id, PAYMENT_FAILED, PAYING, PAYMENT_CHECKING)
                         && send(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ReleaseHold(UUID.randomUUID(), id));
                 case TOO_LATE -> orders.transition(id, EXPIRED, PAYING, PAYMENT_CHECKING)
                         && send(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ReleaseHold(UUID.randomUUID(), id));
             };
-            case PaymentRefunded refunded -> orders.transition(id, REFUNDED, REFUND_PENDING);
+            case PaymentRefunded _ -> orders.transition(id, REFUNDED, REFUND_PENDING);
         };
         logIfIgnored(event, applied);
     }
