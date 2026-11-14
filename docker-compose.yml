@@ -70,7 +70,9 @@ services:
       - "5672:5672"
       - "15672:15672"
     healthcheck:
-      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      # Not rabbitmq-diagnostics: it runs as root and, if it runs before the broker has booted,
+      # creates the Erlang cookie owned by root, which the broker then cannot read.
+      test: ["CMD", "bash", "-c", "echo > /dev/tcp/localhost/5672"]
       interval: 10s
       timeout: 10s
       retries: 10
