@@ -17,6 +17,8 @@ final class Stack {
 
     static final String INVENTORY = "http://localhost:8081";
     static final String ORDER = "http://localhost:8082";
+    static final String PAYMENT = "http://localhost:8083";
+    static final String BANK = "http://localhost:8090";
 
     // Surefire runs with the module directory as working directory, and the compose files sit one level up.
     private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent();

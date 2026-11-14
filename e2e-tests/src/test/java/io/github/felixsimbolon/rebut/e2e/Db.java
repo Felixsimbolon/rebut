@@ -106,6 +106,18 @@ final class Db {
         });
     }
 
+    /** Orders whose payment is still in flight: being charged, being asked about, or being refunded. */
+    static java.util.Set<UUID> ordersWithUnsettledPayment() {
+        return query("payment_db", "SELECT order_id FROM payments WHERE status IN ('CHARGING', 'UNKNOWN', 'REFUND_PENDING')",
+                rs -> {
+                    java.util.Set<UUID> ids = new java.util.HashSet<>();
+                    while (rs.next()) {
+                        ids.add(rs.getObject(1, UUID.class));
+                    }
+                    return ids;
+                });
+    }
+
     static long countOrdersByBuyerKey(String buyerId, String key) {
         return count("order_db", "SELECT count(*) FROM orders WHERE buyer_id = ? AND idempotency_key = ?", buyerId, key);
     }

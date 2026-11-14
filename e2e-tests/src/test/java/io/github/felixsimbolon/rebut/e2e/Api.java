@@ -84,6 +84,56 @@ final class Api {
         }
     }
 
+    /** Asks to pay, retrying the same request while the Order service is unreachable. */
+    static JsonNode pay(UUID orderId, String buyerId, String paymentMethod) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(Stack.ORDER + "/orders/" + orderId + "/pay"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-Buyer-Id", buyerId)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("paymentMethod", paymentMethod))))
+                .build();
+        Instant giveUp = Instant.now().plus(PLACE_ORDER_DEADLINE);
+        while (true) {
+            try {
+                HttpResponse<String> response = HTTP.send(request, HttpResponse.BodyHandlers.ofString());
+                if (response.statusCode() == 202) {
+                    return JSON.readTree(response.body());
+                }
+                if (response.statusCode() < 500) {
+                    throw new AssertionError("POST /orders/" + orderId + "/pay answered " + response.statusCode()
+                            + ": " + response.body());
+                }
+            } catch (IOException e) {
+                // The service may be down on purpose; try again.
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted while paying " + orderId, e);
+            }
+            if (Instant.now().isAfter(giveUp)) {
+                throw new AssertionError("Payment of " + orderId + " was not accepted within " + PLACE_ORDER_DEADLINE);
+            }
+            sleep(RETRY_PAUSE);
+        }
+    }
+
+    /** Every charge the fake bank recorded, by idempotency key (the order id), mapped to its status. */
+    static Map<String, String> bankCharges() {
+        JsonNode charges = send(HttpRequest.newBuilder(URI.create(Stack.BANK + "/admin/charges"))
+                .timeout(Duration.ofSeconds(10)).GET().build(), 200);
+        Map<String, String> byKey = new java.util.HashMap<>();
+        for (JsonNode charge : charges) {
+            byKey.put(charge.path("idempotencyKey").asString(), charge.path("status").asString());
+        }
+        return byKey;
+    }
+
+    static void bankMode(String mode) {
+        send(HttpRequest.newBuilder(URI.create(Stack.BANK + "/admin/mode"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("mode", mode)))).build(), 200);
+    }
+
     static JsonNode getOrder(UUID orderId, String buyerId) {
         return get(Stack.ORDER + "/orders/" + orderId, buyerId);
     }
