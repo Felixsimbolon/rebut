@@ -1,0 +1,5 @@
+# Used with docker-compose.yml by the e2e tests; a 30s hold lets them watch holds expire.
+services:
+  inventory-service:
+    environment:
+      INVENTORY_HOLDDURATION: 30s

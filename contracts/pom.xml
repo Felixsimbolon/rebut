@@ -12,4 +12,12 @@
 
     <artifactId>contracts</artifactId>
     <name>contracts</name>
+
+    <dependencies>
+        <!-- Annotations only, so the JSON "type" field maps to the right record. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-annotations</artifactId>
+        </dependency>
+    </dependencies>
 </project>

@@ -16,6 +16,6 @@ import org.springframework.context.annotation.Import;
 @Retention(RetentionPolicy.RUNTIME)
 @SpringBootTest(properties = "inventory.sweeper.enabled=false")
 @AutoConfigureMockMvc
-@Import({PostgresTestConfig.class, TestClockConfig.class})
+@Import({ContainersTestConfig.class, TestClockConfig.class})
 public @interface InventoryTest {
 }

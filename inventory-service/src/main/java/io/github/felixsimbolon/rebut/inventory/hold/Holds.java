@@ -33,8 +33,12 @@ public class Holds {
      * Sets tickets aside for an order, or records that there were not enough.
      * Calling it again for the same order returns the stored hold and changes nothing.
      */
+    public boolean allowedQuantity(int quantity) {
+        return quantity >= 1 && quantity <= properties.maxTicketsPerOrder();
+    }
+
     public Hold hold(UUID orderId, UUID categoryId, int quantity) {
-        if (quantity < 1 || quantity > properties.maxTicketsPerOrder()) {
+        if (!allowedQuantity(quantity)) {
             throw new IllegalArgumentException(
                     "Quantity must be between 1 and " + properties.maxTicketsPerOrder() + ", was " + quantity);
         }

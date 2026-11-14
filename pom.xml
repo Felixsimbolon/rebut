@@ -19,15 +19,28 @@
 
     <modules>
         <module>contracts</module>
+        <module>messaging</module>
         <module>inventory-service</module>
         <module>order-service</module>
         <module>payment-service</module>
         <module>fake-bank</module>
+        <module>e2e-tests</module>
     </modules>
 
     <properties>
         <java.version>25</java.version>
+        <!-- The e2e tests need a running compose stack, so only the e2e profile runs them. -->
+        <e2e.skipTests>true</e2e.skipTests>
     </properties>
+
+    <profiles>
+        <profile>
+            <id>e2e</id>
+            <properties>
+                <e2e.skipTests>false</e2e.skipTests>
+            </properties>
+        </profile>
+    </profiles>
 
     <build>
         <!-- Fixed jar name so the Dockerfile can find it without knowing the version. -->

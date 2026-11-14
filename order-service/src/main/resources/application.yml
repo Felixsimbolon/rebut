@@ -6,6 +6,13 @@ spring:
   threads:
     virtual:
       enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      auto-offset-reset: earliest
   datasource:
     url: jdbc:postgresql://localhost:5432/order_db
     username: order_user
@@ -22,3 +29,12 @@ management:
   endpoint:
     health:
       show-components: always
+
+# Placeholder value, see OrderProperties.
+order:
+  max-tickets-per-order: 4
+
+logging:
+  level:
+    # The Kafka client prints its full configuration at INFO on every connection.
+    org.apache.kafka: warn
