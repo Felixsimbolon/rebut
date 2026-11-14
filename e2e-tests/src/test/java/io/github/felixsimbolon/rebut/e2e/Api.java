@@ -23,8 +23,8 @@ final class Api {
             .connectTimeout(Duration.ofSeconds(5))
             .build();
 
-    private static final Duration PLACE_ORDER_DEADLINE = Duration.ofSeconds(60);
-    private static final Duration RETRY_PAUSE = Duration.ofMillis(250);
+    private static final Duration PLACE_ORDER_DEADLINE = Duration.ofSeconds(120);
+    private static final Duration RETRY_PAUSE = Duration.ofMillis(500);
 
     record Category(UUID eventId, UUID categoryId) {
     }
