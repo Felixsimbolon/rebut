@@ -10,7 +10,57 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 1: the Inventory service works on its own and keeps promises 1 and 2. Nothing calls it yet except the admin API and the tests; orders and payments come in later stages, so promise 3 is not implemented.
+Stage 2: a buyer can place an order and gets tickets held or "sold out" through the Order and Inventory services, which talk over Kafka. Promises 1 and 2 hold, including when a service is killed in the middle. There is no payment yet, so every held order eventually expires, and promise 3 is not implemented.
+
+## Placing an order
+
+```sh
+curl -i -X POST localhost:8082/orders \
+  -H 'X-Buyer-Id: alice' -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
+  -d '{"categoryId":"<id>","quantity":2}'
+# 202 Accepted, Location: /orders/<orderId>
+
+curl localhost:8082/orders/<orderId> -H 'X-Buyer-Id: alice'
+# {"orderId":"...","status":"HELD","holdExpiresAt":"...", ...}
+```
+
+The first answer comes at once and the buyer's app asks again until the order is settled. Order statuses so far: `PENDING`, `HELD`, `SOLD_OUT`, `FAILED` (unknown category), `EXPIRED`. Sending the same `Idempotency-Key` again with the same body returns the same order; with a different body it is refused with 422.
+
+```
+buyer ──POST /orders──▶ Order ──HoldTickets──▶ inventory.commands ──▶ Inventory
+  ▲                       │                                             │
+  └──GET /orders/{id}─────┘◀── TicketsHeld / HoldRejected / HoldExpired ─┘ inventory.events
+```
+
+### How messages are never lost and never applied twice
+
+**Saved together, sent later.** When a service changes something and has to tell another service, it writes the message into an `outbox` table in the same transaction. A job in the same service sends what is on the outbox to Kafka and marks it sent only after Kafka acknowledges. A crash can leave a message unsent for a moment, never lost.
+
+**Handled once.** A message can therefore arrive twice. Each service records the id of every message it handles in an `inbox` table, in the same transaction as the work, and skips ids it has seen. The most important rules are also in the database: one hold per order, one order per buyer and key.
+
+**Out of order.** Every message for one order uses the order id as its Kafka key, so it stays in sequence. Order statuses only move forward from the status each message expects, and an expiry that somehow arrives before its "held" still ends the order as `EXPIRED`.
+
+**Messages that keep failing** are retried with growing pauses and then moved to a `<topic>.dlt` topic, so one bad message cannot block the others.
+
+### Tests that prove it
+
+The `e2e-tests` module drives the running compose stack and checks both databases afterwards. After every scenario it waits until no order is `PENDING` (none stuck), checks `available + held + sold = total` on every poll, and once all holds have expired checks that every ticket is back and every order matches its hold.
+
+| Scenario | What happens |
+| --- | --- |
+| Rush | 150 buyers released at once against 50 tickets. |
+| Repeat | The same request sent twice gives one order and one hold. |
+| Unknown category | The order ends `FAILED` with no hold. |
+| Expiry | A held order becomes `EXPIRED` and its tickets come back. |
+| Kill Inventory | 300 buyers; Inventory is killed with SIGKILL after one second and started again. |
+| Kill Order | 300 buyers; Order is killed and started again while clients keep retrying with the same key. Every request ends up as exactly one order. |
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify
+```
+
+The e2e override shortens holds to 30 seconds so expiry can be observed. CI runs the suite on every push.
 
 ## Inventory
 
@@ -23,7 +73,7 @@ Tickets are sold by category (for example CAT 1), not by seat. Each category has
 | release | Gives held tickets back on request, for example after a declined payment. |
 | sweeper | Runs every second by default and gives back held tickets whose deadline has passed. |
 
-Hold, confirm and release are Java methods for now; the Order service will call them through Kafka in stage 2. The admin API creates events and categories:
+Order asks for holds through Kafka; confirm and release are called only from tests until payments exist. The admin API creates events and categories:
 
 ```sh
 curl -X POST localhost:8081/admin/events -H 'Content-Type: application/json' -d '{"name":"Concert"}'
@@ -91,16 +141,18 @@ docker compose down -v
 ./mvnw verify
 ```
 
-Tests that need Postgres start their own container through Testcontainers, so Docker has to be running.
+Tests that need Postgres or Kafka start their own containers through Testcontainers, so Docker has to be running. The end-to-end tests are skipped here; see "Tests that prove it" above.
 
 ## Layout
 
 | Module | Purpose |
 | --- | --- |
 | `contracts` | Records for the messages services send each other. No logic. |
+| `messaging` | Outbox, inbox and dead letter handling shared by the services. Mechanism only, no business rules. |
 | `inventory-service` | Ticket counts per category, holds, and the sweeper. |
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
+| `e2e-tests` | Tests against the running compose stack, including killing services. Run with `-Pe2e`. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
 
 ## Decisions so far
@@ -110,6 +162,8 @@ Tests that need Postgres start their own container through Testcontainers, so Do
 - **Spring MVC with virtual threads.** Code reads top to bottom, and a request waiting on the database does not hold an OS thread.
 - **Messages between services are JSON.** A schema registry with Avro is the option at larger scale; it is not used here to keep the setup small.
 - **The category row stores only the remaining count.** Held and sold are summed from the hold table, so confirming a purchase does not touch the row every buyer is competing for.
+- **The Order service coordinates each purchase** (orchestration). After a crash, one table shows which step every order is on.
+- **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 
 ## License
