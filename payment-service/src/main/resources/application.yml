@@ -1,5 +1,5 @@
-# Defaults are for running from the IDE against the compose Postgres.
-# docker-compose.yml overrides them with SPRING_DATASOURCE_* variables.
+# Defaults are for running from the IDE against the compose Postgres, Kafka and RabbitMQ.
+# docker-compose.yml overrides them with SPRING_* and PAYMENT_* variables.
 spring:
   application:
     name: payment-service
@@ -10,6 +10,23 @@ spring:
     url: jdbc:postgresql://localhost:5432/payment_db
     username: payment_user
     password: payment_pw
+  kafka:
+    bootstrap-servers: localhost:9092
+    consumer:
+      # A new consumer group starts from the oldest message, so nothing sent before it started is skipped.
+      auto-offset-reset: earliest
+    listener:
+      # One thread per partition: a slow bank call blocks only its own partition.
+      concurrency: 3
+  rabbitmq:
+    host: localhost
+    port: 5672
+    # The broker must confirm a job is stored before we count it as scheduled.
+    publisher-confirm-type: correlated
+    listener:
+      simple:
+        concurrency: 4
+        prefetch: 4
 
 server:
   port: 8083
@@ -22,3 +39,38 @@ management:
   endpoint:
     health:
       show-components: always
+
+# Placeholder values, see PaymentProperties.
+payment:
+  bank:
+    url: http://localhost:8090
+    call-timeout: 2s
+    retry:
+      extra-attempts: 2
+      pause: 200ms
+    circuit-breaker:
+      window-size: 20
+      minimum-calls: 10
+      failure-rate: 50
+      open-for: 10s
+  recheck:
+    first-delay: 1s
+    second-delay: 5s
+    later-delay: 30s
+    give-up-after: 1h
+  refund:
+    first-delay: 1s
+    second-delay: 5s
+    later-delay: 30s
+    give-up-after: 1h
+  safety-net:
+    enabled: true
+    interval: 10s
+    charging-stuck-after: 30s
+    job-lost-after: 60s
+    batch-size: 100
+
+logging:
+  level:
+    # The Kafka client prints its full configuration at INFO on every connection.
+    org.apache.kafka: warn
