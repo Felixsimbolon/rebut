@@ -115,8 +115,9 @@ public class Orders {
                 .update() == 1;
     }
 
+    /** Also from PENDING, so an expiry that overtakes its TicketsHeld cannot leave the order HELD forever. */
     public boolean markExpired(UUID orderId) {
-        return jdbc.sql("UPDATE orders SET status = 'EXPIRED', updated_at = :now WHERE id = :id AND status = 'HELD'")
+        return jdbc.sql("UPDATE orders SET status = 'EXPIRED', updated_at = :now WHERE id = :id AND status IN ('PENDING', 'HELD')")
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
                 .update() == 1;

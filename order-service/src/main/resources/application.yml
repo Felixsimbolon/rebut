@@ -33,3 +33,8 @@ management:
 # Placeholder value, see OrderProperties.
 order:
   max-tickets-per-order: 4
+
+logging:
+  level:
+    # The Kafka client prints its full configuration at INFO on every connection.
+    org.apache.kafka: warn

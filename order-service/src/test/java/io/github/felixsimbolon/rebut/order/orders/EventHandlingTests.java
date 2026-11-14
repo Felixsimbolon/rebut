@@ -58,15 +58,29 @@ class EventHandlingTests extends KafkaTestBase {
     @Test
     void anEventThatDoesNotFitTheCurrentStatusLeavesTheOrderAlone() {
         UUID orderId = place("alice", "key-1", 2);
-        UUID expiredId = UUID.randomUUID();
+        publish(new HoldRejected(UUID.randomUUID(), orderId, Reason.SOLD_OUT));
+        awaitStatus(orderId, OrderStatus.SOLD_OUT);
+        UUID heldId = UUID.randomUUID();
 
-        publish(new HoldExpired(expiredId, orderId));
+        publish(new TicketsHeld(heldId, orderId, expiresAt));
         await().atMost(Duration.ofSeconds(30)).untilAsserted(() ->
                 assertThat(jdbc.sql("SELECT count(*) FROM inbox WHERE message_id = :id")
-                        .param("id", expiredId).query(Long.class).single()).isEqualTo(1L));
+                        .param("id", heldId).query(Long.class).single()).isEqualTo(1L));
 
-        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.PENDING);
+        assertThat(statusOf(orderId)).isEqualTo(OrderStatus.SOLD_OUT);
         assertThat(jdbc.sql("SELECT hold_expires_at IS NULL FROM orders WHERE id = :id")
                 .param("id", orderId).query(Boolean.class).single()).isTrue();
+    }
+
+    @Test
+    void anExpiryThatOvertakesTheHeldEventStillEndsExpired() {
+        UUID orderId = place("alice", "key-1", 2);
+
+        publish(new HoldExpired(UUID.randomUUID(), orderId));
+        awaitStatus(orderId, OrderStatus.EXPIRED);
+        publish(new TicketsHeld(UUID.randomUUID(), orderId, expiresAt));
+
+        await().during(Duration.ofSeconds(2)).atMost(Duration.ofSeconds(10))
+                .untilAsserted(() -> assertThat(statusOf(orderId)).isEqualTo(OrderStatus.EXPIRED));
     }
 }
