@@ -4,6 +4,7 @@ import static org.awaitility.Awaitility.await;
 
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +34,12 @@ abstract class KafkaTestBase extends OrderTestBase {
     void publish(InventoryEvent event) {
         String payload = json.writerFor(InventoryEvent.class).writeValueAsString(event);
         kafkaTemplate.send(Topics.INVENTORY_EVENTS, event.orderId().toString(), payload).join();
+    }
+
+    /** Sends the event the way Payment would, keyed by order. */
+    void publish(PaymentEvent event) {
+        String payload = json.writerFor(PaymentEvent.class).writeValueAsString(event);
+        kafkaTemplate.send(Topics.PAYMENT_EVENTS, event.orderId().toString(), payload).join();
     }
 
     KafkaConsumer<String, String> consumer(String topic) {

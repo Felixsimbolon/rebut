@@ -2,14 +2,21 @@ package io.github.felixsimbolon.rebut.inventory.hold;
 
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.ConfirmHold;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.ReleaseHold;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.ConfirmTooLate;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldConfirmed;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
 import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository;
+import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Category;
+import io.github.felixsimbolon.rebut.inventory.hold.Holds.ConfirmResult;
 import io.github.felixsimbolon.rebut.messaging.Inbox;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.kafka.annotation.KafkaListener;
 import org.springframework.stereotype.Component;
@@ -47,11 +54,24 @@ class InventoryCommandListener {
             if (!inbox.firstTime(command.messageId())) {
                 return;
             }
-            InventoryEvent reply = switch (command) {
-                case HoldTickets hold -> answer(hold);
+            Optional<InventoryEvent> reply = switch (command) {
+                case HoldTickets hold -> Optional.of(answer(hold));
+                case ConfirmHold confirm -> Optional.of(answer(confirm));
+                case ReleaseHold release -> {
+                    holds.release(release.orderId());
+                    yield Optional.empty();
+                }
             };
-            outbox.add(Topics.INVENTORY_EVENTS, InventoryEvent.class, reply);
+            reply.ifPresent(event -> outbox.add(Topics.INVENTORY_EVENTS, InventoryEvent.class, event));
         });
+    }
+
+    private InventoryEvent answer(ConfirmHold command) {
+        UUID messageId = UUID.randomUUID();
+        if (holds.confirm(command.orderId()) == ConfirmResult.CONFIRMED) {
+            return new HoldConfirmed(messageId, command.orderId());
+        }
+        return new ConfirmTooLate(messageId, command.orderId());
     }
 
     private InventoryEvent answer(HoldTickets command) {
@@ -60,13 +80,14 @@ class InventoryCommandListener {
         if (!holds.allowedQuantity(command.quantity())) {
             return new HoldRejected(messageId, command.orderId(), Reason.INVALID_QUANTITY);
         }
-        if (catalog.category(command.categoryId()).isEmpty()) {
+        Optional<Category> category = catalog.category(command.categoryId());
+        if (category.isEmpty()) {
             return new HoldRejected(messageId, command.orderId(), Reason.UNKNOWN_CATEGORY);
         }
         Hold hold = holds.hold(command.orderId(), command.categoryId(), command.quantity());
         if (hold.status() == HoldStatus.REJECTED) {
             return new HoldRejected(messageId, command.orderId(), Reason.SOLD_OUT);
         }
-        return new TicketsHeld(messageId, command.orderId(), hold.expiresAt());
+        return new TicketsHeld(messageId, command.orderId(), hold.expiresAt(), category.get().price() * hold.quantity());
     }
 }

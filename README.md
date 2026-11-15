@@ -10,7 +10,7 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 2: a buyer can place an order and gets tickets held or "sold out" through the Order and Inventory services, which talk over Kafka. Promises 1 and 2 hold, including when a service is killed in the middle. There is no payment yet, so every held order eventually expires, and promise 3 is not implemented.
+Stage 3: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle. There is no gateway, rate limiting or load test yet, and no performance numbers.
 
 ## Placing an order
 
@@ -62,6 +62,54 @@ docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
 
 The e2e override shortens holds to 30 seconds so expiry can be observed. CI runs the suite on every push.
 
+## Paying
+
+```sh
+curl -i -X POST localhost:8082/orders/<orderId>/pay   -H 'X-Buyer-Id: alice' -H 'Content-Type: application/json'   -d '{"paymentMethod":"tok_ok"}'
+# 202 Accepted; poll GET /orders/<orderId> until CONFIRMED
+```
+
+The fake bank decides the outcome from the payment method, like test cards at a real provider: `tok_ok` succeeds, `tok_decline` is declined, `tok_slow` succeeds after 5 seconds (longer than the 2 second timeout), and `tok_no_reply` takes the money and never answers. Paying again for the same order returns the same answer and never charges twice.
+
+| Order status | Meaning |
+| --- | --- |
+| `PAYING` | Payment is calling the bank. |
+| `PAYMENT_CHECKING` | The bank did not answer and Payment keeps asking it what happened. |
+| `CONFIRMING` | The bank took the money and Inventory is asked to confirm the tickets. |
+| `CONFIRMED` | The tickets belong to the buyer. |
+| `PAYMENT_FAILED` | Declined or bank unavailable. No money moved and the tickets were released. |
+| `REFUND_PENDING`, `REFUNDED` | Money was taken but the tickets could not be given. |
+
+### How a buyer is never charged without tickets or a refund
+
+**One charge per order.** Payment has one row per order and sends the order id to the bank as the idempotency key, so a repeated message or a retry cannot charge twice.
+
+**No charge starts after the deadline.** Payment refuses a charge whose hold has already run out, before calling the bank.
+
+**No guessing when the bank is silent.** A charge that times out is marked unknown and a job asks the bank what happened: after 1 second, 5 seconds, then every 30 seconds. The delays are RabbitMQ queues with a time limit that hand the job back to the work queue. After an hour without an answer the job goes to a dead letter queue for a person to look at.
+
+**Money that arrives late is refunded.** Every successful payment, however late, makes Order ask Inventory to confirm. Inventory is the referee: if the hold was already released or expired it answers "too late" and Order asks Payment for a refund. Refunds are retried the same way until the bank confirms them.
+
+**A crash in the middle is found.** Payment records "charging" before calling the bank and the result after. A row left in "charging" by a crash is picked up by a periodic check and resolved by asking the bank.
+
+**The bank call is protected.** 2 second timeout, two retries with the same key, and a circuit breaker. Only a call the breaker refused before anything was sent counts as "no money moved".
+
+Known limit: a charge request delayed in the network could, in theory, reach a real bank after the bank answered "never received" to a lookup. Real providers handle this with a validity window on the idempotency key; the fake bank on the same host does not reproduce it.
+
+### Tests that prove it
+
+End-to-end scenarios against the compose stack. After each one, every order is compared with the bank's own records: a `CONFIRMED` order must be charged, a `REFUNDED` order must be refunded, and any other order must have no money held.
+
+| Scenario | Result |
+| --- | --- |
+| Paid | `CONFIRMED`, tickets sold, one charge. |
+| Declined | `PAYMENT_FAILED`, tickets back before the hold runs out. |
+| Bank takes the money without answering | The retry with the same key finds the charge; `CONFIRMED`. |
+| Bank down until the deadline | `EXPIRED`, no charge at the bank. |
+| Payment succeeds after the hold expired | `REFUNDED`. |
+| Eight pay requests at once | One charge. |
+| Payment killed with SIGKILL during 40 payments | Half the charges take 5 seconds at the bank, and Payment is killed once the bank has recorded at least 10. Every order settles as `CONFIRMED`, `REFUNDED` or `EXPIRED`, and the bank holds money only for the confirmed ones. |
+
 ## Inventory
 
 Tickets are sold by category (for example CAT 1), not by seat. Each category has a total and a remaining count.
@@ -73,11 +121,11 @@ Tickets are sold by category (for example CAT 1), not by seat. Each category has
 | release | Gives held tickets back on request, for example after a declined payment. |
 | sweeper | Runs every second by default and gives back held tickets whose deadline has passed. |
 
-Order asks for holds through Kafka; confirm and release are called only from tests until payments exist. The admin API creates events and categories:
+Order asks for holds, confirms and releases through Kafka. The admin API creates events and categories, each category with a price in whole rupiah:
 
 ```sh
 curl -X POST localhost:8081/admin/events -H 'Content-Type: application/json' -d '{"name":"Concert"}'
-curl -X POST localhost:8081/admin/events/{eventId}/categories -H 'Content-Type: application/json' -d '{"name":"CAT 1","total":100}'
+curl -X POST localhost:8081/admin/events/{eventId}/categories -H 'Content-Type: application/json' -d '{"name":"CAT 1","total":100,"price":150000}'
 curl localhost:8081/events/{eventId}/categories
 ```
 
@@ -122,6 +170,7 @@ The first build downloads every Maven dependency and takes several minutes. Late
 | fake-bank | 8090 | http://localhost:8090/actuator/health |
 | Postgres | 5432 | |
 | Kafka | 9092 | |
+| RabbitMQ | 5672, management UI on 15672 | |
 
 To work on one service from the IDE, start only the infrastructure and run that service's main class. Its defaults point at `localhost`.
 
@@ -164,6 +213,8 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 - **The category row stores only the remaining count.** Held and sold are summed from the hold table, so confirming a purchase does not touch the row every buyer is competing for.
 - **The Order service coordinates each purchase** (orchestration). After a crash, one table shows which step every order is on.
 - **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
+- **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ only holds Payment's "try again after a pause" jobs.
+- **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 
 ## License

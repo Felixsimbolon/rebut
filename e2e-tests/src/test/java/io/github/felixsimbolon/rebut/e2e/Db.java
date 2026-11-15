@@ -106,6 +106,17 @@ final class Db {
         });
     }
 
+    /** Payment status by order id, for every order that has a payment. */
+    static Map<UUID, String> paymentStatuses() {
+        return query("payment_db", "SELECT order_id, status FROM payments", rs -> {
+            Map<UUID, String> statuses = new HashMap<>();
+            while (rs.next()) {
+                statuses.put(rs.getObject(1, UUID.class), rs.getString(2));
+            }
+            return statuses;
+        });
+    }
+
     static long countOrdersByBuyerKey(String buyerId, String key) {
         return count("order_db", "SELECT count(*) FROM orders WHERE buyer_id = ? AND idempotency_key = ?", buyerId, key);
     }

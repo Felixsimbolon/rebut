@@ -10,11 +10,14 @@ import java.util.UUID;
 @JsonSubTypes({
         @JsonSubTypes.Type(value = InventoryEvent.TicketsHeld.class, name = "TicketsHeld"),
         @JsonSubTypes.Type(value = InventoryEvent.HoldRejected.class, name = "HoldRejected"),
-        @JsonSubTypes.Type(value = InventoryEvent.HoldExpired.class, name = "HoldExpired")
+        @JsonSubTypes.Type(value = InventoryEvent.HoldExpired.class, name = "HoldExpired"),
+        @JsonSubTypes.Type(value = InventoryEvent.HoldConfirmed.class, name = "HoldConfirmed"),
+        @JsonSubTypes.Type(value = InventoryEvent.ConfirmTooLate.class, name = "ConfirmTooLate")
 })
 public sealed interface InventoryEvent extends Message {
 
-    record TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt) implements InventoryEvent {
+    /** amount is price times quantity, in whole rupiah. */
+    record TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount) implements InventoryEvent {
     }
 
     record HoldRejected(UUID messageId, UUID orderId, Reason reason) implements InventoryEvent {
@@ -28,5 +31,12 @@ public sealed interface InventoryEvent extends Message {
 
     /** Nobody paid before the deadline and the tickets are back on sale. */
     record HoldExpired(UUID messageId, UUID orderId) implements InventoryEvent {
+    }
+
+    record HoldConfirmed(UUID messageId, UUID orderId) implements InventoryEvent {
+    }
+
+    /** The hold was released or expired before the confirm arrived, so the payment must be refunded. */
+    record ConfirmTooLate(UUID messageId, UUID orderId) implements InventoryEvent {
     }
 }

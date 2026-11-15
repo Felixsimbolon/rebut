@@ -1,0 +1,187 @@
+package io.github.felixsimbolon.rebut.payment.bank;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import io.github.resilience4j.retry.Retry;
+import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpRequest.BodyPublishers;
+import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandlers;
+import java.time.Duration;
+import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Supplier;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The only door to the bank. The order id is the idempotency key of every call, so repeating a call
+ * is always safe. Retries and the circuit breaker are applied to each call here; the callers only see
+ * what the bank said, or that it said nothing usable.
+ */
+public class BankClient {
+
+    private static final Logger log = LoggerFactory.getLogger(BankClient.class);
+
+    public enum ChargeResult {
+        CHARGED,
+        DECLINED,
+        /** Timeout, error, or an answer that is not final. Money may or may not have moved. */
+        UNKNOWN,
+        /** The circuit breaker refused the call, so nothing was sent. */
+        CIRCUIT_OPEN
+    }
+
+    public enum LookupResult {
+        CHARGED,
+        DECLINED,
+        PROCESSING,
+        /** The bank has no record of the charge, so it never arrived. */
+        NEVER_RECEIVED,
+        /** Timeout, error, circuit open, or a status that makes no sense for a charge in doubt. */
+        NO_ANSWER
+    }
+
+    public enum RefundResult {
+        REFUNDED,
+        FAILED
+    }
+
+    /** A call that timed out, could not connect, or got a 5xx. Counts against the circuit breaker and is retried. */
+    static final class BankCallFailed extends RuntimeException {
+
+        BankCallFailed(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    private record Reply(int status, String body) {
+    }
+
+    private record ChargeRequest(String idempotencyKey, long amount, String paymentMethod) {
+    }
+
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    private record StoredCharge(String status) {
+    }
+
+    private final HttpClient http;
+    private final URI baseUrl;
+    private final Duration callTimeout;
+    private final CircuitBreaker circuitBreaker;
+    private final Retry retry;
+    private final JsonMapper json;
+
+    BankClient(HttpClient http, URI baseUrl, Duration callTimeout, CircuitBreaker circuitBreaker, Retry retry,
+            JsonMapper json) {
+        this.http = http;
+        this.baseUrl = baseUrl;
+        this.callTimeout = callTimeout;
+        this.circuitBreaker = circuitBreaker;
+        this.retry = retry;
+        this.json = json;
+    }
+
+    public ChargeResult charge(UUID orderId, long amount, String paymentMethod) {
+        AtomicBoolean sent = new AtomicBoolean();
+        try {
+            String body = json.writeValueAsString(new ChargeRequest(orderId.toString(), amount, paymentMethod));
+            Reply reply = call(sent, request("/charges").header("Content-Type", "application/json")
+                    .POST(BodyPublishers.ofString(body)).build());
+            return switch (reply.status()) {
+                case 201 -> ChargeResult.CHARGED;
+                case 402 -> ChargeResult.DECLINED;
+                // A repeated charge is answered with the stored record, which can still be PROCESSING.
+                case 200 -> switch (statusOf(reply)) {
+                    case "CHARGED" -> ChargeResult.CHARGED;
+                    case "DECLINED" -> ChargeResult.DECLINED;
+                    default -> ChargeResult.UNKNOWN;
+                };
+                default -> {
+                    log.warn("Unexpected bank answer {} to the charge of order {}", reply.status(), orderId);
+                    yield ChargeResult.UNKNOWN;
+                }
+            };
+        } catch (CallNotPermittedException e) {
+            // The breaker can open between two attempts of one charge; then an earlier attempt did reach the bank.
+            return sent.get() ? ChargeResult.UNKNOWN : ChargeResult.CIRCUIT_OPEN;
+        } catch (BankCallFailed e) {
+            log.warn("Charge of order {} got no usable answer: {}", orderId, e.getMessage());
+            return ChargeResult.UNKNOWN;
+        }
+    }
+
+    public LookupResult lookup(UUID orderId) {
+        try {
+            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId).GET().build());
+            return switch (reply.status()) {
+                case 404 -> LookupResult.NEVER_RECEIVED;
+                case 200 -> switch (statusOf(reply)) {
+                    case "CHARGED" -> LookupResult.CHARGED;
+                    case "DECLINED" -> LookupResult.DECLINED;
+                    case "PROCESSING" -> LookupResult.PROCESSING;
+                    default -> LookupResult.NO_ANSWER;
+                };
+                default -> LookupResult.NO_ANSWER;
+            };
+        } catch (CallNotPermittedException | BankCallFailed e) {
+            return LookupResult.NO_ANSWER;
+        }
+    }
+
+    public RefundResult refund(UUID orderId) {
+        try {
+            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
+            if (reply.status() == 200 && "REFUNDED".equals(statusOf(reply))) {
+                return RefundResult.REFUNDED;
+            }
+            log.warn("The bank did not refund order {}: answer {}", orderId, reply.status());
+            return RefundResult.FAILED;
+        } catch (CallNotPermittedException | BankCallFailed e) {
+            return RefundResult.FAILED;
+        }
+    }
+
+    private HttpRequest.Builder request(String path) {
+        return HttpRequest.newBuilder(baseUrl.resolve(path)).timeout(callTimeout);
+    }
+
+    /** Retry on the outside, so every attempt goes through the circuit breaker and is counted by it. */
+    private Reply call(AtomicBoolean sent, HttpRequest request) {
+        Supplier<Reply> guarded = CircuitBreaker.decorateSupplier(circuitBreaker, () -> {
+            sent.set(true);
+            return send(request);
+        });
+        return Retry.decorateSupplier(retry, guarded).get();
+    }
+
+    private Reply send(HttpRequest request) {
+        try {
+            HttpResponse<String> response = http.send(request, BodyHandlers.ofString());
+            if (response.statusCode() >= 500) {
+                throw new BankCallFailed("the bank answered " + response.statusCode(), null);
+            }
+            return new Reply(response.statusCode(), response.body());
+        } catch (IOException e) {
+            throw new BankCallFailed(e.getClass().getSimpleName() + ": " + e.getMessage(), e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new BankCallFailed("interrupted", e);
+        }
+    }
+
+    private String statusOf(Reply reply) {
+        try {
+            StoredCharge stored = json.readValue(reply.body(), StoredCharge.class);
+            return stored.status() == null ? "" : stored.status();
+        } catch (JacksonException e) {
+            return "";
+        }
+    }
+}

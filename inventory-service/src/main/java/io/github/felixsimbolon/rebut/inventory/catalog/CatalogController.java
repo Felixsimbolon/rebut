@@ -25,7 +25,7 @@ class CatalogController {
     record CreateEvent(@NotBlank String name) {
     }
 
-    record CreateCategory(@NotBlank String name, @Positive int total) {
+    record CreateCategory(@NotBlank String name, @Positive int total, @Positive long price) {
     }
 
     private final CatalogRepository catalog;
@@ -43,7 +43,7 @@ class CatalogController {
     @PostMapping("/admin/events/{eventId}/categories")
     ResponseEntity<Category> createCategory(@PathVariable UUID eventId, @Valid @RequestBody CreateCategory request) {
         try {
-            Category category = catalog.createCategory(eventId, request.name(), request.total());
+            Category category = catalog.createCategory(eventId, request.name(), request.total(), request.price());
             return ResponseEntity.created(URI.create("/events/" + eventId + "/categories")).body(category);
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
