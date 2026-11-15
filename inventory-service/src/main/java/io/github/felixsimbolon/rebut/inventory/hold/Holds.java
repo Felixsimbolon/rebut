@@ -1,6 +1,8 @@
 package io.github.felixsimbolon.rebut.inventory.hold;
 
 import io.github.felixsimbolon.rebut.inventory.InventoryProperties;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -17,16 +19,26 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Service
 public class Holds {
 
+    private record Placed(Hold hold, Counter outcome) {
+    }
+
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final InventoryProperties properties;
+    private final Counter held;
+    private final Counter rejected;
+    private final Counter repeated;
 
-    public Holds(JdbcClient jdbc, TransactionTemplate tx, Clock clock, InventoryProperties properties) {
+    public Holds(JdbcClient jdbc, TransactionTemplate tx, Clock clock, InventoryProperties properties,
+            MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.properties = properties;
+        this.held = holdCounter(metrics, "held");
+        this.rejected = holdCounter(metrics, "rejected");
+        this.repeated = holdCounter(metrics, "repeat");
     }
 
     /**
@@ -43,13 +55,15 @@ public class Holds {
                     "Quantity must be between 1 and " + properties.maxTicketsPerOrder() + ", was " + quantity);
         }
         try {
-            return tx.execute(status -> holdInTransaction(orderId, categoryId, quantity));
+            Placed placed = tx.execute(status -> holdInTransaction(orderId, categoryId, quantity));
+            placed.outcome().increment();
+            return placed.hold();
         } catch (DataIntegrityViolationException e) {
             throw new IllegalArgumentException("Unknown ticket category " + categoryId, e);
         }
     }
 
-    private Hold holdInTransaction(UUID orderId, UUID categoryId, int quantity) {
+    private Placed holdInTransaction(UUID orderId, UUID categoryId, int quantity) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(properties.holdDuration());
 
@@ -66,7 +80,7 @@ public class Holds {
                 .param("now", utc(now))
                 .update();
         if (claimed == 0) {
-            return find(orderId).orElseThrow();
+            return new Placed(find(orderId).orElseThrow(), repeated);
         }
 
         // The hot row goes last, so its lock is held only until the commit that follows.
@@ -78,13 +92,20 @@ public class Holds {
                 .param("categoryId", categoryId)
                 .update();
         if (taken == 1) {
-            return new Hold(orderId, categoryId, quantity, HoldStatus.HELD, expiresAt);
+            return new Placed(new Hold(orderId, categoryId, quantity, HoldStatus.HELD, expiresAt), held);
         }
 
         jdbc.sql("UPDATE hold SET status = 'REJECTED', expires_at = NULL WHERE order_id = :orderId")
                 .param("orderId", orderId)
                 .update();
-        return new Hold(orderId, categoryId, quantity, HoldStatus.REJECTED, null);
+        return new Placed(new Hold(orderId, categoryId, quantity, HoldStatus.REJECTED, null), rejected);
+    }
+
+    private static Counter holdCounter(MeterRegistry metrics, String outcome) {
+        return Counter.builder("inventory.holds")
+                .description("Hold requests by outcome: held, rejected (sold out), or repeat of an earlier request")
+                .tag("outcome", outcome)
+                .register(metrics);
     }
 
     public enum ConfirmResult {

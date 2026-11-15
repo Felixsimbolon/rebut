@@ -1,6 +1,10 @@
 package io.github.felixsimbolon.rebut.messaging;
 
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -35,14 +39,21 @@ public class MessagingConfiguration {
     }
 
     @Bean
-    Inbox inbox(JdbcClient jdbc) {
-        return new Inbox(jdbc);
+    Inbox inbox(JdbcClient jdbc, ObjectProvider<MeterRegistry> metrics) {
+        return new Inbox(jdbc, metrics.getIfAvailable(SimpleMeterRegistry::new));
     }
 
     @Bean
     OutboxPublisher outboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka,
-            MessagingProperties properties) {
-        return new OutboxPublisher(jdbc, tx, kafka, properties.outbox().batchSize());
+            MessagingProperties properties, ObjectProvider<MeterRegistry> metrics) {
+        return new OutboxPublisher(jdbc, tx, kafka, properties.outbox().batchSize(),
+                metrics.getIfAvailable(SimpleMeterRegistry::new));
+    }
+
+    /** Spring Boot binds every MeterBinder bean to the registry, so nothing happens in a context without one. */
+    @Bean
+    MeterBinder outboxMetrics(JdbcClient jdbc) {
+        return new OutboxMetrics(jdbc);
     }
 
     /** Retries a failing message with growing pauses, then parks it on "<topic>.dlt" so the partition can move on. */
