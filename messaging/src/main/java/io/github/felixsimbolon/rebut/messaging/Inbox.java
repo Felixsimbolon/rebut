@@ -1,5 +1,7 @@
 package io.github.felixsimbolon.rebut.messaging;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -11,9 +13,13 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 public class Inbox {
 
     private final JdbcClient jdbc;
+    private final Counter duplicates;
 
-    public Inbox(JdbcClient jdbc) {
+    public Inbox(JdbcClient jdbc, MeterRegistry metrics) {
         this.jdbc = jdbc;
+        this.duplicates = Counter.builder("inbox.duplicates")
+                .description("Messages skipped because their id was already handled")
+                .register(metrics);
     }
 
     /** True the first time this id is seen. Must run inside the transaction that does the work. */
@@ -21,8 +27,12 @@ public class Inbox {
         if (!TransactionSynchronizationManager.isActualTransactionActive()) {
             throw new IllegalStateException("Inbox.firstTime must run inside the transaction that does the work");
         }
-        return jdbc.sql("INSERT INTO inbox (message_id) VALUES (:id) ON CONFLICT DO NOTHING")
+        boolean first = jdbc.sql("INSERT INTO inbox (message_id) VALUES (:id) ON CONFLICT DO NOTHING")
                 .param("id", messageId)
                 .update() == 1;
+        if (!first) {
+            duplicates.increment();
+        }
+        return first;
     }
 }

@@ -1,5 +1,7 @@
 package io.github.felixsimbolon.rebut.messaging;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -21,12 +23,17 @@ public class OutboxPublisher {
     private final TransactionTemplate tx;
     private final KafkaTemplate<String, String> kafka;
     private final int batchSize;
+    private final Counter published;
 
-    public OutboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka, int batchSize) {
+    public OutboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka, int batchSize,
+            MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.kafka = kafka;
         this.batchSize = batchSize;
+        this.published = Counter.builder("outbox.published")
+                .description("Outbox messages acknowledged by Kafka and marked published")
+                .register(metrics);
     }
 
     /** Publishes until a batch comes back short. Returns the number of messages sent. */
@@ -41,6 +48,12 @@ public class OutboxPublisher {
     }
 
     public int publishBatch() {
+        int sent = publishInTransaction();
+        published.increment(sent);
+        return sent;
+    }
+
+    private int publishInTransaction() {
         return tx.execute(status -> {
             List<Row> rows = jdbc.sql("""
                             SELECT id, topic, message_key, payload::text AS payload FROM outbox

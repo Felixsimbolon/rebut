@@ -184,6 +184,37 @@ Stop everything and delete the database volume:
 docker compose down -v
 ```
 
+## Metrics and dashboards
+
+Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes.
+
+```sh
+docker compose --profile observability up --build --wait
+```
+
+| What | URL |
+| --- | --- |
+| Grafana, dashboard "Rebut" | http://localhost:3000 |
+| Prometheus | http://localhost:9090 |
+
+Grafana lets anyone in as admin, so use this profile on a local machine only. Prometheus scrapes the four services every 5 seconds. Stop it all with `docker compose --profile observability down -v`.
+
+The dashboard has rows for HTTP, Messaging, Inventory, Payment and Runtime. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
+
+| Metric | Where | Meaning |
+| --- | --- | --- |
+| `outbox_unpublished` | every service | Outbox rows Kafka has not acknowledged yet. |
+| `outbox_oldest_unpublished_age_seconds` | every service | Age of the oldest of those rows, 0 when there are none. |
+| `outbox_published_total` | every service | Outbox messages acknowledged by Kafka. |
+| `inbox_duplicates_total` | every service | Messages skipped because their id was already handled. |
+| `inventory_holds_total{outcome}` | inventory | Hold requests: `held`, `rejected` (sold out) or `repeat`. |
+| `inventory_holds_expired_total` | inventory | Holds the sweeper expired. |
+| `inventory_sweeper_run_seconds` | inventory | Time of one sweeper run. |
+| `payment_outcomes_total{outcome}` | payment | `succeeded`, `declined`, `bank_unavailable`, `too_late`, `unknown` or `refunded`, once per status change. |
+| `payment_bank_call_seconds{operation,result}` | payment | Time of a bank `charge`, `lookup` or `refund`, retries included, and what it returned. |
+| `resilience4j_circuitbreaker_state{name="bank"}` | payment | 1 for the state the bank circuit breaker is in. |
+| `order_transitions_total{to}` | order | Orders that moved to a status, counted only when the guarded update changed a row. |
+
 ## Tests
 
 ```sh

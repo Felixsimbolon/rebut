@@ -15,7 +15,15 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        include: health,prometheus
+  metrics:
+    tags:
+      # Tells the services apart in Prometheus.
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Buckets so p95 and p99 can be computed in Prometheus.
+        http.server.requests: true
 
 # How long the slow and no-reply tokens keep the caller waiting.
 fake-bank:
