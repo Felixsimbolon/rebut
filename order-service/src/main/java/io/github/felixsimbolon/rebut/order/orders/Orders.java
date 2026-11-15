@@ -6,6 +6,8 @@ import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTi
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -13,6 +15,8 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -33,12 +37,19 @@ public class Orders {
     private final TransactionTemplate tx;
     private final Outbox outbox;
     private final Clock clock;
+    private final Map<OrderStatus, Counter> transitions = new EnumMap<>(OrderStatus.class);
 
-    public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock) {
+    public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.outbox = outbox;
         this.clock = clock;
+        for (OrderStatus status : OrderStatus.values()) {
+            transitions.put(status, Counter.builder("order.transitions")
+                    .description("Orders that changed to a status, counted when the guarded update changed a row")
+                    .tag("to", status.name())
+                    .register(metrics));
+        }
     }
 
     /**
@@ -66,6 +77,7 @@ public class Orders {
                     .optional();
             if (created.isPresent()) {
                 UUID orderId = created.get();
+                transitions.get(OrderStatus.PENDING).increment();
                 outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class,
                         new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity));
                 return new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null);
@@ -107,6 +119,7 @@ public class Orders {
                     .update();
             Order order = find(orderId, buyerId).orElseThrow();
             if (started == 1) {
+                transitions.get(OrderStatus.PAYING).increment();
                 outbox.add(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new ChargePayment(
                         UUID.randomUUID(), orderId, order.amount(), paymentMethod, order.holdExpiresAt()));
                 return Optional.of(order);
@@ -135,7 +148,7 @@ public class Orders {
     }
 
     boolean markHeld(UUID orderId, Instant expiresAt, long amount) {
-        return jdbc.sql("""
+        int updated = jdbc.sql("""
                         UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
                         """)
@@ -143,28 +156,39 @@ public class Orders {
                 .param("amount", amount)
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
-                .update() == 1;
+                .update();
+        return changed(OrderStatus.HELD, updated);
     }
 
     boolean markFailed(UUID orderId, String reason) {
-        return jdbc.sql("""
+        int updated = jdbc.sql("""
                         UPDATE orders SET status = 'FAILED', failure_reason = :reason, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
                         """)
                 .param("reason", reason)
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
-                .update() == 1;
+                .update();
+        return changed(OrderStatus.FAILED, updated);
     }
 
     /** Moves the order to {@code to} only if it is in one of {@code from}. */
     boolean transition(UUID orderId, OrderStatus to, OrderStatus... from) {
-        return jdbc.sql("UPDATE orders SET status = :to, updated_at = :now WHERE id = :id AND status IN (:from)")
+        int updated = jdbc.sql("UPDATE orders SET status = :to, updated_at = :now WHERE id = :id AND status IN (:from)")
                 .param("to", to.name())
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
                 .param("from", Arrays.stream(from).map(Enum::name).toList())
-                .update() == 1;
+                .update();
+        return changed(to, updated);
+    }
+
+    private boolean changed(OrderStatus to, int rows) {
+        if (rows != 1) {
+            return false;
+        }
+        transitions.get(to).increment();
+        return true;
     }
 
     private static Order mapOrder(ResultSet rs, int row) throws SQLException {
