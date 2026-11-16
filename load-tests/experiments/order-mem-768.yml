@@ -1,0 +1,5 @@
+# One variable: at 700 buyers Order hit its 512 MB container limit over a thousand times and had pages in swap.
+# Use with: EXTRA_COMPOSE=load-tests/experiments/order-mem-768.yml
+services:
+  order-service:
+    mem_limit: 768m
