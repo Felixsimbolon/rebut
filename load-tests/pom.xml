@@ -38,6 +38,10 @@
                 <artifactId>gatling-maven-plugin</artifactId>
                 <version>${gatling-maven-plugin.version}</version>
                 <configuration>
+                    <!-- Gatling's forked JVM is the load generator; a small heap leaves the VM's memory to the services. -->
+                    <jvmArgs>
+                        <jvmArg>-Xmx512m</jvmArg>
+                    </jvmArgs>
                     <simulationClass>io.github.felixsimbolon.rebut.load.TicketRushSimulation</simulationClass>
                 </configuration>
             </plugin>

@@ -23,7 +23,8 @@ class VerifyLoadRunTest extends E2eTest {
         long settleSeconds = Duration.ofNanos(System.nanoTime() - start).toSeconds();
 
         summary("load run", "total=" + total + " orders=" + orders + " settledAfter=" + settleSeconds
-                + "s settled=" + sorted(outcome.settled()) + " bank=" + bankCountsFor(category));
+                + "s settledAtEpoch=" + java.time.Instant.now().getEpochSecond()
+                + " settled=" + sorted(outcome.settled()) + " bank=" + bankCountsFor(category));
     }
 
     private static java.util.Map<String, Long> bankCountsFor(UUID category) {

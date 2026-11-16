@@ -1,0 +1,6 @@
+# One variable: in a 512 MB container the JVM chooses Serial GC, which paused Order for up to 9.2 s.
+# Use with: EXTRA_COMPOSE=load-tests/experiments/order-g1.yml
+services:
+  order-service:
+    environment:
+      JAVA_TOOL_OPTIONS: "-XX:+UseG1GC"

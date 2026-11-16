@@ -50,9 +50,10 @@ public class TicketRushSimulation extends Simulation {
     private static final String INVENTORY = System.getProperty("inventoryUrl", "http://localhost:8081");
     private static final String ORDER = System.getProperty("orderUrl", "http://localhost:8082");
 
-    private static final Duration POLL = Duration.ofMillis(500);
+    /** About how often a status page refreshes; faster polling turns the test into a read benchmark. */
+    private static final Duration POLL = Duration.ofSeconds(1);
     /** With POLL this gives an order four minutes to settle before the buyer gives up. */
-    private static final int MAX_POLLS = 480;
+    private static final int MAX_POLLS = 240;
 
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
     private static final Set<String> WAITING_FOR_PAYMENT =
