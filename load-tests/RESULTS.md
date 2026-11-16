@@ -2,7 +2,11 @@
 
 Everything below was measured on 2026-11-16 on one laptop. These are numbers for this machine and this
 setup, not for production hardware. Each cell comes from one run unless it says otherwise; one run is weak
-evidence, and the repeats in the first table show how far the same run can differ from itself.
+evidence, and the repeats show how far the same run can differ from itself.
+
+Two sets of runs are below. The first ("Runs on the 768 MB default") was made after the Order container limit
+was raised from 512 MB to 768 MB (commit `20bb965`) and is the current stack. Everything after it ("old 512 MB
+default") was measured before that change, with Order at 512 MB, and is kept as history.
 
 ## Method
 
@@ -16,7 +20,8 @@ port forwarding. It has a 1 GB limit, a 512 MB heap for the Gatling JVM and a 25
 and the services compete for the same four CPUs.
 
 **Stack settings.** `docker-compose.yml` plus `docker-compose.load.yml`: tickets are held for 2 minutes
-(`INVENTORY_HOLDDURATION=2m`), every Spring service has a 512 MB container limit, the JVM flag is the image's
+(`INVENTORY_HOLDDURATION=2m`), every Spring service has a 512 MB container limit except Order, which has 768 MB
+since commit `20bb965` (it was 512 MB in every run labelled "old 512 MB default" below), the JVM flag is the image's
 `-XX:MaxRAMPercentage=75` (in a container this small the JVM picks Serial GC; Prometheus shows the gc labels
 `Copy` and `MarkSweepCompact`), and every connection pool is Spring Boot's default of 10. Kafka has 1 GB,
 RabbitMQ 384 MB, Postgres 512 MB. Prometheus scrapes every 5 seconds and was running for diagnosis. Grafana was not started.
@@ -45,9 +50,124 @@ check passed. A run that swapped was slowed by memory pressure, so it is shown b
 **Code.** Branch `stage-5`. Runs 1 to 4, 3b and G1-a used `run.sh` as of commit `8b1c8ea`. The "limit hits"
 column was added in `0a42c46` after the repeats differed unexplainably, so those older cells say "n/r" (not
 recorded); 3c, G1-b and the memory runs used it. The crash runs used `64c97ea`, which adds the kill trigger
-described below.
+described below. The 768 MB runs used the stack built from `20bb965` and `run.sh` unchanged since `64c97ea`. Their
+Prometheus window runs from the "gatling started" line to the "gatling finished" line of `run.sh`, which is a few
+seconds after the simulation ends; CPU is `process_cpu_usage` per service, GC is the growth of the summed
+`jvm_gc_pause_seconds_sum`, and the Order heap sizes are `jvm_memory_committed_bytes{area="heap"}` at the end of the window.
+Every run was made in one sitting on the same containers (the crash runs restart the killed service), with 20
+seconds between runs, so the later runs had warm and long-lived JVMs.
 
-## Stepped runs, default settings
+## Runs on the 768 MB default
+
+The stack was started from nothing (Docker Desktop had just been started; the VM had written 0 pages to swap) with
+Order at 768 MB, and Prometheus was started afterwards. All runs below were made in this order on the same
+containers, one after the other: a 200:40 warm-up, three at 700:140, three at 1000:200, then the three crash runs.
+Nothing was recreated in between and no run was left out. The warm-up is not a result.
+
+| Run | Buyers:tickets | Requests | Failed | Mean req/s | Swapped pages | Order limit hits | Clean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Warm-up | 200:40 | 1,044 | 0% | 50 | 43 | 0 | not a result |
+| A1 | 700:140 | 10,797 | 0% | 204 | 1 | 0 | yes by the rule, but slow (see below) |
+| A2 | 700:140 | 4,689 | 0% | 223 | 0 | 0 | yes |
+| A3 | 700:140 | 5,970 | 0% | 239 | 0 | 0 | yes |
+| B1 | 1000:200 | 7,925 | 0% | 317 | 0 | 0 | yes |
+| B2 | 1000:200 | 15,019 | 0% | 349 | 0 | 0 | yes |
+| B3 | 1000:200 | 13,556 | 0% | 226 | 24,867 | 677 | no, swapped |
+
+| Run | Place order p50 / p95 / p99 (ms) | Order to held or sold out p50 / p95 / p99 (ms) | Pay to final result p50 / p95 / p99 (ms) |
+| --- | --- | --- | --- |
+| Warm-up | 228 / 1,257 / 1,930 | 985 / 2,031 / 2,605 | 1,859 / 2,666 / 2,690 |
+| A1 | 5,224 / 13,286 / 16,480 | 24,357 / 28,458 / 29,808 | 24,148 / 28,686 / 30,138 |
+| A2 | 908 / 3,288 / 3,897 | 2,570 / 4,748 / 5,198 | 2,595 / 4,298 / 5,145 |
+| A3 | 399 / 1,416 / 1,797 | 2,121 / 3,585 / 4,596 | 2,505 / 3,926 / 4,531 |
+| B1 | 590 / 2,402 / 2,921 | 2,300 / 3,738 / 4,219 | 2,942 / 4,063 / 4,372 |
+| B2 | 1,019 / 3,235 / 3,765 | 6,062 / 9,269 / 10,731 | 5,078 / 9,569 / 10,341 |
+| B3 | 992 / 3,773 / 4,266 | 20,677 / 29,848 / 30,901 | 26,735 / 30,394 / 32,117 |
+
+| Run | Final order statuses | Bank (charged / declined) | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Order outbox oldest (max) | CPU max, Order / Inventory / Payment |
+| --- | --- | --- | --- | --- | --- | --- |
+| Warm-up | 19 confirmed, 2 payment failed, 179 sold out | 19 / 2 | 0 | 0.36 s (0.13 s) | 0.4 s | 32% / 10% / 13% |
+| A1 | 55 confirmed, 8 payment failed, 637 sold out | 55 / 8 | 562 | 5.78 s (2.79 s) | 5.2 s | 49% / 13% / 18% |
+| A2 | 58 confirmed, 6 payment failed, 636 sold out | 58 / 6 | 15 | 0.35 s (0.13 s) | 0.3 s | 28% / 8% / 10% |
+| A3 | 64 confirmed, 5 payment failed, 631 sold out | 64 / 5 | 0 | 0.54 s (0.21 s) | 0.2 s | 29% / 8% / 11% |
+| B1 | 87 confirmed, 6 payment failed, 907 sold out | 87 / 6 | 8 | 0.48 s (0.14 s) | 0.2 s | 22% / 8% / 6% |
+| B2 | 82 confirmed, 12 payment failed, 906 sold out | 82 / 12 | 226 | 2.19 s (0.48 s) | 0.1 s | 25% / 7% / 10% |
+| B3 | 89 confirmed, 6 payment failed, 905 sold out | 89 / 6 | 243 | 5.97 s (2.54 s) | 0.3 s | 22% / 15% / 7% |
+
+Every run passed the three-promise check (a failed check stops `run.sh` before it prints the swap line, and every
+run printed it). Order's GC labels in Prometheus were `Copy` and `MarkSweepCompact`, so it was still on Serial GC.
+Inventory and Payment never had a pending connection, and the highest GC total for either in these runs was 0.50 s.
+
+Reading the runs:
+
+- **The three 700 runs did not agree, and none of the difference came from swapping.** A1 was far slower than A2
+  and A3 (place order p95 13.3 s against 3.3 and 1.4 s) with zero limit hits and one swapped page. It had the most
+  waiting connections (562 against 15 and 0) and the longest GC steps (2.79 s). What made A1 different was not
+  determined. It was the first 700 buyer rush after only the 200:40 warm-up, and Order's committed heap was
+  244 MiB at the end of A1, 253 at the end of A2 and 259 at the end of A3, so a growing heap does not explain it. The
+  rule above calls A1 clean, and the table keeps it.
+- **768 MB was enough until it was not.** Order hit its limit 0 times in the warm-up, the three 700 runs and
+  the first two 1000 runs, and 677 times during B3, which swapped 24,867 pages and had order to held p50 of
+  20.7 s against 2.3 and 6.1 s in B1 and B2. Order's committed heap at the end of each run was 58 MiB (warm-up),
+  244, 253, 259 (A1 to A3), 269, 337 (B1, B2) and 551 MiB (B3). The heap maximum Prometheus reports for Order is
+  556.8 MiB. So over seven runs the JVM kept growing its heap until, in B3, it sat at its maximum, and the heap plus
+  metaspace (70 MiB), code, thread stacks and buffers did not fit in 768 MB. After B3 the cgroup read
+  `anon` 743 MiB of the 768 MiB limit and 99.7 MB in swap; it was still 119 MB in swap before the Order crash run
+  and the limit counter had grown to 924. That B3 differs from B1 and B2 is a measured fact; that the committed heap is
+  the cause is a reading of these counters, not something that was varied.
+- **The VM as a whole was not out of memory.** After B3 and before the crash runs the VM reported about 2.0 GB
+  available (`MemAvailable`) and 1.9 GB of swap free. Only Order's container was at its limit, so the stop condition "the VM is too
+  full" did not apply and the crash runs were made without any change.
+- **Compared with the old 512 MB runs at the same sizes**, the clean 768 MB runs are in the same range as the one
+  clean 512 MB run at 700 (run 3: place order p95 3.0 s) and much faster than the two swapped 512 MB repeats at
+  700 (9.5 and 15.3 s), but A1 is slower than all of them except the 3c repeat. Five of the six runs at 700 and 1000
+  buyers did not swap and none of those five hit the limit; among the stepped runs at 512 MB, 3 of the 4 at those
+  sizes swapped. These are small counts. The 768 MB setting did not make repeats agree with each other, and it did
+  not prevent swapping in the long-lived JVM (B3).
+
+### Crash runs on the 768 MB default
+
+700:140, the same trigger as the old crash runs (a service is killed with SIGKILL once a quarter of the buyers
+have placed an order, for Payment once 10 orders have started paying, and started again 5 seconds later). These ran
+after B3, on the same containers, so Order started the first two of them already at its limit with 119 MB in swap.
+
+| Run | Killed | Orders by status at the kill | Final order statuses | Bank (charged / declined) | Promise check |
+| --- | --- | --- | --- | --- | --- |
+| Crash-P2 | payment-service | 137 pending, 3 held, 34 paying, 16 confirming, 2 payment failed, 67 sold out | 56 confirmed, 5 payment failed, 639 sold out | 56 / 5 | passed |
+| Crash-I2 | inventory-service | 200 pending, 15 held, 35 paying, 5 confirming, 3 payment failed, 7 sold out | 65 confirmed, 9 payment failed, 626 sold out | 65 / 9 | passed |
+| Crash-O2 | order-service | 272 pending, 9 held, 12 paying, 32 confirming, 3 payment failed, 37 sold out | 53 confirmed, 2 expired, 4 payment failed, 351 sold out (410 orders for 700 buyers) | 53 / 4 | passed |
+
+| Run | Killed at | Started again | Last order reached its final status | Seconds after "started again" until the last final status | Promise check reported settled | Requests failed | Swapped pages | Order limit hits during the run |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Crash-P2 | 1794846778 | +10 s | 1794846834 | 46 | 1794846862 | 0% | 2,897 | 116 |
+| Crash-I2 | 1794846942 | +9 s | 1794847009 | 58 | 1794847036 | 0% | 1,352 | 37 |
+| Crash-O2 | 1794847116 | +9 s | 1794847234 | 109 | 1794847264 | 69% | 3,734 | not comparable |
+
+Times are seconds since 1970 as printed by `run.sh` (the last final status is `max(updated_at)` of the run's
+category in Order's database, truncated to the second), as in the old crash table. Limit hits for Crash-P2 and
+Crash-I2 are the growth of the counter from the line before to the line after the run; for Crash-O2 the restarted
+container's counter started at 0 and read 0 afterwards. Order's other figures for these runs: pending connections
+21, 78 and 150 (max), outbox oldest 1.0, 0.2 and 41.6 s, CPU max 19%, 24% and 63%; GC totals for Order were 1.04 s
+(longest step 0.72 s) and 0.30 s (0.14 s) in the first two and are left out for Crash-O2, where Order's counters
+restarted from zero. Place order p50 / p95 / p99 were 1,027 / 3,068 / 4,365, 742 / 2,346 / 2,706 and
+2,499 / 7,939 / 8,718 ms.
+
+- All three passed, and the bank was charged exactly for the confirmed orders each time. Order's records show 2 orders
+  `EXPIRED` in Crash-O2 (the status means the hold ran out, see the README's status table); the old Order crash run
+  had none. Why these two were not paid was not traced to a request. They ended in a final status and no money was held
+  for them, which is what the check requires.
+- In Crash-O2, 290 of the 700 place order requests failed (the service was down, and a failed request is not
+  retried) and Order's database holds 410 orders, which is 700 minus 290.
+- All three crash runs swapped (2,897, 1,352 and 3,734 pages), so by the rule above none is a clean run; the
+  promise check is what these runs are for. In Crash-P2 and Crash-I2 Order was already at its limit when the run began.
+  Crash-O2 started with a fresh Order process, yet 3,734 pages were swapped during it; whether those were swapped
+  before the kill (the old process was already at its limit) or after the restart was not separated.
+- One difference from the old crash table: the "started again" gap is 9 to 10 s here against 8 s there; the reason was not
+  examined and the JVM's own start time is not timed on its own.
+
+## Old 512 MB default: stepped runs
+
+Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.
 
 The stack was started fresh before run 1, so run 1 was the first traffic the JVMs saw (cold), and runs 2 to 4
 followed on the same containers. Each repeat (3b, 3c) was made later, after Order was recreated without any
@@ -84,9 +204,9 @@ Every run passed the three-promise check: no oversold ticket, every hold settled
 charged at the bank and every other order without money held. Inventory and Payment never had a pending
 connection and their GC pauses stayed under 0.8 s in total per run.
 
-## Experiments
+## Old 512 MB default: experiments
 
-Each changes one thing against the default Order service at 700:140. Before each, Order was recreated with the
+Each changes one thing against the Order service at 512 MB (the old default) at 700:140. Before each, Order was recreated with the
 override and a 200:40 run warmed it up, so the JVM was not cold. The Serial GC row for comparison is the clean
 run 3 above, and the two swapped repeats 3b and 3c.
 
@@ -94,7 +214,7 @@ run 3 above, and the two swapped repeats 3b and 3c.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | G1-a | Order on G1 (`order-g1.yml`), checked in Prometheus: gc label `G1 Young Generation` | 0% | 1 | n/r | 6,087 / 17,543 / 22,416 | 45,659 / 50,645 | 3.30 s over 39 pauses (0.65 s) |
 | G1-b | same, recreated again | 0% | 0 | 0 | 1,705 / 8,215 / 10,702 | 16,051 / 20,374 | 1.26 s over 29 pauses (0.53 s) |
-| Mem-a | Order container limit 768 MB instead of 512 MB (`order-mem-768.yml`), Serial GC | 0% | 0 | 0 | 1,644 / 6,211 / 8,437 | 13,509 / 16,842 | 3.45 s over 68 pauses (0.98 s) |
+| Mem-a | Order container limit 768 MB instead of 512 MB (an override file, deleted in `20bb965` when 768 MB became the default), Serial GC | 0% | 0 | 0 | 1,644 / 6,211 / 8,437 | 13,509 / 16,842 | 3.45 s over 68 pauses (0.98 s) |
 | Mem-b | same, 1000:200 | 0% | 0 | 0 | 2,544 / 8,022 / 9,332 | 10,173 / 14,147 | 3.65 s over 40 pauses (1.54 s) |
 
 | Run | Requests | Mean req/s | Order pending connections (max) | Final order statuses | Bank (charged / declined) |
@@ -118,12 +238,13 @@ that the Order container had hit its 512 MB limit more than a thousand times and
 pages in swap (`memory.events` `max` counter and `memory.swap.current` of its cgroup, read after run 3b). The
 JVM's heap is 75% of 512 MB and the rest of the process (metaspace, thread stacks, buffers) does not fit. With
 768 MB, 700 and 1000 buyers ran without a limit hit or a swapped page, one run each. At 512 MB the 700 runs
-were one clean and two swapped; the direction is clear from the counters, the size of the effect on latency is not. This is a
-setting to decide on, and the default was not changed.
+were one clean and two swapped; the direction is clear from the counters, the size of the effect on latency is not.
+The default was then changed to 768 MB in commit `20bb965` and the runs were repeated; see "Runs on the 768 MB
+default" above, where one of three 1000:200 runs still hit the limit.
 
-## Crash runs under load
+## Old 512 MB default: crash runs under load
 
-700:140 on the default stack. A service is killed with SIGKILL once a quarter of the buyers have placed an
+700:140 on the old 512 MB default stack. A service is killed with SIGKILL once a quarter of the buyers have placed an
 order (for Payment, once 10 orders have started paying), and started again 5 seconds later. The promise
 check then runs as usual. "Orders by status at the kill" is read from Order's database at that moment.
 
@@ -163,10 +284,13 @@ Reading the runs:
 
 ## What limited it
 
-- **Order's database connections.** Order's pool of 10 connections had 9 or 10 in use in every run
-  (`hikaricp_connections_active`), and the number of requests waiting for a connection grew with the number of
-  buyers: 14 at 400 buyers, 257 to 619 at 700 on the default stack, 700 at 1,000. Inventory and Payment never
-  had one waiting. Every request the buyers send, including every status poll, goes to Order and reads its
+Figures here are from the old 512 MB runs unless the bullet says 768 MB.
+
+- **Order's database connections.** In the old 512 MB runs Order's pool of 10 connections had 9 or 10 in use in every run
+  (`hikaricp_connections_active`; not read again for the 768 MB runs), and the number of requests waiting for a connection grew with the number of
+  buyers: 14 at 400 buyers, 257 to 619 at 700 on the 512 MB stack, 700 at 1,000. At 768 MB the highest number
+  waiting was 0, 15 and 562 in the three 700 runs and 8, 226 and 243 in the three 1000 runs, so it did not grow
+  cleanly with the buyers there. Inventory and Payment never had one waiting. Every request the buyers send, including every status poll, goes to Order and reads its
   database, so Order is where requests queue. The pool size was not varied in this session, so what it costs
   is not measured here.
 - **Memory of the Order container.** On the default 512 MB, the runs at 700 buyers or more swapped over 1,000
@@ -174,13 +298,17 @@ Reading the runs:
   700 buyer runs (3b, 3c, Crash-P: place order p95 9.5, 15.3 and 10.6 s) swapped heavily, while run 3 and
   Crash-I (3.0 and 2.7 s) swapped little or nothing. The longest GC pause seen, 7.6 s, was a single full
   collection in run 4, which swapped; whether the swapping caused the pause was not tested. With 768 MB the
-  counters were zero.
+  counters were zero in the first five of six runs at 700 and 1000 buyers, but not in B3, after seven earlier
+  runs on the same Order JVM, when its committed heap reached 551 MiB and the container hit its limit 677 times
+  (see "Runs on the 768 MB default"). Whether a fresh Order JVM would also fill 768 MB at 1000 buyers was not tested
+  (B1 and B2 followed other runs), and whether a lower heap fraction would avoid it was not tried.
 - **GC pauses** are small when memory is not short: with Serial GC the total pause time in the window was 0.25
   to 3.7 s in the runs that did not swap, against 4.9 to 13.9 s in the four that swapped heavily (4, 3b, 3c,
   Crash-P).
 - **CPU** was not saturated: the highest sample for any service was 71% (Order during
   the Order crash run, while it caught up after the restart), and typical peaks were 24% to 62% for Order and
-  under 27% for the others. The host
+  under 27% for the others. In the 768 MB runs the highest sample was 71% for Payment during its restart in
+  Crash-P2, 63% for Order in Crash-O2, and otherwise 49% or less for any service. The host
   has only four threads, shared with Gatling, so this says little about a bigger machine.
 - **The outbox** in Order lagged up to 10 s in some runs (the oldest unpublished row), the same runs with
   the most waiting connections. Messages were late, never lost.
