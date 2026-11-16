@@ -1,8 +1,9 @@
 # Local planning notes
 plan.md
 
-# Claude Code skills
+# Claude Code skills and local agents
 .claude/skills/
+.claude/agents/
 
 # Build output and IDE files
 target/

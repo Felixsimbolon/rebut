@@ -1,0 +1,6 @@
+# One variable per experiment: the first 1,000 buyer run saturated Order's default pool of 10 connections.
+# Use with: EXTRA_COMPOSE=load-tests/experiments/order-pool-30.yml
+services:
+  order-service:
+    environment:
+      SPRING_DATASOURCE_HIKARI_MAXIMUM_POOL_SIZE: "30"
