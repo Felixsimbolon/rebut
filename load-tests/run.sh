@@ -8,7 +8,7 @@
 # Prometheus is optional, for finding out why a run was slow:
 #   docker compose -f docker-compose.yml -f docker-compose.load.yml up -d prometheus
 #
-# With a fourth argument, that compose service is killed with SIGKILL partway through the rush
+# With a fourth argument, that compose service is killed with SIGKILL once the rush is under way
 # and started again 5 seconds later, e.g. load-tests/run.sh 700 140 10 payment-service
 #
 # Environment:
@@ -45,12 +45,24 @@ limit_hits() {
 }
 limits_before=$(limit_hits)
 
+# Orders of the run's category, counted in Order's database.
+order_count() {
+  docker exec rebut-postgres-1 psql -U postgres -d order_db -tAc     "select count(*) from orders where category_id = '$category' and $1"
+}
+
 if [[ -n "$kill_service" ]]; then
   (
-    # The simulation writes the run file just before the first buyer arrives. Half way through the
-    # arrivals, orders and payments are in every stage when the service dies.
+    # The simulation writes the run file when it starts, which is before the first buyer arrives, so
+    # waiting a fixed time killed services before any work existed. Wait for orders instead: a quarter
+    # of the buyers placed, or for Payment at least 10 orders already past "held", so charges are in flight.
     while [[ ! -f "$run_file" ]]; do sleep 1; done
-    sleep $((ramp / 2))
+    category=$(grep '^category=' "$run_file" | cut -d= -f2)
+    if [[ "$kill_service" == payment-service ]]; then
+      until [[ $(order_count "status not in ('PENDING','HELD','SOLD_OUT','FAILED','EXPIRED')") -ge 10 ]]; do sleep 0.5; done
+    else
+      until [[ $(order_count true) -ge $((buyers / 4)) ]]; do sleep 0.5; done
+    fi
+    echo "[load] orders by status when $kill_service is killed: $(docker exec rebut-postgres-1 psql -U postgres -d order_db -tAc       "select string_agg(status || '=' || n, ' ' order by status) from (select status, count(*) n from orders where category_id = '$category' group by status) s")"
     echo "[load] killing $kill_service at $(date +%s)"
     "${compose[@]}" kill "$kill_service"
     sleep 5
