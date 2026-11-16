@@ -113,7 +113,7 @@ GC from the run to run variation: the two G1 runs themselves differed by a facto
 (6.1 s and 1.7 s). The evidence does not show G1 to be clearly better at an unswapped size, so the default was not
 changed.
 
-**Order memory (extra, not in the brief).** The unexplained spread between the 700 repeats led to the discovery
+**Order memory (not planned, added after the repeats disagreed).** The unexplained spread between the 700 repeats led to the discovery
 that the Order container had hit its 512 MB limit more than a thousand times and had 100 to 120 MB of its own
 pages in swap (`memory.events` `max` counter and `memory.swap.current` of its cgroup, read after run 3b). The
 JVM's heap is 75% of 512 MB and the rest of the process (metaspace, thread stacks, buffers) does not fit. With
