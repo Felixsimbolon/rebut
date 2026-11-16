@@ -36,6 +36,15 @@ swapped_out() {
 }
 swap_before=$(swapped_out)
 
+# Times a service's container hit its own memory limit. A JVM that goes over the limit has its pages
+# pushed to swap or dropped from the page cache, which slows it without any error.
+limit_hits() {
+  for service in order-service inventory-service payment-service; do
+    echo "$service=$(docker exec "rebut-$service-1" sh -c 'grep "^max " /sys/fs/cgroup/memory.events' | cut -d' ' -f2)"
+  done | tr '\n' ' '
+}
+limits_before=$(limit_hits)
+
 if [[ -n "$kill_service" ]]; then
   (
     # The simulation writes the run file just before the first buyer arrives. Half way through the
@@ -74,6 +83,8 @@ category=$(grep '^category=' "$run_file" | cut -d= -f2)
 
 swap_after=$(swapped_out)
 echo "[load] pages swapped out during the run: $((swap_after - swap_before))"
+echo "[load] container memory limit hits before: $limits_before"
+echo "[load] container memory limit hits after:  $(limit_hits)"
 
 # Gatling 3.16 has no stats.json; the numbers are in the report's index.html and the raw log.
 report=$(ls -d load-tests/target/gatling/*/ | head -n 1)
