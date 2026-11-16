@@ -13,7 +13,8 @@ import java.util.stream.Collectors;
 
 final class Consistency {
 
-    private static final Duration SETTLE_TIMEOUT = Duration.ofSeconds(180);
+    /** Longer after a load test, where thousands of orders have to drain: -De2e.settleSeconds=600. */
+    private static final Duration SETTLE_TIMEOUT = Duration.ofSeconds(Long.getLong("e2e.settleSeconds", 180));
     private static final Duration POLL = Duration.ofMillis(500);
 
     /** Statuses an order passes through on its way to a final one. */

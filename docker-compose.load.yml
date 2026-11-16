@@ -1,0 +1,6 @@
+# Used with docker-compose.yml by load-tests/run.sh. Two minutes leaves buyers time to pay under load
+# without making every run wait the default ten minutes for the last holds to expire.
+services:
+  inventory-service:
+    environment:
+      INVENTORY_HOLDDURATION: 2m

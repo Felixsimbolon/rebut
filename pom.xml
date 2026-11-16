@@ -25,6 +25,7 @@
         <module>payment-service</module>
         <module>fake-bank</module>
         <module>e2e-tests</module>
+        <module>load-tests</module>
     </modules>
 
     <properties>

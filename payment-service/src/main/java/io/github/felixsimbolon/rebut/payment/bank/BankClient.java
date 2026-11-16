@@ -4,6 +4,8 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.retry.Retry;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -12,6 +14,7 @@ import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
+import java.util.Locale;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Supplier;
@@ -77,18 +80,32 @@ public class BankClient {
     private final CircuitBreaker circuitBreaker;
     private final Retry retry;
     private final JsonMapper json;
+    private final MeterRegistry metrics;
 
     BankClient(HttpClient http, URI baseUrl, Duration callTimeout, CircuitBreaker circuitBreaker, Retry retry,
-            JsonMapper json) {
+            JsonMapper json, MeterRegistry metrics) {
         this.http = http;
         this.baseUrl = baseUrl;
         this.callTimeout = callTimeout;
         this.circuitBreaker = circuitBreaker;
         this.retry = retry;
         this.json = json;
+        this.metrics = metrics;
     }
 
     public ChargeResult charge(UUID orderId, long amount, String paymentMethod) {
+        return timed("charge", () -> chargeOnce(orderId, amount, paymentMethod));
+    }
+
+    public LookupResult lookup(UUID orderId) {
+        return timed("lookup", () -> lookupOnce(orderId));
+    }
+
+    public RefundResult refund(UUID orderId) {
+        return timed("refund", () -> refundOnce(orderId));
+    }
+
+    private ChargeResult chargeOnce(UUID orderId, long amount, String paymentMethod) {
         AtomicBoolean sent = new AtomicBoolean();
         try {
             String body = json.writeValueAsString(new ChargeRequest(orderId.toString(), amount, paymentMethod));
@@ -117,7 +134,7 @@ public class BankClient {
         }
     }
 
-    public LookupResult lookup(UUID orderId) {
+    private LookupResult lookupOnce(UUID orderId) {
         try {
             Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId).GET().build());
             return switch (reply.status()) {
@@ -135,7 +152,7 @@ public class BankClient {
         }
     }
 
-    public RefundResult refund(UUID orderId) {
+    private RefundResult refundOnce(UUID orderId) {
         try {
             Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
             if (reply.status() == 200 && "REFUNDED".equals(statusOf(reply))) {
@@ -146,6 +163,19 @@ public class BankClient {
         } catch (CallNotPermittedException | BankCallFailed e) {
             return RefundResult.FAILED;
         }
+    }
+
+    /** Times the whole operation, retries included, because that is what the caller waits for. */
+    private <R extends Enum<R>> R timed(String operation, Supplier<R> action) {
+        Timer.Sample sample = Timer.start(metrics);
+        R result = action.get();
+        sample.stop(Timer.builder("payment.bank.call")
+                .description("Time of a bank operation including its retries, by what it returned")
+                .tag("operation", operation)
+                .tag("result", result.name().toLowerCase(Locale.ROOT))
+                .publishPercentileHistogram()
+                .register(metrics));
+        return result;
     }
 
     private HttpRequest.Builder request(String path) {

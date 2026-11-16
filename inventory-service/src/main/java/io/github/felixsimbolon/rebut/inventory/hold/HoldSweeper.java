@@ -5,6 +5,9 @@ import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.inventory.InventoryProperties;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -31,19 +34,31 @@ public class HoldSweeper {
     private final Holds holds;
     private final Outbox outbox;
     private final int batchSize;
+    private final Counter expiredHolds;
+    private final Timer runTime;
 
     public HoldSweeper(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Holds holds, Outbox outbox,
-            InventoryProperties properties) {
+            InventoryProperties properties, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.holds = holds;
         this.outbox = outbox;
         this.batchSize = properties.sweeper().batchSize();
+        this.expiredHolds = Counter.builder("inventory.holds.expired")
+                .description("Holds the sweeper expired and gave back to sale")
+                .register(metrics);
+        this.runTime = Timer.builder("inventory.sweeper.run")
+                .description("Time of one sweeper run, including every batch of a backlog")
+                .register(metrics);
     }
 
     /** Sweeps until a batch comes back short, so a backlog clears in one call. Returns the number expired. */
     public int sweepAll() {
+        return runTime.record(this::sweepBatches);
+    }
+
+    private int sweepBatches() {
         int total = 0;
         int swept;
         do {
@@ -54,6 +69,12 @@ public class HoldSweeper {
     }
 
     public int sweepOnce() {
+        int expired = expireInTransaction();
+        expiredHolds.increment(expired);
+        return expired;
+    }
+
+    private int expireInTransaction() {
         return tx.execute(status -> {
             Instant now = clock.instant();
             // SKIP LOCKED: parallel sweepers take different rows, and a hold being confirmed right now is left alone.
