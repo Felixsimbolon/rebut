@@ -10,7 +10,7 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 3: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle. There is no gateway, rate limiting or load test yet, and no performance numbers.
+Stage 5: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle, and checked again after a ticket rush of up to 700 buyers with a service killed during it. Metrics, a dashboard and a load test are in place; see "Measured results". There is no gateway or rate limiting yet.
 
 ## Placing an order
 
@@ -215,6 +215,28 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment and Runtime. HTTP
 | `resilience4j_circuitbreaker_state{name="bank"}` | payment | 1 for the state the bank circuit breaker is in. |
 | `order_transitions_total{to}` | order | Orders that moved to a status, counted only when the guarded update changed a row. |
 
+## Measured results
+
+A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per ticket arrive over 10 seconds, each asks for 1 to 4 tickets, polls once a second, and pays at once if the tickets are held. Afterwards the three promises are checked against both databases and the bank's records.
+
+| Buyers : tickets | Requests | Failed | Place order p50 / p95 | Buyer's wait for "held" or "sold out" p50 / p95 |
+| --- | --- | --- | --- | --- |
+| 200 : 40 | 1,842 | 0% | 0.64 s / 2.0 s | 6.2 s / 8.4 s |
+| 400 : 80 | 2,288 | 0% | 0.18 s / 1.0 s | 1.1 s / 2.3 s |
+| 700 : 140 | 7,418 | 0% | 0.33 s / 3.0 s | 6.0 s / 9.0 s |
+
+How it was measured: one run each on 2026-11-16 on a Windows laptop (4 threads), with every service, the databases, Kafka and the load generator in one Docker VM of about 4.8 GB, default settings (512 MB per service, connection pools of 10, tickets held for 2 minutes). Only runs that stayed under 1% failed requests, did not swap, and passed the promise check are listed. The same 700 : 140 run was repeated twice and both repeats swapped, with place order p95 three to five times higher, and 1000 : 200 swapped too, so none of those are results. The cause found is Order's 512 MB container limit, not the code; see `load-tests/RESULTS.md`.
+
+Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out, and the bank held money only for the confirmed ones.
+
+The full tables, the method, an experiment with G1 garbage collection and one with a larger Order container, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
+load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
+load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
+```
+
 ## Tests
 
 ```sh
@@ -233,6 +255,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
 | `e2e-tests` | Tests against the running compose stack, including killing services. Run with `-Pe2e`. |
+| `load-tests` | Gatling ticket rush and `run.sh`, which runs it and then checks the three promises. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
 
 ## Decisions so far
