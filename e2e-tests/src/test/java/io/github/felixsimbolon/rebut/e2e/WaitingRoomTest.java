@@ -202,6 +202,55 @@ class WaitingRoomTest extends E2eTest {
         }
     }
 
+    @Test
+    void remainingBuyersAreToldSoldOutWithinTheCheckIntervalPlusTheCacheLifetime() throws Exception {
+        int total = 10;
+        int buyers = 60;
+        double checkInterval = Stack.configSeconds("gateway", "sold-out-check-interval");
+        double cacheTtl = Stack.configSeconds("inventory-service", "ttl");
+        double tick = Stack.configSeconds("gateway", "tick");
+        double maxPoll = Stack.configSeconds("gateway", "max-poll-seconds");
+        // The flag can wait for the next check and for a cached list to expire; the admitter runs on ticks and a buyer
+        // hears it on its next poll. Three seconds more cover the request times of a busy laptop.
+        double boundSeconds = checkInterval + cacheTtl + tick + maxPoll + 3;
+
+        Api.Category category = Api.createCategory(total);
+        UUID eventId = category.eventId();
+        Api.openRoom(eventId, 2, Duration.ofSeconds(120), Duration.ofSeconds(60));
+        try {
+            List<Joined> joined = joinOneAfterAnother(eventId, buyers, 7, 1);
+            List<RoomBuyer.Result> results;
+            long soldOutAt;
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                List<Future<RoomBuyer.Result>> futures = submit(pool, category, joined);
+                await().atMost(Duration.ofSeconds(90)).pollInterval(Duration.ofMillis(100))
+                        .until(() -> Db.counters(category.categoryId()).available() == 0);
+                soldOutAt = System.nanoTime();
+                results = collect(futures);
+            }
+
+            List<RoomBuyer.Result> told = results.stream().filter(r -> r.queueEnd().equals("SOLD_OUT")).toList();
+            List<RoomBuyer.Result> ordered = results.stream().filter(r -> r.orderId() != null).toList();
+            assertThat(told).as("buyers told SOLD_OUT in the queue").isNotEmpty();
+            assertThat(told.size() + ordered.size()).as("every buyer was told or ordered").isEqualTo(buyers);
+            double slowest = told.stream().mapToLong(r -> r.soldOutAtNanos() - soldOutAt).max().orElseThrow() / 1e9;
+            assertThat(slowest).as("seconds from the last ticket until the last waiting buyer was told SOLD_OUT, bound %.0f", boundSeconds)
+                    .isLessThanOrEqualTo(boundSeconds);
+
+            Set<String> orderers = new HashSet<>();
+            Db.orders(category.categoryId()).forEach(order -> orderers.add(order.buyerId()));
+            assertThat(told).as("buyers told SOLD_OUT never ordered").noneMatch(r -> orderers.contains(r.buyerId()));
+            assertThat(ordered.stream().filter(r -> r.orderStatus().equals("CONFIRMED")).count())
+                    .as("tickets sold, one per buyer").isEqualTo(total);
+
+            Consistency.Outcome outcome = Consistency.assertSettledAndConsistent(category.categoryId(), total, ordered.size());
+            summary("room sold out", "told=" + told.size() + " ordered=" + ordered.size() + " slowestToldSeconds="
+                    + Math.round(slowest * 10) / 10.0 + " bound=" + boundSeconds + " settled=" + sorted(outcome.settled()));
+        } finally {
+            Api.closeRoom(eventId);
+        }
+    }
+
     /** Joins are issued one after another so the join order is known exactly; 40 of them take well under a second. */
     private static List<Joined> joinOneAfterAnother(UUID eventId, int buyers, long seed) {
         return joinOneAfterAnother(eventId, buyers, seed, 2);
