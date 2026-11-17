@@ -33,6 +33,11 @@ jobs:
             echo "order_user was able to connect to inventory_db"
             exit 1
           fi
+          docker compose exec -T postgres psql -U notification_user -d notification_db -c 'select 1'
+          if docker compose exec -T postgres psql -U notification_user -d order_db -c 'select 1'; then
+            echo "notification_user was able to connect to order_db"
+            exit 1
+          fi
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
