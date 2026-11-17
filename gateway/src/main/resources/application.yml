@@ -26,6 +26,9 @@ server:
   port: 8080
 
 management:
+  server:
+    # Health and metrics stay off the public port, so buyers cannot read them. Compose does not publish this port.
+    port: 9081
   endpoints:
     web:
       exposure:

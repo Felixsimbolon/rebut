@@ -164,7 +164,7 @@ final class Api {
     /** The sum of a counter's samples in the gateway's own metrics, 0 if none exist yet. */
     static double gatewayCounter(String metric) {
         try {
-            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/actuator/prometheus"))
+            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(Stack.GATEWAY_MANAGEMENT + "/actuator/prometheus"))
                     .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
             double sum = 0;
             for (String line : response.body().split("\n")) {

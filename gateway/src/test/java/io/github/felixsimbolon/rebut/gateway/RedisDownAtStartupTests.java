@@ -32,6 +32,9 @@ class RedisDownAtStartupTests {
     @Value("${local.server.port}")
     int port;
 
+    @Value("${local.management.port}")
+    int managementPort;
+
     @Autowired
     MeterRegistry meters;
 
@@ -39,7 +42,7 @@ class RedisDownAtStartupTests {
     void theGatewayStartsAndServesRequestsUnlimited() {
         Http http = new Http(port);
 
-        assertThat(http.get("/actuator/health").statusCode()).isEqualTo(200);
+        assertThat(new Http(managementPort).get("/actuator/health").statusCode()).isEqualTo(200);
         for (int i = 0; i < 30; i++) {
             assertThat(http.get("/orders/abc", "X-Buyer-Id", "no-redis").statusCode()).isEqualTo(200);
         }

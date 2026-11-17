@@ -22,7 +22,8 @@ scrape_configs:
   - job_name: gateway
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["gateway:8080"]
+      # The gateway's management port; its public port 8080 does not serve /actuator.
+      - targets: ["gateway:9081"]
   - job_name: notification-service
     metrics_path: /actuator/prometheus
     static_configs:

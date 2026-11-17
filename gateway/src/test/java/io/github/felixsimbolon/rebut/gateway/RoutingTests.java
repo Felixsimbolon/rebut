@@ -22,6 +22,9 @@ class RoutingTests {
     @Value("${local.server.port}")
     int port;
 
+    @Value("${local.management.port}")
+    int managementPort;
+
     Http http;
 
     @BeforeEach
@@ -105,8 +108,21 @@ class RoutingTests {
     }
 
     @Test
-    void healthAndMetricsAreServedByTheGatewayItself() {
-        assertThat(http.get("/actuator/health").statusCode()).isEqualTo(200);
-        assertThat(http.get("/actuator/prometheus").statusCode()).isEqualTo(200);
+    void actuatorIsNotOnThePublicPort() {
+        assertThat(http.get("/actuator").statusCode()).isEqualTo(404);
+        assertThat(http.get("/actuator/health").statusCode()).isEqualTo(404);
+        assertThat(http.get("/actuator/prometheus").statusCode()).isEqualTo(404);
+        assertThat(http.get("/actuator/health", "X-Buyer-Id", "route-eve").statusCode()).isEqualTo(404);
+        assertThat(http.get("/actuator/metrics", "X-Buyer-Id", "route-eve").statusCode()).isEqualTo(404);
+    }
+
+    @Test
+    void healthAndMetricsAreServedOnTheManagementPort() {
+        Http management = new Http(managementPort);
+
+        assertThat(management.get("/actuator/health").statusCode()).isEqualTo(200);
+        HttpResponse<String> prometheus = management.get("/actuator/prometheus");
+        assertThat(prometheus.statusCode()).isEqualTo(200);
+        assertThat(prometheus.body()).contains("gateway_ratelimit_failopen_total");
     }
 }

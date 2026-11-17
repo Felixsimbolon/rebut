@@ -19,3 +19,6 @@ services:
   fake-bank:
     ports:
       - "8090:8080"
+  gateway:
+    ports:
+      - "9081:9081"

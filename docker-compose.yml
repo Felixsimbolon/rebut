@@ -205,6 +205,13 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       GATEWAY_ORDERURL: http://order-service:8080
       GATEWAY_INVENTORYURL: http://inventory-service:8080
+    # Health and metrics are on the management port 9081, which is not published; /actuator on 8080 is a 404.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 180s
     ports:
       - "8080:8080"
     depends_on:

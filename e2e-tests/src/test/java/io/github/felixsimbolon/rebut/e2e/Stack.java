@@ -17,6 +17,8 @@ final class Stack {
 
     /** Buyer traffic goes through here. Everything below is a direct port the e2e override opens. */
     static final String GATEWAY = "http://localhost:8080";
+    /** The gateway's health and metrics are not on its public port; the e2e override publishes this one. */
+    static final String GATEWAY_MANAGEMENT = "http://localhost:9081";
     static final String INVENTORY = "http://localhost:8081";
     static final String ORDER = "http://localhost:8082";
     static final String PAYMENT = "http://localhost:8083";
