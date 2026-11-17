@@ -6,10 +6,13 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.UUID;
 
 /** Read-only checks straight against the service databases, as the Postgres superuser. */
@@ -119,6 +122,29 @@ final class Db {
 
     static long countOrdersByBuyerKey(String buyerId, String key) {
         return count("order_db", "SELECT count(*) FROM orders WHERE buyer_id = ? AND idempotency_key = ?", buyerId, key);
+    }
+
+    static long countOrdersByBuyer(String buyerId) {
+        return count("order_db", "SELECT count(*) FROM orders WHERE buyer_id = ?", buyerId);
+    }
+
+    /** The notification kinds recorded for each of the given orders; an order with none is left out. */
+    static Map<UUID, Set<String>> notificationKinds(Collection<UUID> orderIds) {
+        String url = "jdbc:postgresql://localhost:5432/notification_db";
+        try (Connection connection = DriverManager.getConnection(url, "postgres", "postgres");
+                PreparedStatement statement = connection.prepareStatement(
+                        "SELECT order_id, kind FROM notifications WHERE order_id = ANY (?)")) {
+            statement.setArray(1, connection.createArrayOf("uuid", orderIds.toArray()));
+            try (ResultSet rs = statement.executeQuery()) {
+                Map<UUID, Set<String>> kinds = new HashMap<>();
+                while (rs.next()) {
+                    kinds.computeIfAbsent(rs.getObject(1, UUID.class), id -> new TreeSet<>()).add(rs.getString(2));
+                }
+                return kinds;
+            }
+        } catch (SQLException e) {
+            throw new AssertionError("Query against notification_db failed", e);
+        }
     }
 
     private interface Reader<T> {

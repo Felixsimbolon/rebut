@@ -7,14 +7,18 @@ import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
+import org.awaitility.core.ConditionTimeoutException;
 
 final class Consistency {
 
     /** Longer after a load test, where thousands of orders have to drain: -De2e.settleSeconds=600. */
     private static final Duration SETTLE_TIMEOUT = Duration.ofSeconds(Long.getLong("e2e.settleSeconds", 180));
+    /** How long Order's outbox, RabbitMQ and Notification may take after an order reached its final status. */
+    private static final Duration NOTIFICATION_TIMEOUT = Duration.ofSeconds(Long.getLong("e2e.notificationSeconds", 90));
     private static final Duration POLL = Duration.ofMillis(500);
 
     /** Statuses an order passes through on its way to a final one. */
@@ -87,6 +91,8 @@ final class Consistency {
         assertThat(holdsByOrder).as("holds in the category, one per order that was not FAILED")
                 .hasSize((int) withHold);
 
+        assertNotifications(orders);
+
         long granted = holdsByOrder.values().stream()
                 .filter(hold -> !hold.status().equals("REJECTED"))
                 .mapToLong(Db.HoldRow::quantity)
@@ -111,6 +117,46 @@ final class Consistency {
             case "REFUNDED" -> order.equals("REFUNDED");
             default -> true;
         };
+    }
+
+    /**
+     * Notification kind each final status must have produced, from the transitions Order really makes
+     * (Orders.NOTIFIED, queued in the same transaction as the status change). SOLD_OUT and FAILED notify nobody.
+     */
+    private static Optional<String> requiredNotification(String finalStatus) {
+        return switch (finalStatus) {
+            case "CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "EXPIRED" -> Optional.of(finalStatus);
+            default -> Optional.empty();
+        };
+    }
+
+    /**
+     * Every notified final status has exactly one row of its kind and no other order has one. A REFUNDED order
+     * may also have an EXPIRED row: it has one when it went EXPIRED, then REFUND_PENDING (a payment that
+     * succeeded after the hold ran out), and none when it went CONFIRMING, then REFUND_PENDING (the hold
+     * expired while Inventory was asked to confirm). The final status cannot tell the two apart, so
+     * EXPIRED is allowed but not required there. The (order, kind) key makes a second row of one kind impossible.
+     */
+    private static void assertNotifications(List<Db.OrderRow> orders) {
+        List<UUID> ids = orders.stream().map(Db.OrderRow::id).toList();
+        try {
+            await().atMost(NOTIFICATION_TIMEOUT).pollInterval(POLL).until(() -> {
+                Map<UUID, Set<String>> kinds = Db.notificationKinds(ids);
+                return orders.stream().allMatch(order -> requiredNotification(order.status())
+                        .map(kind -> kinds.getOrDefault(order.id(), Set.of()).contains(kind))
+                        .orElse(true));
+            });
+        } catch (ConditionTimeoutException e) {
+            // The assertions below name the order and the kind that never arrived.
+        }
+        Map<UUID, Set<String>> kinds = Db.notificationKinds(ids);
+        for (Db.OrderRow order : orders) {
+            Set<String> actual = kinds.getOrDefault(order.id(), Set.of());
+            Set<String> required = requiredNotification(order.status()).map(Set::of).orElse(Set.of());
+            Set<String> allowed = order.status().equals("REFUNDED") ? Set.of("REFUNDED", "EXPIRED") : required;
+            assertThat(actual).as("notification kinds of %s order %s", order.status(), order.id())
+                    .containsAll(required).isSubsetOf(allowed);
+        }
     }
 
     /** Promise 3: money stays with the bank only for an order that got its tickets. */

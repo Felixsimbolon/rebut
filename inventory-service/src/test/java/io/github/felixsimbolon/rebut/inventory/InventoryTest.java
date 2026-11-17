@@ -10,11 +10,12 @@ import org.springframework.context.annotation.Import;
 
 /**
  * Every test class using this shares one Spring context and one Postgres container.
+ * The category cache TTL is short so tests can watch an entry expire.
  * The scheduled sweeper is off; tests run it by hand after moving the clock.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
-@SpringBootTest(properties = "inventory.sweeper.enabled=false")
+@SpringBootTest(properties = {"inventory.sweeper.enabled=false", "inventory.category-cache.ttl=2s"})
 @AutoConfigureMockMvc
 @Import({ContainersTestConfig.class, TestClockConfig.class})
 public @interface InventoryTest {

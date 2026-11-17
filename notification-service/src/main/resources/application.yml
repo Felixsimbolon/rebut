@@ -1,0 +1,42 @@
+# Defaults are for running from the IDE against the compose Postgres and RabbitMQ.
+# docker-compose.yml overrides them with SPRING_* variables.
+spring:
+  application:
+    name: notification-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5432/notification_db
+    username: notification_user
+    password: notification_pw
+  rabbitmq:
+    host: localhost
+    port: 5672
+    listener:
+      simple:
+        # A job that still fails after its retries goes to the dead letter queue, never back on the queue.
+        default-requeue-rejected: false
+        retry:
+          enabled: true
+          # Placeholder values until a load test gives real ones.
+          max-retries: 3
+          initial-interval: 1s
+          multiplier: 2
+          max-interval: 10s
+
+server:
+  port: 8084
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      # Tells the services apart in Prometheus.
+      application: ${spring.application.name}
+  endpoint:
+    health:
+      show-components: always

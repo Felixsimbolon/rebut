@@ -1,7 +1,7 @@
 name: rebut
 
-# Settings shared by every Spring service. Inside the network each one listens on 8080;
-# the host ports below are only there for curl and the IDE.
+# Settings shared by every Spring service. Inside the network each one listens on 8080. Only the gateway
+# publishes a port (8080); the e2e and load overrides open the others for admin calls and kill tests.
 x-spring-service: &spring-service
   mem_limit: 512m
   environment: &spring-env
@@ -23,6 +23,8 @@ services:
       INVENTORY_DB_PASSWORD: inventory_pw
       ORDER_DB_PASSWORD: order_pw
       PAYMENT_DB_PASSWORD: payment_pw
+      NOTIFICATION_DB_PASSWORD: notification_pw
+    # The infrastructure ports stay open so a service can be run from the IDE against this stack.
     ports:
       - "5432:5432"
     volumes:
@@ -64,7 +66,7 @@ services:
       retries: 10
       start_period: 20s
 
-  # Holds the delayed retry jobs of the payment service.
+  # Holds the delayed retry jobs of the payment service and the notification jobs of the order service.
   rabbitmq:
     image: rabbitmq:4.3.7-management
     mem_limit: 384m
@@ -80,6 +82,19 @@ services:
       retries: 10
       start_period: 20s
 
+  # Rate limit buckets of the gateway and the category cache of Inventory.
+  redis:
+    image: redis:8.10.3
+    mem_limit: 128m
+    # Nothing in here is worth keeping: an evicted bucket gives a buyer a full allowance again and an evicted
+    # cache entry is reloaded from Postgres. allkeys-lru keeps writes working at the limit, where noeviction would fail them.
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   inventory-service:
     <<: *spring-service
     build:
@@ -92,13 +107,15 @@ services:
       SPRING_DATASOURCE_USERNAME: inventory_user
       SPRING_DATASOURCE_PASSWORD: inventory_pw
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-    ports:
-      - "8081:8080"
+      SPRING_DATA_REDIS_HOST: redis
     depends_on:
       postgres:
         condition: service_healthy
       kafka:
         condition: service_healthy
+      # Started is enough: the cache is optional and Inventory falls back to Postgres.
+      redis:
+        condition: service_started
 
   order-service:
     <<: *spring-service
@@ -114,12 +131,13 @@ services:
       SPRING_DATASOURCE_USERNAME: order_user
       SPRING_DATASOURCE_PASSWORD: order_pw
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
-    ports:
-      - "8082:8080"
+      SPRING_RABBITMQ_HOST: rabbitmq
     depends_on:
       postgres:
         condition: service_healthy
       kafka:
+        condition: service_healthy
+      rabbitmq:
         condition: service_healthy
 
   payment-service:
@@ -136,8 +154,6 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPRING_RABBITMQ_HOST: rabbitmq
       PAYMENT_BANK_URL: http://fake-bank:8080
-    ports:
-      - "8083:8080"
     depends_on:
       postgres:
         condition: service_healthy
@@ -154,8 +170,58 @@ services:
       context: .
       args:
         SERVICE: fake-bank
+
+  # Tells buyers about the outcome of their orders; jobs come from Order through RabbitMQ.
+  notification-service:
+    <<: *spring-service
+    mem_limit: 384m
+    build:
+      context: .
+      args:
+        SERVICE: notification-service
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/notification_db
+      SPRING_DATASOURCE_USERNAME: notification_user
+      SPRING_DATASOURCE_PASSWORD: notification_pw
+      SPRING_RABBITMQ_HOST: rabbitmq
+    depends_on:
+      postgres:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+  # The only service with a published port. Buyers come in here and the rate limit is applied here.
+  gateway:
+    <<: *spring-service
+    # At 384m the gateway hit its cgroup limit 245 and 1,018 times in the first two runs at 700 buyers; at 512m it hit it 959 times in one of the next two. See load-tests/RESULTS.md, "Through the gateway".
+    mem_limit: 512m
+    build:
+      context: .
+      args:
+        SERVICE: gateway
+    environment:
+      <<: *spring-env
+      SPRING_DATA_REDIS_HOST: redis
+      GATEWAY_ORDERURL: http://order-service:8080
+      GATEWAY_INVENTORYURL: http://inventory-service:8080
+    # Health and metrics are on the management port 9081, which is not published; /actuator on 8080 is a 404.
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9081/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 180s
     ports:
-      - "8090:8080"
+      - "8080:8080"
+    depends_on:
+      order-service:
+        condition: service_healthy
+      inventory-service:
+        condition: service_healthy
+      # Started is enough: the gateway lets requests through unlimited while Redis is down.
+      redis:
+        condition: service_started
 
   # Metrics and dashboards. Only started with: docker compose --profile observability up
   prometheus:

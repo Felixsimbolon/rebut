@@ -10,6 +10,7 @@ abstract class E2eTest {
     static void stackIsUp() {
         Stack.awaitHealthy(Stack.INVENTORY);
         Stack.awaitHealthy(Stack.ORDER);
+        Stack.awaitHealthy(Stack.GATEWAY_MANAGEMENT);
     }
 
     static void summary(String scenario, String details) {

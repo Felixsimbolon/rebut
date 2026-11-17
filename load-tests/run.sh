@@ -14,6 +14,8 @@
 # Environment:
 #   EXTRA_COMPOSE  a compose override, used only by the kill and start commands. To apply an
 #                  experiment, recreate the service with it yourself first.
+#   BOTS           how many bots send POST /orders in a loop during the rush, each with its own buyer id (default 0)
+#   BOT_SECONDS    how long the bots keep sending (default 20)
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and
 #                  simulation.log) into; without it the report's location is printed.
 set -euo pipefail
@@ -39,7 +41,7 @@ swap_before=$(swapped_out)
 # Times a service's container hit its own memory limit. A JVM that goes over the limit has its pages
 # pushed to swap or dropped from the page cache, which slows it without any error.
 limit_hits() {
-  for service in order-service inventory-service payment-service; do
+  for service in order-service inventory-service payment-service gateway notification-service; do
     echo "$service=$(docker exec "rebut-$service-1" sh -c 'grep "^max " /sys/fs/cgroup/memory.events' | cut -d' ' -f2)"
   done | tr '\n' ' '
 }
@@ -84,7 +86,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -v "$repo:/src" -v rebut-m2:/root/.m2 -w /src maven:3.9.16-eclipse-temurin-25 \
   mvn -B -q -pl load-tests gatling:test \
   -Dbuyers="$buyers" -Dtickets="$tickets" -DrampSeconds="$ramp" \
-  -DorderUrl=http://order-service:8080 -DinventoryUrl=http://inventory-service:8080 \
+  -DgatewayUrl=http://gateway:8080 -DinventoryUrl=http://inventory-service:8080 \
+  -Dbots="${BOTS:-0}" -DbotSeconds="${BOT_SECONDS:-20}" \
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
 echo "[load] gatling finished at $(date +%s)"
 wait

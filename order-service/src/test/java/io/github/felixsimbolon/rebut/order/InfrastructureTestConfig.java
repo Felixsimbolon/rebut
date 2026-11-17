@@ -5,6 +5,7 @@ import org.springframework.boot.testcontainers.service.connection.ServiceConnect
 import org.springframework.context.annotation.Bean;
 import org.testcontainers.kafka.KafkaContainer;
 import org.testcontainers.postgresql.PostgreSQLContainer;
+import org.testcontainers.rabbitmq.RabbitMQContainer;
 
 /** Containers shared by every test class that imports this, via Spring's context cache. */
 @TestConfiguration(proxyBeanMethods = false)
@@ -20,5 +21,11 @@ public class InfrastructureTestConfig {
     @ServiceConnection
     KafkaContainer kafka() {
         return new KafkaContainer("apache/kafka:4.4.0");
+    }
+
+    @Bean
+    @ServiceConnection
+    RabbitMQContainer rabbit() {
+        return new RabbitMQContainer("rabbitmq:4.3.7-management");
     }
 }

@@ -1,5 +1,24 @@
 # Used with docker-compose.yml by the e2e tests; a 30s hold lets them watch holds expire.
+# The services publish no port in the base file. The tests reach them directly for admin setup, the fake
+# bank's admin endpoints and health checks after a kill, and send buyer traffic through the gateway.
 services:
   inventory-service:
     environment:
       INVENTORY_HOLDDURATION: 30s
+    ports:
+      - "8081:8080"
+  order-service:
+    ports:
+      - "8082:8080"
+  payment-service:
+    ports:
+      - "8083:8080"
+  notification-service:
+    ports:
+      - "8084:8080"
+  fake-bank:
+    ports:
+      - "8090:8080"
+  gateway:
+    ports:
+      - "9081:9081"
