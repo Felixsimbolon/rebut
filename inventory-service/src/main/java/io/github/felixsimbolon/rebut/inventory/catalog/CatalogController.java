@@ -29,14 +29,17 @@ class CatalogController {
     }
 
     private final CatalogRepository catalog;
+    private final CategoryCache cache;
 
-    CatalogController(CatalogRepository catalog) {
+    CatalogController(CatalogRepository catalog, CategoryCache cache) {
         this.catalog = catalog;
+        this.cache = cache;
     }
 
     @PostMapping("/admin/events")
     ResponseEntity<Event> createEvent(@Valid @RequestBody CreateEvent request) {
         Event event = catalog.createEvent(request.name());
+        cache.evict(event.id());
         return ResponseEntity.created(URI.create("/events/" + event.id() + "/categories")).body(event);
     }
 
@@ -44,6 +47,8 @@ class CatalogController {
     ResponseEntity<Category> createCategory(@PathVariable UUID eventId, @Valid @RequestBody CreateCategory request) {
         try {
             Category category = catalog.createCategory(eventId, request.name(), request.total(), request.price());
+            // The insert has committed (no surrounding transaction), so a reader that misses now sees it.
+            cache.evict(eventId);
             return ResponseEntity.created(URI.create("/events/" + eventId + "/categories")).body(category);
         } catch (DuplicateKeyException e) {
             throw new ResponseStatusException(HttpStatus.CONFLICT,
@@ -55,9 +60,11 @@ class CatalogController {
 
     @GetMapping("/events/{eventId}/categories")
     List<Category> categories(@PathVariable UUID eventId) {
-        if (!catalog.eventExists(eventId)) {
-            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event " + eventId + " not found");
-        }
-        return catalog.categoriesOf(eventId);
+        return cache.getOrLoad(eventId, () -> {
+            if (!catalog.eventExists(eventId)) {
+                throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event " + eventId + " not found");
+            }
+            return catalog.categoriesOf(eventId);
+        });
     }
 }

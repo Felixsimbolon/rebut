@@ -13,6 +13,12 @@ spring:
     url: jdbc:postgresql://localhost:5432/inventory_db
     username: inventory_user
     password: inventory_pw
+  data:
+    redis:
+      host: localhost
+      # Short, so a slow Redis costs a page view a fraction of a second before it falls back to Postgres.
+      timeout: 200ms
+      connect-timeout: 200ms
   kafka:
     bootstrap-servers: localhost:9092
     consumer:
@@ -35,6 +41,10 @@ management:
       percentiles-histogram:
         # Buckets so p95 and p99 can be computed in Prometheus.
         http.server.requests: true
+  health:
+    redis:
+      # The cache is optional, so a Redis outage must not mark the service down.
+      enabled: false
   endpoint:
     health:
       show-components: always
@@ -47,6 +57,8 @@ inventory:
     enabled: true
     interval: 1s
     batch-size: 500
+  category-cache:
+    ttl: 5s
 
 logging:
   level:
