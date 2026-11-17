@@ -93,6 +93,15 @@ class WaitingRoomAdminTests {
     }
 
     @Test
+    void theRoomsMetricsAreServedOnTheManagementPort() {
+        String metrics = management.get("/actuator/prometheus").body();
+
+        assertThat(metrics).contains("gateway_waitingroom_joined_total", "gateway_waitingroom_admitted_total",
+                "gateway_waitingroom_skipped_abandoned_total", "gateway_waitingroom_redis_failures_total",
+                "gateway_waitingroom_tokens_rejected_total{", "reason=\"missing\"", "reason=\"invalid\"");
+    }
+
+    @Test
     void openingFailsClearlyWhenTheEventIsUnknownHasNoCategoriesOrTheIdIsBad() {
         String unknown = UUID.randomUUID().toString();
         INVENTORY.respondTo("/events/" + unknown + "/categories", 404, "{\"status\":404}");
