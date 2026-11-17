@@ -8,6 +8,9 @@ spring:
     encoding:
       # Otherwise a charset is appended to the Content-Type that reaches the services.
       enabled: false
+  data:
+    redis:
+      host: redis
   mvc:
     problemdetails:
       enabled: true
@@ -39,3 +42,21 @@ management:
 gateway:
   order-url: http://order-service:8080
   inventory-url: http://inventory-service:8080
+  # The limits below are starting values, not measured. Tune them from load test results.
+  rate-limit:
+    # POST /orders and POST /orders/{id}/pay: a short burst for a retry or a double click, then about one per refill-period.
+    write:
+      capacity: 5
+      refill-tokens: 1
+      refill-period: 5s
+    # GET routes: room for polling an order once a second plus bursts when a page loads several things at once.
+    read:
+      capacity: 20
+      refill-tokens: 5
+      refill-period: 1s
+    # Longest a request waits on Redis before it is let through unlimited. Opening a connection takes longer than a command.
+    redis-connect-timeout: 2s
+    redis-timeout: 200ms
+    redis-retry-interval: 5s
+    # Idle buckets are dropped from Redis this long after they are full again.
+    expiry-margin: 1m
