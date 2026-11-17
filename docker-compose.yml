@@ -102,6 +102,8 @@ services:
 
   order-service:
     <<: *spring-service
+    # At 512m Order hit its cgroup limit over a thousand times at 700 buyers and the VM swapped; see load-tests/RESULTS.md.
+    mem_limit: 768m
     build:
       context: .
       args:

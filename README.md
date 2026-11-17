@@ -10,7 +10,7 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 5: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle, and checked again after a ticket rush of up to 700 buyers with a service killed during it. Metrics, a dashboard and a load test are in place; see "Measured results". There is no gateway or rate limiting yet.
+Stage 5: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle, and checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. Metrics, a dashboard and a load test are in place; see "Measured results". There is no gateway or rate limiting yet.
 
 ## Placing an order
 
@@ -221,15 +221,17 @@ A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per 
 
 | Buyers : tickets | Requests | Failed | Place order p50 / p95 | Buyer's wait for "held" or "sold out" p50 / p95 |
 | --- | --- | --- | --- | --- |
-| 200 : 40 | 1,842 | 0% | 0.64 s / 2.0 s | 6.2 s / 8.4 s |
-| 400 : 80 | 2,288 | 0% | 0.18 s / 1.0 s | 1.1 s / 2.3 s |
-| 700 : 140 | 7,418 | 0% | 0.33 s / 3.0 s | 6.0 s / 9.0 s |
+| 700 : 140, run 1 | 10,797 | 0% | 5.2 s / 13.3 s | 24.4 s / 28.5 s |
+| 700 : 140, run 2 | 4,689 | 0% | 0.91 s / 3.3 s | 2.6 s / 4.7 s |
+| 700 : 140, run 3 | 5,970 | 0% | 0.40 s / 1.4 s | 2.1 s / 3.6 s |
+| 1000 : 200, run 1 | 7,925 | 0% | 0.59 s / 2.4 s | 2.3 s / 3.7 s |
+| 1000 : 200, run 2 | 15,019 | 0% | 1.0 s / 3.2 s | 6.1 s / 9.3 s |
 
-How it was measured: one run each on 2026-11-16 on a Windows laptop (4 threads), with every service, the databases, Kafka and the load generator in one Docker VM of about 4.8 GB, default settings (512 MB per service, connection pools of 10, tickets held for 2 minutes). Only runs that stayed under 1% failed requests, did not swap, and passed the promise check are listed. The same 700 : 140 run was repeated twice and both repeats swapped, with place order p95 three to five times higher, and 1000 : 200 swapped too, so none of those are results. The cause found is Order's 512 MB container limit, not the code; see `load-tests/RESULTS.md`.
+How it was measured: all runs on 2026-11-16 on a Windows laptop (4 threads), with every service, the databases, Kafka and the load generator in one Docker VM of about 4.8 GB, in one sitting on the same containers, one run after the other. Settings: 512 MB per service except Order at 768 MB, connection pools of 10, tickets held for 2 minutes. The three runs at 700 : 140 are all listed and do not agree: run 1 was slower than runs 2 and 3 by a factor of 4 to 9.5 in place order p95 (13.3 s against 3.3 s and 1.4 s) with no swapping, and why was not found. A third run at 1000 : 200 swapped 24,867 pages after Order's heap had grown to nearly its maximum (551 of 557 MiB) and the container hit its 768 MB limit 677 times, so it is not a result (its order to "held" or "sold out" p50 was 20.7 s); the other runs are clean (under 1% failed, under 1,000 pages swapped, promise check passed). At Order's earlier 512 MB limit two of three repeats at 700 : 140 swapped. See `load-tests/RESULTS.md`; the numbers for the old 512 MB limit are kept there as history.
 
-Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out, and the bank held money only for the confirmed ones.
+Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out (two orders ended expired in the Order run), and the bank held money only for the confirmed ones. All three of these runs swapped more than 1,000 pages, so they show the promises holding, not clean timings.
 
-The full tables, the method, an experiment with G1 garbage collection and one with a larger Order container, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
+The full tables, the method, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
