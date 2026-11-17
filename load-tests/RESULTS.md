@@ -1,12 +1,12 @@
 # Load test results
 
-Everything below was measured on 2026-11-16 (the section "Through the gateway" on 2026-11-17) on one laptop. These are numbers for this machine and this
+Everything below was measured on 2026-11-16 (the section "Through the gateway" on 2026-11-17, in two rounds) on one laptop. These are numbers for this machine and this
 setup, not for production hardware. Each cell comes from one run unless it says otherwise; one run is weak
 evidence, and the repeats show how far the same run can differ from itself.
 
 Three sets of runs are below. The first ("Runs on the 768 MB default") was made after the Order container limit
 was raised from 512 MB to 768 MB (commit `20bb965`), with buyers calling Order directly. "Through the gateway" was made
-after Stage 4, with buyers calling the gateway; its runs are not clean. Everything after it ("old 512 MB
+after Stage 4, with buyers calling the gateway; its runs, in both rounds, are not clean. Everything after it ("old 512 MB
 default") was measured before the 768 MB change, with Order at 512 MB, and is kept as history. The Method section
 below describes the direct runs; "Through the gateway" lists where it differs.
 
@@ -169,6 +169,8 @@ restarted from zero. Place order p50 / p95 / p99 were 1,027 / 3,068 / 4,365, 742
 
 ## Through the gateway
 
+Two rounds. The first (G1 and G2) was made with the gateway as first built: 384 MB container, one 200 ms Redis timeout switching limiting off for 5 seconds, a 5 second read timeout. It is kept as history; the second round (G3 and G4, under "Second round" below) has the settings and fixes listed there.
+
 Measured on 2026-11-17 on the same laptop, after Stage 4 added the gateway, Redis and the Notification service.
 **Two runs were made and neither is a clean result: both swapped, and the gateway let most requests through
 unchecked. A third run was not made** because the stop rule for this work said to stop when the VM swaps
@@ -272,6 +274,117 @@ Reading the runs:
 - **What was not measured:** a third run, a clean run, the rate limit on a healthy gateway, a gateway with a larger container
   or lower heap fraction, a longer read timeout, and a gateway cold start (the first requests after the gateway starts met a 200 ms Redis
   timeout in the e2e runs, and the warm-up shows 8 504s and 1 500 on a cold stack).
+
+### Second round: gateway at 512 MB with the fixes (G3, G4)
+
+Measured later on 2026-11-17 on the same laptop. **Neither run is a clean result, and a third was not made.** G3 swapped
+1,333 pages and failed 3.75% of requests; G4 swapped 20,318 pages and the gateway container hit its own limit 959 times.
+Two runs in a row swapped, so the stop rule applied and the series ended at two runs. G1 and G2 above stay as history: they
+were made with the old gateway settings listed below.
+
+**What changed since G1 and G2, and in which commit.**
+
+| Setting | G1, G2 | G3, G4 | Commit |
+| --- | --- | --- | --- |
+| Gateway container limit | 384 MB | 512 MB | `262fcc1` |
+| Redis command timeout | 200 ms | 500 ms | `5cb1d36` |
+| Failed Redis calls in a row before limiting is skipped | 1 | 3 (calls in flight together count as one) | `5cb1d36` |
+| How long Redis is skipped | 5 s | 2 s | `5cb1d36` |
+| Redis connection | opened by the first request | opened in the background at startup | `5cb1d36` |
+| Response body cut off by the read timeout | 500, `IOException: closed` | 504 (timeout) or 502, nothing retried | `0f90cf4` |
+| Gateway read timeout | 5 s | 30 s | `af078fc` |
+| Actuator | on the public port 8080 | on management port 9081, not published (published only by the e2e and load overrides) | `5ede71a`, `ca55460` |
+
+The timeout, failure count and skip interval are settings I chose, not measurements. Everything else is as in the method above:
+the same 10 bots (their own buyer id, `POST /orders` with a new key in a loop for 15 seconds from the start of the rush,
+quantity 1), the same limits (writes 5 tokens refilled at 1 per 5 seconds, reads 20 tokens refilled at 5 per second),
+`load-tests/run.sh` started with `BOTS=10 BOT_SECONDS=15`, and the stack started from nothing with `down -v` and
+`docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait` plus `up -d prometheus`. Two things
+were different in how the series was run. The first 200:40 warm-up could not finish its promise check because the load
+override did not yet publish the gateway's management port (fixed in `ca55460`, then the gateway was recreated); that
+attempt is not listed. A second 200:40 warm-up followed on the same stack, and then G3 and G4 20 seconds apart. The
+Prometheus figures are the growth of the counters between the "gatling started" and "gatling finished" lines of `run.sh`.
+
+| Run | Buyers:tickets | Requests | Failed | Mean req/s | Swapped pages | Limit hits: gateway / Order, Inventory, Payment, Notification | Clean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Warm-up | 200:40 + 10 bots | 813 | 26.1% (all 212 are bot 429s; buyers 0) | 48 | 611 | 0 / 0 | not a result |
+| G3 | 700:140 + 10 bots | 1,947 | 3.75% (73, all 503; bots 0) | 61 | 1,333 | 0 / 0 | no, swapped and over 1% failed |
+| G4 | 700:140 + 10 bots | 2,375 | 0.59% (14: 10 buyer 504s, 4 bot 429s) | 70 | 20,318 | 959 / 0 | no, swapped and the gateway hit its limit |
+
+A bot 429 is a failed request in Gatling's report, so the warm-up's 26.1% is the limit working, not an error rate.
+
+| Run | Place order p50 / p95 / p99 (ms) | Order to held or sold out p50 / p95 / p99 (ms) | Pay to final result p50 / p95 / p99 (ms) |
+| --- | --- | --- | --- |
+| Warm-up | 2,542 / 5,087 / 5,436 | 5,736 / 7,390 / 8,465 | 6,767 / 7,278 / 7,332 |
+| G3 | 7,715 / 15,565 / 18,213 | 13,652 / 18,758 / 19,975 | 15,953 / 17,482 / 19,177 |
+| G4 | 3,878 / 8,163 / 9,335 | 13,064 / 21,290 / 22,422 | 12,581 / 14,837 / 16,262 |
+
+Percentiles include failed requests, as before. Successful "order to held or sold out" were 631 of 700 buyers in G3 and 690 of 700 in G4.
+
+| Run | Final order statuses (bots included) | Bank (charged / declined) | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Order outbox oldest (max) | CPU max, Order / Inventory / Payment |
+| --- | --- | --- | --- | --- | --- | --- |
+| Warm-up | 12 confirmed, 10 expired, 1 payment failed, 247 sold out | 12 / 1 | 7 | 0.30 s (0.23 s) | 0.5 s | 16% / 8% / 8% |
+| G3 | 52 confirmed, 18 expired, 4 payment failed, 630 sold out | 52 / 4 | 90 | 0.46 s (0.22 s) | 1.1 s | 23% / 7% / 11% |
+| G4 | 50 confirmed, 15 expired, 6 payment failed, 686 sold out | 50 / 6 | 25 | 0.70 s (0.26 s) | 0.9 s | 18% / 7% / 6% |
+
+G3 has 704 orders and G4 757 for 700 buyers plus the bots: requests that failed before Order created an order are not
+retried, and bots add orders. The promise check passed in the warm-up, G3 and G4.
+
+| Run | Bot requests | Bot 202 | Bot 429 | Normal-buyer 429s | Gateway decisions: allowed / limited / failed open | Gateway CPU max | Gateway GC pauses, total (longest 5 s step) | Gateway heap committed at end | Redis memory used / peak | Notifications sent / expected |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Warm-up | 282 | 70 | 212 | 0 | 599 / 212 / 2 | 24% | 0.79 s (0.39 s) | 83 MiB | not recorded | 23 / 23 |
+| G3 | 59 | 59 | 0 | 0 | 1,913 / 0 / 34 | 22% | 4.76 s (1.65 s) | 204 MiB | 1.49 MiB / 1.80 MiB | 74 / 74 |
+| G4 | 69 | 65 | 4 | 0 | 2,280 / 4 / 91 | 50% | 11.32 s (6.28 s) | 366 MiB | 1.51 MiB / 1.81 MiB | 71 / 71 |
+
+Bot orders in Order's database: 59 in G3 (14 `EXPIRED`, 45 `SOLD_OUT`) and 65 in G4 (15 `EXPIRED`, 50 `SOLD_OUT`).
+Notifications are the rows in `notification_db` whose kind equals the order's final status, compared with the number of
+orders that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`; by kind they were 52, 4 and 18 in G3 and 50, 6
+and 15 in G4 (confirmed, payment failed, expired), none `REFUNDED`. Redis held no keys at the end of G3 and G4 and evicted none. In both runs the gateway counted
+exactly the requests it decided on (1,913 + 34 = 1,947 and 2,280 + 4 + 91 = 2,375 against Gatling's request counts).
+
+Reading the runs:
+
+- **Fail open is down from about 70% of decisions to 1.7% and 3.8%.** G1 and G2 failed open for 795 of 1,136 and 821 of
+  1,088 gateway requests; G3 and G4 for 34 of 1,947 and 91 of 2,375. The gateway log has no "failed N times in a row" line,
+  so limiting was never switched off during the warm-up, G3 or G4; every fail-open was a single call that failed or timed out
+  and let that one request through. The gateway log has 7 warnings of that kind (the warning is rate limited, so it does not
+  count every one). This compares two sets of settings on one machine; which of the changes did most was not varied.
+- **The limit held bots back when the gateway was fast and hardly mattered when it was slow.** In the warm-up the bots sent
+  282 requests and 212 got a 429. In G3 and G4 they sent only 59 and 69, because each bot request took a median of 2.0 s
+  and 1.8 s and a 95th percentile of 12.1 s and 6.8 s, so each bot was answered about 6 times in 15 seconds, within what
+  the write bucket allows (5 at once and one more every 5 seconds). The bots got 0 and 4 429s. How much the limit takes off
+  a bot on a gateway that is both healthy and under a full rush was therefore again not measured.
+- **No normal buyer got a 429** in the warm-up, G3 or G4. No limit decision is waiting on that.
+- **The 500s are gone.** The gateway never logged `IOException: closed` in G3 and G4 (0 lines; G1 and G2 had 264 and 102
+  500s). The cause and the fix are in commit `0f90cf4`. With the 30 second read timeout the 504s of G1 and G2 (310 and 70)
+  were 0 in G3 and 10 in G4.
+- **G3's failures were 73 gateway 503s and G4's buyer failures were 10 gateway 504s; their cause was not established.**
+  Prometheus counts all 73 503s on the gateway (55 on `POST /orders`, 14 on `GET /orders/{id}`, 4 on `POST /orders/{id}/pay`)
+  and none on Order. The gateway answers 503 when it cannot reach a service, which includes its 2 second connect timeout.
+  The gateway's own maximum for its 504s, read after the run, was about 6 s, well under the 30 second read timeout, so
+  they were not the read timeout expiring. A gateway pause could explain both (the longest 5 second step of GC was 6.28 s
+  in G4), but the exception was not logged, so that is a guess.
+- **The gateway container is the one that swapped, and 512 MB is still too small for it after a few rushes.** In G4 its limit
+  counter grew by 959 while the other four stayed at 0. After G4 its cgroup read `anon` 489 MiB of the 512 MiB limit with
+  98 MiB in swap, its committed heap was 366 MiB against a maximum of 371 MiB, and its GC totalled 11.3 s (longest step
+  6.3 s, CPU 50%). G3 had 0 limit hits but already swapped 1,333 pages, and the gateway's committed heap had grown from
+  83 MiB (warm-up) to 204 MiB. The pattern matches Order at 768 MB in the direct runs: a long-lived Serial GC JVM grows its
+  heap towards the 75% default maximum and the rest of the process no longer fits. The VM as a whole was not out of memory
+  (after G4 it reported about 1.6 GB available and 1.9 GB of swap free). That the heap growth is the cause is a reading of
+  these counters; neither the heap fraction nor a bigger limit was varied.
+- **Comparison with the 768 MB direct runs (A1 to A3).** At the same 700:140 size the direct runs had 0% failed requests and
+  place order p50 / p95 of 5,224 / 13,286 ms (A1), 908 / 3,288 (A2) and 399 / 1,416 (A3). Through the gateway place order was
+  7,715 / 15,565 (G3) and 3,878 / 8,163 ms (G4); the order to held or sold out p50 was 13.7 s and 13.1 s against 24.4 s, 2.6 s
+  and 2.1 s; and 3.75% and 0.59% of requests failed. G3 is in the range of A1, the slow direct run; G4 is better than A1 and
+  worse than A2 and A3. These are not like for like: the gateway runs add three containers (gateway, Redis, Notification) and
+  ten bots that take tickets (14 and 15 of 140 expired holds are bots'), and both swapped, while A2 and A3 did not. The direct
+  runs themselves differed from each other by a factor of 4 to 9.5, so a difference of this size between two runs is
+  not evidence that the gateway adds or does not add latency.
+- **The promise check and the notification check passed in all three runs**, including the two that swapped (23, 74 and 71
+  notifications sent, 23, 74 and 71 expected).
+- **What was not measured:** a clean run through the gateway, a third run, the gateway with a lower heap fraction or a larger
+  limit (the next thing to decide), the cause of the 503s and 504s above, and the rate limit against bots on a gateway that
+  is healthy under a full rush.
 
 ## Old 512 MB default: stepped runs
 
