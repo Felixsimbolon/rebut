@@ -17,14 +17,16 @@ class Admitter {
 
     private final RoomStore store;
     private final RoomDirectory directory;
+    private final SoldOutWatcher soldOut;
     private final RoomMetrics metrics;
     private final WaitingRoomProperties properties;
     private final SecureRandom random = new SecureRandom();
 
-    Admitter(RoomStore store, RoomDirectory directory, RoomMetrics metrics,
+    Admitter(RoomStore store, RoomDirectory directory, SoldOutWatcher soldOut, RoomMetrics metrics,
             WaitingRoomProperties properties) {
         this.store = store;
         this.directory = directory;
+        this.soldOut = soldOut;
         this.metrics = metrics;
         this.properties = properties;
     }
@@ -35,6 +37,7 @@ class Admitter {
             directory.replace(store.categoryMap());
             for (String eventId : store.openRooms()) {
                 admitFor(eventId);
+                soldOut.checkIfDue(eventId);
             }
         } catch (RoomUnavailable e) {
             // Counted and logged by the store; the next tick tries again.
