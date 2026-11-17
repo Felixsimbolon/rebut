@@ -11,6 +11,9 @@ spring:
   data:
     redis:
       host: redis
+      # The waiting room fails closed, so its Redis calls give up quickly and answer 503. Settings, not measurements.
+      timeout: 500ms
+      connect-timeout: 2s
   http:
     clients:
       # Time allowed to open a connection to a service; failing it is a 503.
@@ -32,7 +35,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus
+        include: health,prometheus,waitingroom
   metrics:
     tags:
       # Tells the services apart in Prometheus.
@@ -73,3 +76,25 @@ gateway:
     redis-retry-interval: 2s
     # Idle buckets are dropped from Redis this long after they are full again.
     expiry-margin: 1m
+  # Waiting room settings below are starting values, not measured. The admission rate is set per room when the admin
+  # opens it (default-rate only fills in when it is left out), and is to be chosen from load test results.
+  waiting-room:
+    # One gateway instance admits per room per tick, so the rate is spread over ticks of this length.
+    tick: 1s
+    # Buyers let in per second.
+    default-rate: 10
+    # How long an admission token works. Orders retried inside it reuse the token; after it the place is lost.
+    default-token-window: 60s
+    # A waiting buyer who has not polled for this long is dropped and must rejoin at the back.
+    default-abandon-after: 30s
+    # Inventory's category list is read at most this often per room, across all gateway instances.
+    sold-out-check-interval: 5s
+    inventory-timeout: 2s
+    # Sent with a 503 while Redis does not answer.
+    retry-after: 5s
+    # Upper bound of pollAfterSeconds in the queue status answer.
+    max-poll-seconds: 5
+    # Most abandoned buyers removed per room per tick, so one tick cannot hold Redis for long.
+    sweep-limit: 1000
+    # While a room is open the gateway reads the order body to find the category; larger bodies get 413.
+    max-order-body: 16KB

@@ -1,0 +1,79 @@
+package io.github.felixsimbolon.rebut.gateway.waitingroom;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+import org.springframework.stereotype.Component;
+
+@Component
+class RoomMetrics {
+
+    private final MeterRegistry registry;
+    private final Counter joined;
+    private final Counter admitted;
+    private final Counter skippedAbandoned;
+    private final Counter redisFailures;
+    private final Counter missingToken;
+    private final Counter invalidToken;
+    private final Map<String, AtomicLong> queueLengths = new ConcurrentHashMap<>();
+
+    RoomMetrics(MeterRegistry registry) {
+        this.registry = registry;
+        joined = Counter.builder("gateway.waitingroom.joined")
+                .description("Buyers who entered a queue; joining again while queued is not counted").register(registry);
+        admitted = Counter.builder("gateway.waitingroom.admitted")
+                .description("Buyers given an admission token by this instance").register(registry);
+        skippedAbandoned = Counter.builder("gateway.waitingroom.skipped_abandoned")
+                .description("Queued buyers removed because they stopped polling").register(registry);
+        redisFailures = Counter.builder("gateway.waitingroom.redis_failures")
+                .description("Waiting room calls that Redis did not answer").register(registry);
+        missingToken = rejected("missing");
+        invalidToken = rejected("invalid");
+    }
+
+    void joined() {
+        joined.increment();
+    }
+
+    void admitted(int count) {
+        admitted.increment(count);
+    }
+
+    void skippedAbandoned(int count) {
+        skippedAbandoned.increment(count);
+    }
+
+    void redisFailure() {
+        redisFailures.increment();
+    }
+
+    void tokenRejected(boolean missing) {
+        (missing ? missingToken : invalidToken).increment();
+    }
+
+    void queueLength(String eventId, long length) {
+        queueLengths.computeIfAbsent(eventId, id -> {
+            AtomicLong value = new AtomicLong();
+            Gauge.builder("gateway.waitingroom.queue_length", value, AtomicLong::get)
+                    .description("Buyers waiting in an open room, as last seen by this instance's admitter")
+                    .tag("event", id).register(registry);
+            return value;
+        }).set(length);
+    }
+
+    void roomClosed(String eventId) {
+        if (queueLengths.remove(eventId) != null) {
+            registry.find("gateway.waitingroom.queue_length").tag("event", eventId).meters()
+                    .forEach(registry::remove);
+        }
+    }
+
+    private Counter rejected(String reason) {
+        return Counter.builder("gateway.waitingroom.tokens_rejected")
+                .description("POST /orders refused for a roomed category because of the admission token")
+                .tag("reason", reason).register(registry);
+    }
+}

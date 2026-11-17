@@ -28,6 +28,10 @@ final class Http {
         return send(HttpRequest.newBuilder(URI.create(baseUrl + path)).POST(BodyPublishers.ofString(body)), headers);
     }
 
+    HttpResponse<String> delete(String path, String... headers) {
+        return send(HttpRequest.newBuilder(URI.create(baseUrl + path)).DELETE(), headers);
+    }
+
     private HttpResponse<String> send(HttpRequest.Builder builder, String... headers) {
         builder.timeout(Duration.ofSeconds(30));
         if (headers.length > 0) {

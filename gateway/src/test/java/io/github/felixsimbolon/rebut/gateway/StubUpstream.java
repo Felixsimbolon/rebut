@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -22,6 +23,10 @@ final class StubUpstream implements AutoCloseable {
     private final String name;
     private final HttpServer server;
     private final List<Received> received = new CopyOnWriteArrayList<>();
+    private final Map<String, Canned> canned = new ConcurrentHashMap<>();
+
+    private record Canned(int status, String body) {
+    }
 
     StubUpstream(String name, boolean neverAnswers) {
         this.name = name;
@@ -55,6 +60,11 @@ final class StubUpstream implements AutoCloseable {
         return List.copyOf(received);
     }
 
+    /** Answers GET and POST on exactly this path with the given status and body, ahead of the built-in answers. */
+    void respondTo(String path, int status, String body) {
+        canned.put(path, new Canned(status, body));
+    }
+
     void reset() {
         received.clear();
     }
@@ -74,7 +84,10 @@ final class StubUpstream implements AutoCloseable {
     private void answer(HttpExchange exchange) throws IOException {
         record(exchange);
         String path = exchange.getRequestURI().getRawPath();
-        if (path.contains("/stall-after-headers/")) {
+        Canned fixed = canned.get(path);
+        if (fixed != null) {
+            reply(exchange, fixed.status(), fixed.body());
+        } else if (path.contains("/stall-after-headers/")) {
             stallAfterHeaders(exchange, 1000, 10, lastNumber(path));
         } else if (path.contains("/stall-after-20k/")) {
             stallAfterHeaders(exchange, 100_000, 20_000, lastNumber(path));
