@@ -9,7 +9,12 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record InventoryProperties(
         @DefaultValue("4") int maxTicketsPerOrder,
         @DefaultValue("10m") Duration holdDuration,
-        @DefaultValue Sweeper sweeper) {
+        @DefaultValue Sweeper sweeper,
+        @DefaultValue CategoryCache categoryCache) {
+
+    /** How long the event page may show a remaining count from Redis instead of the database. */
+    public record CategoryCache(@DefaultValue("5s") Duration ttl) {
+    }
 
     public record Sweeper(
             @DefaultValue("true") boolean enabled,
