@@ -16,8 +16,11 @@
 #                  experiment, recreate the service with it yourself first.
 #   BOTS           how many bots send POST /orders in a loop during the rush, each with its own buyer id (default 0)
 #   BOT_SECONDS    how long the bots keep sending (default 20)
+#   WAITING_ROOM   1 opens a waiting room for the run's event; buyers then queue, and bots (no token) must get no order
+#   ADMIT_RATE     buyers let in per second, needed with WAITING_ROOM=1
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and
-#                  simulation.log) into; without it the report's location is printed.
+#                  simulation.log) and the per-buyer buyers.csv into, with report.txt from load-tests/report.sh;
+#                  without it the report's location is printed.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -28,7 +31,12 @@ kill_service=${4:-}
 compose=(docker compose -f docker-compose.yml -f docker-compose.load.yml ${EXTRA_COMPOSE:+-f "$EXTRA_COMPOSE"})
 run_file="$PWD/load-tests/target/load-run.properties"
 verify_log="$PWD/load-tests/target/verify.log"
-rm -f "$run_file"
+buyers_csv="$PWD/load-tests/target/buyers.csv"
+waiting_room=${WAITING_ROOM:-0}
+if [[ "$waiting_room" == 1 ]]; then
+  : "${ADMIT_RATE:?ADMIT_RATE is needed with WAITING_ROOM=1}"
+fi
+rm -f "$run_file" "$buyers_csv"
 rm -rf load-tests/target/gatling
 
 # Pages the Docker VM has written to swap since it booted. A run during which this grows measured
@@ -88,8 +96,11 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -Dbuyers="$buyers" -Dtickets="$tickets" -DrampSeconds="$ramp" \
   -DgatewayUrl=http://gateway:8080 -DinventoryUrl=http://inventory-service:8080 \
   -Dbots="${BOTS:-0}" -DbotSeconds="${BOT_SECONDS:-20}" \
+  -DwaitingRoom="$([[ "$waiting_room" == 1 ]] && echo true || echo false)" -DadmitRate="${ADMIT_RATE:-0}" \
+  -DmanagementUrl=http://gateway:9081 -DbuyersCsv=/src/load-tests/target/buyers.csv \
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
-echo "[load] gatling finished at $(date +%s)"
+gatling_end=$(date +%s)
+echo "[load] gatling finished at $gatling_end"
 wait
 
 category=$(grep '^category=' "$run_file" | cut -d= -f2)
@@ -101,14 +112,36 @@ echo "[load] pages swapped out during the run: $((swap_after - swap_before))"
 echo "[load] container memory limit hits before: $limits_before"
 echo "[load] container memory limit hits after:  $(limit_hits)"
 
+# A notified final status (CONFIRMED, PAYMENT_FAILED, REFUNDED, EXPIRED) needs a notification of that kind. The promise check
+# above already fails the run if one is missing; this prints the numbers.
+orders_final=$(docker exec rebut-postgres-1 psql -U postgres -d order_db -tAF' ' \
+  -c "select id, status from orders where category_id = '$category'")
+notified=$(docker exec rebut-postgres-1 psql -U postgres -d notification_db -tAF' ' -c "select order_id, kind from notifications")
+echo "[load] notifications sent / expected: $(awk 'NR == FNR { if ($1 != "") sent[$1 " " $2] = 1; next }
+  $2 ~ /^(CONFIRMED|PAYMENT_FAILED|REFUNDED|EXPIRED)$/ { expected++; if (($1 " " $2) in sent) found++ }
+  END { printf "%d / %d", found, expected }' <(echo "$notified") <(echo "$orders_final"))"
+
+# Bots send no token, so with a room none of their orders may exist, whatever status the gateway answered.
+bot_orders=$(docker exec rebut-postgres-1 psql -U postgres -d order_db -tAc \
+  "select count(*) from orders where category_id = '$category' and buyer_id like 'bot-%'")
+echo "[load] bot orders in Order's database: $bot_orders"
+bot_exit=0
+if [[ "$waiting_room" == 1 && "$bot_orders" -gt 0 ]]; then
+  echo "[load] FAILED: $bot_orders bot orders were created although the room was open"
+  bot_exit=1
+fi
+
 # Gatling 3.16 has no stats.json; the numbers are in the report's index.html and the raw log.
 report=$(ls -d load-tests/target/gatling/*/ | head -n 1)
 if [[ -n "${STATS_OUT:-}" ]]; then
   mkdir -p "$STATS_OUT"
   cp "$report/index.html" "$report/simulation.log" "$STATS_OUT/"
+  [[ -f "$buyers_csv" ]] && cp "$buyers_csv" "$STATS_OUT/"
   echo "[load] gatling report copied to $STATS_OUT"
+  load-tests/report.sh "$STATS_OUT" "$gatling_start" "$gatling_end" | tee "$STATS_OUT/report.txt" || true
 else
   echo "[load] gatling report: $report"
 fi
 echo "[load] gatling exit code: $gatling_exit (non-zero means over 1% of requests failed)"
-exit "$gatling_exit"
+[[ "$gatling_exit" -ne 0 ]] && exit "$gatling_exit"
+exit "$bot_exit"
