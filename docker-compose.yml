@@ -194,7 +194,8 @@ services:
   # The only service with a published port. Buyers come in here and the rate limit is applied here.
   gateway:
     <<: *spring-service
-    mem_limit: 384m
+    # At 384m the gateway hit its cgroup limit 245 and 1,018 times in the two runs at 700 buyers and the VM swapped; see load-tests/RESULTS.md, "Through the gateway".
+    mem_limit: 512m
     build:
       context: .
       args:
