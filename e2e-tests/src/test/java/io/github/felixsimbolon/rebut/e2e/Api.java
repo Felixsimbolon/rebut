@@ -50,11 +50,80 @@ final class Api {
         }
     }
 
+    /**
+     * One answer of a queue call. The gateway leaves out what does not apply, so {@code position}, {@code token} and
+     * {@code retryAfter} can be null, and {@code pollAfterSeconds} is 0 unless the buyer is WAITING.
+     */
+    record QueueView(int httpStatus, String status, Long position, long pollAfterSeconds, String token, Long retryAfter) {
+
+        boolean unavailable() {
+            return httpStatus == 503;
+        }
+
+        /** Seconds to wait before asking again: the server's Retry-After on a 503, else pollAfterSeconds, at least 1. */
+        long waitSeconds() {
+            return Math.max(1, unavailable() && retryAfter != null ? retryAfter : pollAfterSeconds);
+        }
+    }
+
     private Api() {
     }
 
     static HttpClient http() {
         return HTTP;
+    }
+
+    /** Opens the room through the management port, which the e2e override publishes; no docker exec needed. */
+    static void openRoom(UUID eventId, int rate, Duration tokenWindow, Duration abandonAfter) {
+        String body = JSON.writeValueAsString(Map.of("rate", rate, "tokenWindow", tokenWindow.toSeconds() + "s",
+                "abandonAfter", abandonAfter.toSeconds() + "s"));
+        send(HttpRequest.newBuilder(URI.create(roomUrl(eventId))).timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)).build(), 200);
+    }
+
+    /** Closes the room; closing one that is already closed is fine, so a test can call this from a finally block. */
+    static void closeRoom(UUID eventId) {
+        try {
+            Answer answer = exchange(HttpRequest.newBuilder(URI.create(roomUrl(eventId))).timeout(Duration.ofSeconds(10))
+                    .DELETE().build());
+            if (answer.status() != 200 && answer.status() != 404) {
+                throw new AssertionError("DELETE " + roomUrl(eventId) + " answered " + answer.status() + ": " + answer.body());
+            }
+        } catch (IOException e) {
+            throw new AssertionError("Could not close the room of event " + eventId, e);
+        }
+    }
+
+    /** The admin status of the room: the HTTP status and the JSON body. */
+    static Answer roomStatus(UUID eventId) {
+        try {
+            return exchange(HttpRequest.newBuilder(URI.create(roomUrl(eventId))).timeout(Duration.ofSeconds(10)).GET().build());
+        } catch (IOException e) {
+            throw new AssertionError("Could not read the room of event " + eventId, e);
+        }
+    }
+
+    static QueueView join(UUID eventId, String buyerId) {
+        return queueCall(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId + "/queue"))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId)
+                .POST(HttpRequest.BodyPublishers.noBody()).build());
+    }
+
+    static QueueView queueStatus(UUID eventId, String buyerId) {
+        return queueCall(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId + "/queue/me"))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId).GET().build());
+    }
+
+    /** One POST /orders carrying an admission token (or none, when the token is null), with no retry. */
+    static Answer placeOnce(String buyerId, String key, UUID categoryId, int quantity, String admissionToken) throws IOException {
+        return exchange(placeRequest(buyerId, key, categoryId, quantity, admissionToken));
+    }
+
+    /** Like {@link #placeOrder(String, String, UUID, int)}, with the admission token a roomed event needs. */
+    static UUID placeOrder(String buyerId, String key, UUID categoryId, int quantity, String admissionToken) {
+        return postUntilAccepted(placeRequest(buyerId, key, categoryId, quantity, admissionToken),
+                "POST /orders for " + buyerId).orderId();
     }
 
     static Category createCategory(int total) {
@@ -182,14 +251,45 @@ final class Api {
     }
 
     private static HttpRequest placeRequest(String buyerId, String key, UUID categoryId, int quantity) {
+        return placeRequest(buyerId, key, categoryId, quantity, null);
+    }
+
+    private static HttpRequest placeRequest(String buyerId, String key, UUID categoryId, int quantity, String admissionToken) {
         String body = JSON.writeValueAsString(Map.of("categoryId", categoryId, "quantity", quantity));
-        return HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders"))
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders"))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .header("X-Buyer-Id", buyerId)
                 .header("Idempotency-Key", key)
-                .POST(HttpRequest.BodyPublishers.ofString(body))
-                .build();
+                .POST(HttpRequest.BodyPublishers.ofString(body));
+        if (admissionToken != null) {
+            request.header("X-Admission-Token", admissionToken);
+        }
+        return request.build();
+    }
+
+    private static String roomUrl(UUID eventId) {
+        return Stack.GATEWAY_MANAGEMENT + "/actuator/waitingroom/" + eventId;
+    }
+
+    private static QueueView queueCall(HttpRequest request) {
+        try {
+            Answer answer = exchange(request);
+            if (answer.status() != 200 && answer.status() != 503) {
+                throw new AssertionError(request.method() + " " + request.uri() + " answered " + answer.status()
+                        + ": " + answer.body());
+            }
+            if (answer.status() == 503) {
+                return new QueueView(503, "UNAVAILABLE", null, 0, null, answer.retryAfter());
+            }
+            JsonNode view = JSON.readTree(answer.body());
+            return new QueueView(200, view.path("status").asString(),
+                    view.has("position") ? view.path("position").asLong() : null,
+                    view.path("pollAfterSeconds").asLong(0),
+                    view.has("admissionToken") ? view.path("admissionToken").asString() : null, null);
+        } catch (IOException e) {
+            throw new AssertionError(request.method() + " " + request.uri() + " failed", e);
+        }
     }
 
     /** A 429 is waited out for as long as the gateway says; a 5xx or a dropped connection is retried soon. */

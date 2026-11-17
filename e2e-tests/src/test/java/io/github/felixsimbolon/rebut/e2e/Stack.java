@@ -7,10 +7,13 @@ import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Drives the already running compose stack. */
 final class Stack {
@@ -60,6 +63,31 @@ final class Stack {
 
     static void start(String service) {
         compose("start", service);
+    }
+
+    /** Runs redis-cli in the Redis container; the output has one value per line because there is no terminal. */
+    static String redisCli(String... args) {
+        List<String> command = new ArrayList<>(List.of("exec", "-T", "redis", "redis-cli"));
+        command.addAll(List.of(args));
+        return compose(command.toArray(String[]::new));
+    }
+
+    /** A setting in seconds from a service's application.yml (a bare number counts as seconds), so test bounds follow the real settings. */
+    static double configSeconds(String module, String key) {
+        Path file = REPO_ROOT.resolve(module).resolve("src/main/resources/application.yml");
+        Pattern pattern = Pattern.compile("^\\s*" + Pattern.quote(key) + ":\\s*(\\d+)(ms|s)?\\s*$");
+        try {
+            for (String line : Files.readAllLines(file)) {
+                Matcher matcher = pattern.matcher(line);
+                if (matcher.matches()) {
+                    double value = Double.parseDouble(matcher.group(1));
+                    return "ms".equals(matcher.group(2)) ? value / 1000 : value;
+                }
+            }
+        } catch (IOException e) {
+            throw new AssertionError("Could not read " + file, e);
+        }
+        throw new AssertionError("No '" + key + "' in " + file);
     }
 
     static void awaitRedis() {
