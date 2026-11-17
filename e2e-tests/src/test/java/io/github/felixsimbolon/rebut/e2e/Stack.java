@@ -15,9 +15,12 @@ import java.util.List;
 /** Drives the already running compose stack. */
 final class Stack {
 
+    /** Buyer traffic goes through here. Everything below is a direct port the e2e override opens. */
+    static final String GATEWAY = "http://localhost:8080";
     static final String INVENTORY = "http://localhost:8081";
     static final String ORDER = "http://localhost:8082";
     static final String PAYMENT = "http://localhost:8083";
+    static final String NOTIFICATION = "http://localhost:8084";
     static final String BANK = "http://localhost:8090";
 
     // Surefire runs with the module directory as working directory, and the compose files sit one level up.
@@ -55,6 +58,16 @@ final class Stack {
 
     static void start(String service) {
         compose("start", service);
+    }
+
+    static void awaitRedis() {
+        await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1)).until(() -> {
+            try {
+                return compose("exec", "-T", "redis", "redis-cli", "ping").contains("PONG");
+            } catch (AssertionError e) {
+                return false;
+            }
+        });
     }
 
     static void awaitHealthy(String baseUrl) {
