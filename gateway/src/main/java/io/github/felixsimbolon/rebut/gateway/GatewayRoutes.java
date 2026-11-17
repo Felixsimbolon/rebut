@@ -20,6 +20,7 @@ class GatewayRoutes {
         return route("order-write")
                 .POST("/orders", http())
                 .POST("/orders/{orderId}/pay", http())
+                .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.WRITE))
                 .before(uri(properties.orderUrl()))
                 .build();
@@ -29,6 +30,7 @@ class GatewayRoutes {
     RouterFunction<ServerResponse> orderReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("order-read")
                 .GET("/orders/{orderId}", http())
+                .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))
                 .before(uri(properties.orderUrl()))
                 .build();
@@ -38,6 +40,7 @@ class GatewayRoutes {
     RouterFunction<ServerResponse> inventoryReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("inventory-read")
                 .GET("/events/**", http())
+                .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))
                 .before(uri(properties.inventoryUrl()))
                 .build();

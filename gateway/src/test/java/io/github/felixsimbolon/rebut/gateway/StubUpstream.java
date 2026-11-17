@@ -8,6 +8,7 @@ import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -32,6 +33,7 @@ final class StubUpstream implements AutoCloseable {
         server.setExecutor(Executors.newVirtualThreadPerTaskExecutor());
         server.createContext("/", exchange -> {
             if (neverAnswers) {
+                record(exchange);
                 try {
                     TimeUnit.MINUTES.sleep(1);
                 } catch (InterruptedException e) {
@@ -62,13 +64,16 @@ final class StubUpstream implements AutoCloseable {
         server.stop(0);
     }
 
-    private void answer(HttpExchange exchange) throws IOException {
-        Map<String, String> headers = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
+    private void record(HttpExchange exchange) throws IOException {
+        Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         exchange.getRequestHeaders().forEach((key, values) -> headers.put(key, values.getFirst()));
         String body = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-        String path = exchange.getRequestURI().getRawPath();
-        received.add(new Received(exchange.getRequestMethod(), path, headers, body));
+        received.add(new Received(exchange.getRequestMethod(), exchange.getRequestURI().getRawPath(), headers, body));
+    }
 
+    private void answer(HttpExchange exchange) throws IOException {
+        record(exchange);
+        String path = exchange.getRequestURI().getRawPath();
         if ("POST".equals(exchange.getRequestMethod()) && path.equals("/orders")) {
             exchange.getResponseHeaders().add("Location", "/orders/stub-order");
             reply(exchange, 202, "{\"orderId\":\"stub-order\"}");

@@ -11,6 +11,12 @@ spring:
   data:
     redis:
       host: redis
+  http:
+    clients:
+      # Time allowed to open a connection to a service; failing it is a 503.
+      connect-timeout: 2s
+      # Time a service has to start answering; failing it is a 504.
+      read-timeout: 5s
   mvc:
     problemdetails:
       enabled: true
