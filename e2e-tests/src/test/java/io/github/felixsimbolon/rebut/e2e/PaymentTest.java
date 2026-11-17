@@ -133,9 +133,16 @@ class PaymentTest extends E2eTest {
     void paymentKilledMidFlowNeverKeepsMoneyWithoutTickets() throws Exception {
         int total = 100;
         Api.Category category = Api.createCategory(total);
-        List<Held> orders = new ArrayList<>();
+        // Held at once: one after the other, 40 holds come close to the 30 second hold, and an order that expires before it is paid answers 409.
+        List<Callable<Held>> holds = new ArrayList<>();
         for (int i = 0; i < 40; i++) {
-            orders.add(holdTickets(category, 1));
+            holds.add(() -> holdTickets(category, 1));
+        }
+        List<Held> orders = new ArrayList<>();
+        try (ExecutorService holdPool = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (Future<Held> held : holdPool.invokeAll(holds)) {
+                orders.add(held.get());
+            }
         }
 
         Future<?> payments;
