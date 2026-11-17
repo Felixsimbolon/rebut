@@ -173,7 +173,7 @@ class PaymentFlowTests extends KafkaTestBase {
     }
 
     private List<String> outboxTypes(UUID order) {
-        return jdbc.sql("SELECT payload->>'type' FROM outbox WHERE message_key = :key ORDER BY id")
+        return jdbc.sql("SELECT payload->>'type' FROM outbox WHERE message_key = :key AND destination = 'KAFKA' ORDER BY id")
                 .param("key", order.toString())
                 .query(String.class)
                 .list();

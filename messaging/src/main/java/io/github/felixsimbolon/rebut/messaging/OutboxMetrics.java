@@ -20,7 +20,7 @@ class OutboxMetrics implements MeterBinder {
     @Override
     public void bindTo(MeterRegistry registry) {
         Gauge.builder("outbox.unpublished", this, OutboxMetrics::unpublished)
-                .description("Outbox rows not yet acknowledged by Kafka")
+                .description("Outbox rows not yet acknowledged by the broker")
                 .register(registry);
         Gauge.builder("outbox.oldest.unpublished.age", this, OutboxMetrics::oldestAgeSeconds)
                 .description("Age of the oldest unpublished outbox row, 0 when there is none")

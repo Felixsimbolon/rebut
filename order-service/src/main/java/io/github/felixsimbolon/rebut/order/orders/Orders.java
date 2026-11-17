@@ -1,8 +1,10 @@
 package io.github.felixsimbolon.rebut.order.orders;
 
+import io.github.felixsimbolon.rebut.contracts.Queues;
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.notification.NotificationJob;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
@@ -29,6 +31,13 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 @Service
 public class Orders {
+
+    /** The statuses the buyer is told about. */
+    private static final Map<OrderStatus, NotificationJob.Kind> NOTIFIED = Map.of(
+            OrderStatus.CONFIRMED, NotificationJob.Kind.CONFIRMED,
+            OrderStatus.PAYMENT_FAILED, NotificationJob.Kind.PAYMENT_FAILED,
+            OrderStatus.REFUNDED, NotificationJob.Kind.REFUNDED,
+            OrderStatus.EXPIRED, NotificationJob.Kind.EXPIRED);
 
     private static final String COLUMNS =
             "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method";
@@ -172,15 +181,33 @@ public class Orders {
         return changed(OrderStatus.FAILED, updated);
     }
 
-    /** Moves the order to {@code to} only if it is in one of {@code from}. */
+    /**
+     * Moves the order to {@code to} only if it is in one of {@code from}. When that changes a row and the
+     * buyer is told about {@code to}, the notification job is queued in the same transaction, so a repeated
+     * event, which changes no row, queues nothing.
+     */
     boolean transition(UUID orderId, OrderStatus to, OrderStatus... from) {
-        int updated = jdbc.sql("UPDATE orders SET status = :to, updated_at = :now WHERE id = :id AND status IN (:from)")
+        Optional<String> buyerId = jdbc.sql("""
+                        UPDATE orders SET status = :to, updated_at = :now
+                        WHERE id = :id AND status IN (:from)
+                        RETURNING buyer_id
+                        """)
                 .param("to", to.name())
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
                 .param("from", Arrays.stream(from).map(Enum::name).toList())
-                .update();
-        return changed(to, updated);
+                .query(String.class)
+                .optional();
+        if (buyerId.isEmpty()) {
+            return false;
+        }
+        changed(to, 1);
+        NotificationJob.Kind kind = NOTIFIED.get(to);
+        if (kind != null) {
+            outbox.addJob(Queues.NOTIFICATION_JOBS,
+                    new NotificationJob(UUID.randomUUID(), orderId, buyerId.get(), kind, clock.instant()));
+        }
+        return true;
     }
 
     private boolean changed(OrderStatus to, int rows) {

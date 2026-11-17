@@ -80,6 +80,8 @@ The fake bank decides the outcome from the payment method, like test cards at a 
 | `PAYMENT_FAILED` | Declined or bank unavailable. No money moved and the tickets were released. |
 | `REFUND_PENDING`, `REFUNDED` | Money was taken but the tickets could not be given. |
 
+When an order reaches `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`, Order adds a notification job to its outbox in the same transaction, and Notification logs one line per order and outcome even if the job arrives twice.
+
 ### How a buyer is never charged without tickets or a refund
 
 **One charge per order.** Payment has one row per order and sends the order id to the bank as the idempotency key, so a repeated message or a retry cannot charge twice.
@@ -258,6 +260,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `inventory-service` | Ticket counts per category, holds, and the sweeper. |
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
+| `notification-service` | Takes notification jobs from RabbitMQ and records and logs each order outcome once. |
 | `e2e-tests` | Tests against the running compose stack, including killing services. Run with `-Pe2e`. |
 | `load-tests` | Gatling ticket rush and `run.sh`, which runs it and then checks the three promises. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
@@ -272,7 +275,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 - **The category row stores only the remaining count.** Held and sold are summed from the hold table, so confirming a purchase does not touch the row every buyer is competing for.
 - **The Order service coordinates each purchase** (orchestration). After a crash, one table shows which step every order is on.
 - **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
-- **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ only holds Payment's "try again after a pause" jobs.
+- **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ holds jobs: Payment's "try again after a pause" and Notification's "tell the buyer".
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 

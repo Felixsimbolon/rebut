@@ -17,6 +17,17 @@ spring:
     url: jdbc:postgresql://localhost:5432/order_db
     username: order_user
     password: order_pw
+  rabbitmq:
+    host: localhost
+    port: 5672
+    # The outbox marks a job sent only after the broker confirms it, and treats an unroutable one as failed.
+    publisher-confirm-type: correlated
+    publisher-returns: true
+
+messaging:
+  outbox:
+    rabbit:
+      enabled: true
 
 server:
   port: 8082

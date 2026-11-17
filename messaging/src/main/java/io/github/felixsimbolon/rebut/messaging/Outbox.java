@@ -32,4 +32,22 @@ public class Outbox {
                 .param("payload", json.writerFor(type).writeValueAsString(message))
                 .update();
     }
+
+    /**
+     * Adds a job for a RabbitMQ queue. Needs the destination column on the service's outbox table.
+     * The job is plain JSON, with no "type" field.
+     */
+    public void addJob(String queue, Message job) {
+        if (!TransactionSynchronizationManager.isActualTransactionActive()) {
+            throw new IllegalStateException("Outbox.addJob must run inside the transaction that makes the change");
+        }
+        jdbc.sql("""
+                        INSERT INTO outbox (topic, message_key, payload, destination)
+                        VALUES (:queue, :key, :payload::jsonb, 'RABBIT')
+                        """)
+                .param("queue", queue)
+                .param("key", job.orderId().toString())
+                .param("payload", json.writeValueAsString(job))
+                .update();
+    }
 }
