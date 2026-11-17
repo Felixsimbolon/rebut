@@ -82,13 +82,16 @@ services:
       retries: 10
       start_period: 20s
 
-  # Rate limit buckets of the gateway and the category cache of Inventory.
+  # Rate limit buckets and the category cache of Inventory, which can be lost, and the waiting room's rooms, queues
+  # and tokens, which should survive a restart. AOF with everysec loses at most about a second of writes.
   redis:
     image: redis:8.10.3
     mem_limit: 128m
-    # Nothing in here is worth keeping: an evicted bucket gives a buyer a full allowance again and an evicted
-    # cache entry is reloaded from Postgres. allkeys-lru keeps writes working at the limit, where noeviction would fail them.
-    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "allkeys-lru", "--save", "", "--appendonly", "no"]
+    # volatile-lru evicts only keys that have a TTL (buckets, cache, tokens, tick locks); room config, category map
+    # and queues have none. If memory fills with those, writes fail: the room answers 503 (fails closed) and the rate limiter fails open.
+    command: ["redis-server", "--maxmemory", "64mb", "--maxmemory-policy", "volatile-lru", "--save", "", "--appendonly", "yes", "--appendfsync", "everysec"]
+    volumes:
+      - redis-data:/data
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 5s
@@ -268,3 +271,4 @@ services:
 
 volumes:
   postgres-data:
+  redis-data:
