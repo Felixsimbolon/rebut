@@ -10,17 +10,17 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 5: a buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund. All three promises are implemented and tested end to end, including with services killed in the middle, and checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. Metrics, a dashboard and a load test are in place; see "Measured results". There is no gateway or rate limiting yet.
+Stage 4: buyers reach the system through a gateway that limits how fast each buyer can send requests. A buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund, and is told the outcome by the Notification service. All three promises are implemented and tested end to end, including with services killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. The e2e tests show the gateway limiting a burst from one buyer and letting requests through when Redis is down. Metrics, a dashboard and a load test are in place; see "Measured results". The two load runs made through the gateway so far are not clean (both swapped and the gateway let most requests through unchecked), so the rate limit has not been measured under load.
 
 ## Placing an order
 
 ```sh
-curl -i -X POST localhost:8082/orders \
+curl -i -X POST localhost:8080/orders \
   -H 'X-Buyer-Id: alice' -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
   -d '{"categoryId":"<id>","quantity":2}'
 # 202 Accepted, Location: /orders/<orderId>
 
-curl localhost:8082/orders/<orderId> -H 'X-Buyer-Id: alice'
+curl localhost:8080/orders/<orderId> -H 'X-Buyer-Id: alice'
 # {"orderId":"...","status":"HELD","holdExpiresAt":"...", ...}
 ```
 
@@ -54,18 +54,33 @@ The `e2e-tests` module drives the running compose stack and checks both database
 | Expiry | A held order becomes `EXPIRED` and its tickets come back. |
 | Kill Inventory | 300 buyers; Inventory is killed with SIGKILL after one second and started again. |
 | Kill Order | 300 buyers; Order is killed and started again while clients keep retrying with the same key. Every request ends up as exactly one order. |
+| Burst | One buyer sends 40 `POST /orders` at once with different keys. Some get `429` with `Retry-After`, Order holds exactly as many orders for that buyer as got `202`, another buyer sending at the same time is not limited, and the limited buyer is let in again after waiting. |
+| Redis stopped | Redis is killed. A buyer places ten orders in a row without a `429`, follows an order to `HELD`, and the category list still answers. After Redis starts again, a new buyer's burst gets `429`. |
+| Kill Notification | Five orders are settled and notified, then Notification is killed and ten more are confirmed or declined. Nothing is recorded while it is down; after it starts, every order has exactly its notification. |
+
+Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
 ./mvnw -B -Pe2e -pl e2e-tests -am verify
 ```
 
-The e2e override shortens holds to 30 seconds so expiry can be observed. CI runs the suite on every push.
+The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs the suite on every push.
+
+## Gateway and rate limit
+
+Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay` and `GET /orders/{id}` to Order and `GET /events/**` to Inventory. Nothing else is routed: `/admin` is a 404 at the gateway, and Inventory, Order, Payment, Notification and the fake bank have no host port in `docker-compose.yml` (the e2e and load compose files reopen the ones their tests need). The gateway also serves its own `/actuator/health` and `/actuator/prometheus` on that port.
+
+**What is limited.** Each buyer, named by the `X-Buyer-Id` header (a request without it is refused with 400), has two token buckets in Redis. The write bucket covers `POST /orders` and `POST /orders/{id}/pay`; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. The id is a plain header with no authentication, so this limits a client that keeps one id, not one that invents a new id for every request.
+
+**When Redis is down the gateway lets requests through.** If Redis does not answer within the command timeout (200 ms) or cannot be reached, the request goes through unlimited, one warning is logged per retry interval, `gateway_ratelimit_failopen_total` counts it, and Redis is tried again after 5 seconds. This is safe for the three promises because none of them depends on the limit. Tickets are protected by the database statement in Inventory, held tickets by their deadline and the sweeper, and money by one charge per order and the refund path; all of those also hold when a buyer repeats a request, because of the idempotency key. The limit only protects capacity. Failing closed would turn a Redis outage into an outage of selling, which is the worse failure. The price is that during an outage a client can send as much as it likes; the e2e tests check both sides.
+
+**Errors from a service.** A service that cannot be reached is a 503 and one that does not answer within 5 seconds is a 504 (connect and read timeouts are settings). The gateway never retries, because a repeated `POST /orders` could place an order twice; the buyer's client repeats the request with the same `Idempotency-Key` and, after a 429, waits `Retry-After` first.
 
 ## Paying
 
 ```sh
-curl -i -X POST localhost:8082/orders/<orderId>/pay   -H 'X-Buyer-Id: alice' -H 'Content-Type: application/json'   -d '{"paymentMethod":"tok_ok"}'
+curl -i -X POST localhost:8080/orders/<orderId>/pay   -H 'X-Buyer-Id: alice' -H 'Content-Type: application/json'   -d '{"paymentMethod":"tok_ok"}'
 # 202 Accepted; poll GET /orders/<orderId> until CONFIRMED
 ```
 
@@ -123,12 +138,12 @@ Tickets are sold by category (for example CAT 1), not by seat. Each category has
 | release | Gives held tickets back on request, for example after a declined payment. |
 | sweeper | Runs every second by default and gives back held tickets whose deadline has passed. |
 
-Order asks for holds, confirms and releases through Kafka. The admin API creates events and categories, each category with a price in whole rupiah:
+Order asks for holds, confirms and releases through Kafka. The admin API creates events and categories, each category with a price in whole rupiah. The gateway does not route `/admin`, and no host port reaches Inventory directly, so the admin calls run inside its container; buyers read the list through the gateway:
 
 ```sh
-curl -X POST localhost:8081/admin/events -H 'Content-Type: application/json' -d '{"name":"Concert"}'
-curl -X POST localhost:8081/admin/events/{eventId}/categories -H 'Content-Type: application/json' -d '{"name":"CAT 1","total":100,"price":150000}'
-curl localhost:8081/events/{eventId}/categories
+docker compose exec inventory-service curl -s -X POST localhost:8080/admin/events -H 'Content-Type: application/json' -d '{"name":"Concert"}'
+docker compose exec inventory-service curl -s -X POST localhost:8080/admin/events/{eventId}/categories -H 'Content-Type: application/json' -d '{"name":"CAT 1","total":100,"price":150000}'
+curl localhost:8080/events/{eventId}/categories -H 'X-Buyer-Id: alice'
 ```
 
 The category list is served from a short-lived Redis cache, so the remaining count shown to buyers may be a few seconds old; buying never reads it and always checks the database.
@@ -168,18 +183,17 @@ The first build downloads every Maven dependency and takes several minutes. Late
 
 | Service | Host port | Health |
 | --- | --- | --- |
-| inventory-service | 8081 | http://localhost:8081/actuator/health |
-| order-service | 8082 | http://localhost:8082/actuator/health |
-| payment-service | 8083 | http://localhost:8083/actuator/health |
-| fake-bank | 8090 | http://localhost:8090/actuator/health |
+| gateway | 8080 | http://localhost:8080/actuator/health |
 | Postgres | 5432 | |
 | Kafka | 9092 | |
 | RabbitMQ | 5672, management UI on 15672 | |
 
-To work on one service from the IDE, start only the infrastructure and run that service's main class. Its defaults point at `localhost`.
+The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in "Inventory"; the e2e and load compose files open the service ports their tests need.
+
+To work on one service from the IDE, start only the infrastructure and run that service's main class. Its defaults point at `localhost`. Redis has no host port, so Inventory run this way works without its category cache.
 
 ```sh
-docker compose up -d postgres kafka
+docker compose up -d postgres kafka rabbitmq
 ```
 
 Stop everything and delete the database volume:
@@ -201,9 +215,9 @@ docker compose --profile observability up --build --wait
 | Grafana, dashboard "Rebut" | http://localhost:3000 |
 | Prometheus | http://localhost:9090 |
 
-Grafana lets anyone in as admin, so use this profile on a local machine only. Prometheus scrapes the four services every 5 seconds. Stop it all with `docker compose --profile observability down -v`.
+Grafana lets anyone in as admin, so use this profile on a local machine only. Prometheus scrapes the six Spring services every 5 seconds. Stop it all with `docker compose --profile observability down -v`.
 
-The dashboard has rows for HTTP, Messaging, Inventory, Payment and Runtime. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
+The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gateway and notifications. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
 
 | Metric | Where | Meaning |
 | --- | --- | --- |
@@ -218,6 +232,10 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment and Runtime. HTTP
 | `payment_bank_call_seconds{operation,result}` | payment | Time of a bank `charge`, `lookup` or `refund`, retries included, and what it returned. |
 | `resilience4j_circuitbreaker_state{name="bank"}` | payment | 1 for the state the bank circuit breaker is in. |
 | `order_transitions_total{to}` | order | Orders that moved to a status, counted only when the guarded update changed a row. |
+| `gateway_ratelimit_decisions_total{bucket,outcome}` | gateway | Rate limit decisions: bucket `write` or `read`, outcome `allowed` or `limited`. |
+| `gateway_ratelimit_failopen_total` | gateway | Requests let through unlimited because Redis could not answer. |
+| `notification_sent_total{kind}` | notification | Notifications sent, once per order and kind. |
+| `notification_duplicate_total{kind}` | notification | Jobs skipped because that order and kind was already notified. |
 
 ## Measured results
 
@@ -230,12 +248,16 @@ A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per 
 | 700 : 140, run 3 | 5,970 | 0% | 0.40 s / 1.4 s | 2.1 s / 3.6 s |
 | 1000 : 200, run 1 | 7,925 | 0% | 0.59 s / 2.4 s | 2.3 s / 3.7 s |
 | 1000 : 200, run 2 | 15,019 | 0% | 1.0 s / 3.2 s | 6.1 s / 9.3 s |
+| 700 : 140 through the gateway with 10 bots, run 1 (swapped, not a result) | 1,136 | 53% | 7.0 s / 12.9 s | 9.6 s / 16.1 s |
+| 700 : 140 through the gateway with 10 bots, run 2 (swapped, not a result) | 1,336 | 31% | 10.0 s / 16.7 s | 14.0 s / 18.3 s |
 
 How it was measured: all runs on 2026-11-16 on a Windows laptop (4 threads), with every service, the databases, Kafka and the load generator in one Docker VM of about 4.8 GB, in one sitting on the same containers, one run after the other. Settings: 512 MB per service except Order at 768 MB, connection pools of 10, tickets held for 2 minutes. The three runs at 700 : 140 are all listed and do not agree: run 1 was slower than runs 2 and 3 by a factor of 4 to 9.5 in place order p95 (13.3 s against 3.3 s and 1.4 s) with no swapping, and why was not found. A third run at 1000 : 200 swapped 24,867 pages after Order's heap had grown to nearly its maximum (551 of 557 MiB) and the container hit its 768 MB limit 677 times, so it is not a result (its order to "held" or "sold out" p50 was 20.7 s); the other runs are clean (under 1% failed, under 1,000 pages swapped, promise check passed). At Order's earlier 512 MB limit two of three repeats at 700 : 140 swapped. See `load-tests/RESULTS.md`; the numbers for the old 512 MB limit are kept there as history.
 
+Through the gateway (2026-11-17, the Stage 4 stack with the gateway, Redis and Notification added, 10 bots sending `POST /orders` in a loop for 15 seconds from the start of the rush): both runs at 700 : 140 swapped (6,231 and 29,876 pages) and are not results. The gateway container hit its own 384 MB limit 245 and 1,018 times while no other container hit its limit, 53% and 31% of requests failed (mostly the gateway's 5 second read timeout, and in the second run Gatling failing to connect to the gateway), and the gateway let 795 and 821 requests through without a limit decision because Redis commands timed out. No normal buyer got a 429 and the bots got none and one, so the limit's effect on bots under load was not measured. The promise check and the notification check passed in both runs: 62 and 69 notifications sent, 62 and 69 expected. A third run was not made, because the second swapped as well.
+
 Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out (two orders ended expired in the Order run), and the bank held money only for the confirmed ones. All three of these runs swapped more than 1,000 pages, so they show the promises holding, not clean timings.
 
-The full tables, the method, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
+The full tables, the method, the gateway runs, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
 
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
@@ -261,10 +283,10 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
 | `notification-service` | Takes notification jobs from RabbitMQ and records and logs each order outcome once. |
-| `e2e-tests` | Tests against the running compose stack, including killing services. Run with `-Pe2e`. |
-| `load-tests` | Gatling ticket rush and `run.sh`, which runs it and then checks the three promises. Never runs in a normal build. |
+| `e2e-tests` | Tests against the running compose stack through the gateway, including killing services and Redis. Run with `-Pe2e`. |
+| `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots, and `run.sh`, which runs it and then checks the three promises and the notifications. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
-| `gateway` | The public entry point. Routes buyer requests to Order and Inventory and limits each buyer's request rate. |
+| `gateway` | The public entry point. Routes buyer requests to Order and Inventory and limits each buyer's request rate with buckets in Redis. |
 
 ## Decisions so far
 
@@ -277,6 +299,9 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 - **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
 - **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ holds jobs: Payment's "try again after a pause" and Notification's "tell the buyer".
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
+- **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed. The buyer id is a plain header, so the limit only holds a client that keeps its id.
+- **The rate limit fails open.** When Redis cannot answer, requests go through unlimited. Nothing that keeps the three promises depends on the limit, and refusing everyone would stop sales. The cost is that a slow Redis command (200 ms timeout) switches the limit off for 5 seconds; the gateway counted 13,975 requests let through this way over the e2e work on a busy laptop and 795 and 821 in the two load runs.
+- **Redis holds only what can be lost.** Rate limit buckets and the category cache; no persistence, a memory cap and `allkeys-lru`.
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 
 ## License
