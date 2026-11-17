@@ -1,0 +1,68 @@
+spring:
+  application:
+    name: gateway
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    encoding:
+      # Otherwise a charset is appended to the Content-Type that reaches the services.
+      enabled: false
+  data:
+    redis:
+      host: redis
+  http:
+    clients:
+      # Time allowed to open a connection to a service; failing it is a 503.
+      connect-timeout: 2s
+      # Time a service has to start answering; failing it is a 504.
+      read-timeout: 5s
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      # Tells the services apart in Prometheus.
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Buckets so p95 and p99 can be computed in Prometheus.
+        http.server.requests: true
+  endpoint:
+    health:
+      show-components: always
+  health:
+    redis:
+      # The rate limiter fails open, so a Redis outage must not take the gateway out of rotation.
+      enabled: false
+
+gateway:
+  order-url: http://order-service:8080
+  inventory-url: http://inventory-service:8080
+  # The limits below are starting values, not measured. Tune them from load test results.
+  rate-limit:
+    # POST /orders and POST /orders/{id}/pay: a short burst for a retry or a double click, then about one per refill-period.
+    write:
+      capacity: 5
+      refill-tokens: 1
+      refill-period: 5s
+    # GET routes: room for polling an order once a second plus bursts when a page loads several things at once.
+    read:
+      capacity: 20
+      refill-tokens: 5
+      refill-period: 1s
+    # Longest a request waits on Redis before it is let through unlimited. Opening a connection takes longer than a command.
+    redis-connect-timeout: 2s
+    redis-timeout: 200ms
+    redis-retry-interval: 5s
+    # Idle buckets are dropped from Redis this long after they are full again.
+    expiry-margin: 1m
