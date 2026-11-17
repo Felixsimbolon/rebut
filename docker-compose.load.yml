@@ -1,6 +1,15 @@
 # Used with docker-compose.yml by load-tests/run.sh. Two minutes leaves buyers time to pay under load
 # without making every run wait the default ten minutes for the last holds to expire.
+# The promise check runs on the host and reads these services and the bank directly.
 services:
   inventory-service:
     environment:
       INVENTORY_HOLDDURATION: 2m
+    ports:
+      - "8081:8080"
+  order-service:
+    ports:
+      - "8082:8080"
+  fake-bank:
+    ports:
+      - "8090:8080"
