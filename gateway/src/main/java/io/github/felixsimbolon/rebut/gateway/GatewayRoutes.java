@@ -6,6 +6,7 @@ import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFuncti
 
 import io.github.felixsimbolon.rebut.gateway.ratelimit.BucketKind;
 import io.github.felixsimbolon.rebut.gateway.ratelimit.RateLimitFilter;
+import io.github.felixsimbolon.rebut.gateway.waitingroom.OrderAdmission;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -15,10 +16,22 @@ import org.springframework.web.servlet.function.ServerResponse;
 @Configuration(proxyBeanMethods = false)
 class GatewayRoutes {
 
+    /** The only route that needs an admission token, and only when the order is for a category with an open room. */
     @Bean
-    RouterFunction<ServerResponse> orderWriteRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
-        return route("order-write")
+    RouterFunction<ServerResponse> orderPlaceRoute(GatewayProperties properties, RateLimitFilter rateLimit,
+            OrderAdmission admission) {
+        return route("order-place")
                 .POST("/orders", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.WRITE))
+                .filter(admission.requireToken())
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> orderPayRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("order-pay")
                 .POST("/orders/{orderId}/pay", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.WRITE))

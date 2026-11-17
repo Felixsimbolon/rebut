@@ -50,8 +50,8 @@ class RoomMetrics {
         redisFailures.increment();
     }
 
-    void tokenRejected(boolean missing) {
-        (missing ? missingToken : invalidToken).increment();
+    void tokenRejected(String reason) {
+        ("missing".equals(reason) ? missingToken : invalidToken).increment();
     }
 
     void queueLength(String eventId, long length) {
