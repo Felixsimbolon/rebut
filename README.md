@@ -259,6 +259,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `e2e-tests` | Tests against the running compose stack, including killing services. Run with `-Pe2e`. |
 | `load-tests` | Gatling ticket rush and `run.sh`, which runs it and then checks the three promises. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
+| `gateway` | The public entry point. Routes buyer requests to Order and Inventory and limits each buyer's request rate. |
 
 ## Decisions so far
 

@@ -1,0 +1,112 @@
+package io.github.felixsimbolon.rebut.gateway;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.net.http.HttpResponse;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT)
+class RoutingTests {
+
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        TestInfra.register(registry);
+    }
+
+    @Value("${local.server.port}")
+    int port;
+
+    Http http;
+
+    @BeforeEach
+    void setUp() {
+        http = new Http(port);
+        TestInfra.ORDER.reset();
+        TestInfra.INVENTORY.reset();
+    }
+
+    @Test
+    void placingAnOrderReachesOrderWithHeadersIntactAndLocationPassesThrough() {
+        HttpResponse<String> response = http.post("/orders", "{\"quantity\":2}",
+                "X-Buyer-Id", "route-alice", "Idempotency-Key", "key-1", "Content-Type", "application/json");
+
+        assertThat(response.statusCode()).isEqualTo(202);
+        assertThat(response.headers().firstValue("Location")).contains("/orders/stub-order");
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.path()).isEqualTo("/orders");
+            assertThat(request.headers()).containsEntry("X-Buyer-Id", "route-alice")
+                    .containsEntry("Idempotency-Key", "key-1")
+                    .containsEntry("Content-Type", "application/json");
+            assertThat(request.body()).isEqualTo("{\"quantity\":2}");
+        });
+
+        HttpResponse<String> followed = http.get(response.headers().firstValue("Location").orElseThrow(),
+                "X-Buyer-Id", "route-alice");
+        assertThat(followed.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.ORDER.received()).last().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("GET");
+            assertThat(request.path()).isEqualTo("/orders/stub-order");
+        });
+    }
+
+    @Test
+    void readingAnOrderReachesOrder() {
+        HttpResponse<String> response = http.get("/orders/abc", "X-Buyer-Id", "route-bob");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("order");
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.path()).isEqualTo("/orders/abc");
+            assertThat(request.headers()).containsEntry("X-Buyer-Id", "route-bob");
+        });
+    }
+
+    @Test
+    void payingReachesOrder() {
+        HttpResponse<String> response = http.post("/orders/abc/pay", "{\"paymentMethod\":\"tok_ok\"}",
+                "X-Buyer-Id", "route-carol", "Content-Type", "application/json");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.path()).isEqualTo("/orders/abc/pay");
+            assertThat(request.body()).isEqualTo("{\"paymentMethod\":\"tok_ok\"}");
+        });
+    }
+
+    @Test
+    void eventsReachInventory() {
+        HttpResponse<String> response = http.get("/events/e1/categories", "X-Buyer-Id", "route-dave");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("inventory");
+        assertThat(TestInfra.ORDER.received()).isEmpty();
+        assertThat(TestInfra.INVENTORY.received()).singleElement()
+                .satisfies(request -> assertThat(request.path()).isEqualTo("/events/e1/categories"));
+    }
+
+    @Test
+    void anythingNotListedIsNotFoundAndNeverForwarded() {
+        assertThat(http.post("/admin/events", "{}", "X-Buyer-Id", "route-eve", "Content-Type", "application/json")
+                .statusCode()).isEqualTo(404);
+        assertThat(http.get("/admin/events", "X-Buyer-Id", "route-eve").statusCode()).isEqualTo(404);
+        assertThat(http.get("/orders", "X-Buyer-Id", "route-eve").statusCode()).isIn(404, 405);
+
+        assertThat(TestInfra.ORDER.received()).isEmpty();
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+    }
+
+    @Test
+    void healthAndMetricsAreServedByTheGatewayItself() {
+        assertThat(http.get("/actuator/health").statusCode()).isEqualTo(200);
+        assertThat(http.get("/actuator/prometheus").statusCode()).isEqualTo(200);
+    }
+}

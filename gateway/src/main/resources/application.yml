@@ -1,0 +1,41 @@
+spring:
+  application:
+    name: gateway
+  threads:
+    virtual:
+      enabled: true
+  servlet:
+    encoding:
+      # Otherwise a charset is appended to the Content-Type that reaches the services.
+      enabled: false
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8080
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  metrics:
+    tags:
+      # Tells the services apart in Prometheus.
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Buckets so p95 and p99 can be computed in Prometheus.
+        http.server.requests: true
+  endpoint:
+    health:
+      show-components: always
+  health:
+    redis:
+      # The rate limiter fails open, so a Redis outage must not take the gateway out of rotation.
+      enabled: false
+
+gateway:
+  order-url: http://order-service:8080
+  inventory-url: http://inventory-service:8080
