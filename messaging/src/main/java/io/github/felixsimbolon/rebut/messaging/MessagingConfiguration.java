@@ -4,7 +4,10 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import org.apache.kafka.common.TopicPartition;
+import org.springframework.amqp.rabbit.connection.ConnectionFactory;
+import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnClass;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProperty;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -45,9 +48,21 @@ public class MessagingConfiguration {
 
     @Bean
     OutboxPublisher outboxPublisher(JdbcClient jdbc, TransactionTemplate tx, KafkaTemplate<String, String> kafka,
-            MessagingProperties properties, ObjectProvider<MeterRegistry> metrics) {
-        return new OutboxPublisher(jdbc, tx, kafka, properties.outbox().batchSize(),
+            ObjectProvider<RabbitSender> rabbit, MessagingProperties properties, ObjectProvider<MeterRegistry> metrics) {
+        return new OutboxPublisher(jdbc, tx, kafka, rabbit.getIfAvailable(), properties.outbox().batchSize(),
                 metrics.getIfAvailable(SimpleMeterRegistry::new));
+    }
+
+    /** Only in a service that turns it on, so inventory and payment need no RabbitMQ for their outbox. */
+    @Configuration(proxyBeanMethods = false)
+    @ConditionalOnClass(RabbitTemplate.class)
+    @ConditionalOnBooleanProperty("messaging.outbox.rabbit.enabled")
+    static class RabbitOutbox {
+
+        @Bean
+        RabbitSender rabbitSender(ConnectionFactory connectionFactory, MessagingProperties properties) {
+            return new AmqpRabbitSender(connectionFactory, properties.outbox().rabbit().confirmTimeout());
+        }
     }
 
     /** Spring Boot binds every MeterBinder bean to the registry, so nothing happens in a context without one. */

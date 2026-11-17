@@ -14,7 +14,14 @@ public record MessagingProperties(
     public record Outbox(
             @DefaultValue("true") boolean enabled,
             @DefaultValue("100ms") Duration pollInterval,
-            @DefaultValue("100") int batchSize) {
+            @DefaultValue("100") int batchSize,
+            @DefaultValue Rabbit rabbit) {
+
+        /** Off unless the service's outbox table has the destination column and a RabbitMQ connection exists. */
+        public record Rabbit(
+                @DefaultValue("false") boolean enabled,
+                @DefaultValue("5s") Duration confirmTimeout) {
+        }
     }
 
     /** How a failing message is retried before it is moved to the dead letter topic. */
