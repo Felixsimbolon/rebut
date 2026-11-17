@@ -96,6 +96,112 @@ class WaitingRoomTest extends E2eTest {
             Api.closeRoom(eventId);
         }
     }
+
+    @Test
+    void redisKilledMidQueueKeepsPlacesAndTheRoomComesBack() throws Exception {
+        // Guards the compose setting this test depends on.
+        assertThat(Stack.redisCli("config", "get", "appendonly")).as("appendonly").contains("yes");
+        assertThat(Stack.redisCli("config", "get", "maxmemory-policy")).as("maxmemory-policy").contains("volatile-lru");
+
+        int total = 100;
+        int buyers = 30;
+        Api.Category category = Api.createCategory(total);
+        UUID eventId = category.eventId();
+        // Abandon after longer than the outage, so the places are not dropped for lack of polling while Redis is away.
+        Api.openRoom(eventId, 2, Duration.ofSeconds(300), Duration.ofSeconds(120));
+        try {
+            List<Joined> joined = joinOneAfterAnother(eventId, buyers, 99);
+            List<String> joinOrder = joined.stream().map(Joined::buyerId).toList();
+
+            sleep(Duration.ofSeconds(4));
+            Map<String, Api.QueueView> early = pollAll(eventId, joinOrder);
+            long earlyDoneAt = System.nanoTime();
+            sleep(Duration.ofSeconds(3));
+            Map<String, Api.QueueView> last = pollAll(eventId, joinOrder);
+            assertThat(statuses(last, "ADMITTED")).as("buyers admitted before the kill").isNotEmpty();
+            assertThat(statuses(last, "WAITING")).as("buyers still waiting at the kill").isNotEmpty();
+
+            long killIssuedAt = System.nanoTime();
+            Stack.kill("redis");
+            assertThat(Duration.ofNanos(killIssuedAt - earlyDoneAt)).as("age of the first snapshot at the kill")
+                    .isGreaterThan(LOSS_WINDOW);
+
+            String waiting = statuses(last, "WAITING").getFirst();
+            String admitted = statuses(last, "ADMITTED").getFirst();
+            Api.QueueView downStatus = await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofMillis(500))
+                    .until(() -> Api.queueStatus(eventId, waiting), Api.QueueView::unavailable);
+            assertThat(downStatus.retryAfter()).as("Retry-After of the queue status while Redis is down").isNotNull();
+            Api.QueueView joinDuringOutage = Api.join(eventId, "latecomer-" + UUID.randomUUID());
+            assertThat(joinDuringOutage.unavailable()).as("join while Redis is down").isTrue();
+            assertThat(joinDuringOutage.retryAfter()).as("Retry-After of a join while Redis is down").isNotNull();
+            Api.Answer order = Api.placeOnce(admitted, "key-" + admitted, category.categoryId(), 1, last.get(admitted).token());
+            assertThat(order.status()).as("roomed order with a good token while Redis is down").isEqualTo(503);
+            assertThat(order.retryAfter()).as("Retry-After of the order").isNotNull();
+
+            Stack.start("redis");
+            Stack.awaitRedis();
+            await().atMost(Duration.ofSeconds(60)).pollInterval(Duration.ofSeconds(1))
+                    .until(() -> !Api.queueStatus(eventId, waiting).unavailable());
+            Api.Answer room = Api.roomStatus(eventId);
+            assertThat(room.status()).as("room status after the restart: %s", room.body()).isEqualTo(200);
+            assertThat(Api.JSON.readTree(room.body()).path("open").asBoolean()).as("room still open").isTrue();
+            assertThat(Api.JSON.readTree(room.body()).path("rate").asInt()).as("room rate kept").isEqualTo(2);
+
+            Map<String, Api.QueueView> after = pollAll(eventId, joinOrder);
+            List<String> lostInWindow = new ArrayList<>();
+            for (String buyer : joinOrder) {
+                Api.QueueView was = last.get(buyer);
+                Api.QueueView now = after.get(buyer);
+                if (early.get(buyer).status().equals("ADMITTED")) {
+                    // Older than the loss window: this is real loss if it is gone.
+                    assertThat(now.status()).as("%s was admitted before the loss window", buyer).isEqualTo("ADMITTED");
+                    assertThat(now.token()).as("token of %s", buyer).isEqualTo(early.get(buyer).token());
+                }
+                assertThat(now.status()).as("%s was in the queue before the loss window", buyer).isNotEqualTo("NOT_IN_QUEUE");
+                if (was.status().equals("ADMITTED") && !(now.status().equals("ADMITTED") && now.token().equals(was.token()))) {
+                    lostInWindow.add(buyer);
+                }
+            }
+            // The queue is first in, first out, so whoever is waiting stands in join order and behind everyone admitted.
+            List<String> stillWaiting = joinOrder.stream().filter(b -> after.get(b).status().equals("WAITING")).toList();
+            assertThat(stillWaiting).as("buyers still waiting after the restart").isNotEmpty();
+            assertThat(stillWaiting.stream().sorted((a, b) -> Long.compare(after.get(a).position(), after.get(b).position())).toList())
+                    .as("waiting buyers ordered by position").isEqualTo(stillWaiting);
+            int lastAdmittedIndex = -1;
+            for (int i = 0; i < joinOrder.size(); i++) {
+                if (after.get(joinOrder.get(i)).status().equals("ADMITTED")) {
+                    lastAdmittedIndex = i;
+                }
+            }
+            int firstWaitingIndex = joinOrder.indexOf(stillWaiting.getFirst());
+            assertThat(lastAdmittedIndex).as("admitted buyers all joined before every waiting buyer").isLessThan(firstWaitingIndex);
+
+            // Admission resumes: everyone is let in eventually.
+            Map<String, String> tokens = new LinkedHashMap<>();
+            await().atMost(Duration.ofSeconds(90)).pollInterval(Duration.ofSeconds(1)).until(() -> {
+                Map<String, Api.QueueView> now = pollAll(eventId, joinOrder);
+                for (String buyer : joinOrder) {
+                    Api.QueueView view = now.get(buyer);
+                    if (view.status().equals("ADMITTED")) {
+                        tokens.put(buyer, view.token());
+                    } else {
+                        assertThat(view.status()).as("%s while waiting for the rest", buyer).isEqualTo("WAITING");
+                    }
+                }
+                return tokens.size() == buyers;
+            });
+
+            List<RoomBuyer.Result> results = orderAll(category, joined, tokens);
+            assertThat(results).allSatisfy(r -> assertThat(r.orderStatus()).as("order of %s", r.buyerId()).isEqualTo("CONFIRMED"));
+            Consistency.Outcome outcome = Consistency.assertSettledAndConsistent(category.categoryId(), total, buyers);
+            summary("room redis killed", "buyers=" + buyers + " admittedBeforeKill=" + statuses(last, "ADMITTED").size()
+                    + " waitingAfterRestart=" + stillWaiting.size() + " admissionsLostInLastWindow=" + lostInWindow.size()
+                    + " settled=" + sorted(outcome.settled()));
+        } finally {
+            Api.closeRoom(eventId);
+        }
+    }
+
     /** Joins are issued one after another so the join order is known exactly; 40 of them take well under a second. */
     private static List<Joined> joinOneAfterAnother(UUID eventId, int buyers, long seed) {
         return joinOneAfterAnother(eventId, buyers, seed, 2);
