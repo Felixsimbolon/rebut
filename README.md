@@ -129,6 +129,8 @@ curl -X POST localhost:8081/admin/events/{eventId}/categories -H 'Content-Type: 
 curl localhost:8081/events/{eventId}/categories
 ```
 
+The category list is served from a short-lived Redis cache, so the remaining count shown to buyers may be a few seconds old; buying never reads it and always checks the database.
+
 ### How it keeps the promises
 
 **Never more tickets than exist.** Taking tickets is one statement: `UPDATE ticket_category SET available = available - 2 WHERE id = ? AND available >= 2`. Postgres lets one buyer at a time change the row, and the second buyer's condition is checked against the first buyer's result. A database rule, `CHECK (available BETWEEN 0 AND total)`, refuses any change that would go below zero or above the total.
