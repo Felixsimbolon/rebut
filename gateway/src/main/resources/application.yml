@@ -61,8 +61,11 @@ gateway:
       refill-tokens: 5
       refill-period: 1s
     # Longest a request waits on Redis before it is let through unlimited. Opening a connection takes longer than a command.
+    # The timeout, failure count and retry interval are settings, not measurements. A slow call only lets that
+    # request through; limiting switches off for the retry interval after several calls in a row fail.
     redis-connect-timeout: 2s
-    redis-timeout: 200ms
-    redis-retry-interval: 5s
+    redis-timeout: 500ms
+    consecutive-failures-to-skip: 3
+    redis-retry-interval: 2s
     # Idle buckets are dropped from Redis this long after they are full again.
     expiry-margin: 1m

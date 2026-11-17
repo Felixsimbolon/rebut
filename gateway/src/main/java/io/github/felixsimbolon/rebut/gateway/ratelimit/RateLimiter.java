@@ -51,7 +51,7 @@ class RateLimiter {
         } catch (RuntimeException e) {
             failedOpen.increment();
             if (shouldWarn()) {
-                log.warn("Rate limit store failed, letting requests through unlimited until it is retried", e);
+                log.warn("Rate limit store failed, this request goes through unlimited", e);
             }
             return Decision.ALLOWED;
         }
