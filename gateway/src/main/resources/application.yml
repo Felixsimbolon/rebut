@@ -15,8 +15,9 @@ spring:
     clients:
       # Time allowed to open a connection to a service; failing it is a 503.
       connect-timeout: 2s
-      # Time a service has to start answering; failing it is a 504.
-      read-timeout: 5s
+      # Time a service has to answer, headers and body together; failing it is a 504. A setting, not a measurement:
+      # 5s turned Order's slow answers under a rush into errors that the direct runs did not have.
+      read-timeout: 30s
   mvc:
     problemdetails:
       enabled: true
