@@ -74,11 +74,40 @@ final class StubUpstream implements AutoCloseable {
     private void answer(HttpExchange exchange) throws IOException {
         record(exchange);
         String path = exchange.getRequestURI().getRawPath();
-        if ("POST".equals(exchange.getRequestMethod()) && path.equals("/orders")) {
+        if (path.contains("/stall-after-headers/")) {
+            stallAfterHeaders(exchange, 1000, 10, lastNumber(path));
+        } else if (path.contains("/stall-after-20k/")) {
+            stallAfterHeaders(exchange, 100_000, 20_000, lastNumber(path));
+        } else if (path.contains("/slow-headers/")) {
+            sleep(lastNumber(path));
+            reply(exchange, 200, "{\"from\":\"" + name + "\"}");
+        } else if ("POST".equals(exchange.getRequestMethod()) && path.equals("/orders")) {
             exchange.getResponseHeaders().add("Location", "/orders/stub-order");
             reply(exchange, 202, "{\"orderId\":\"stub-order\"}");
         } else {
             reply(exchange, 200, "{\"from\":\"" + name + "\"}");
+        }
+    }
+
+    /** Promises a body, sends part of it and goes quiet for the given time, then drops the connection. */
+    private void stallAfterHeaders(HttpExchange exchange, int promised, int sent, long millis) throws IOException {
+        exchange.getResponseHeaders().add("Content-Type", "application/json");
+        exchange.sendResponseHeaders(200, promised);
+        exchange.getResponseBody().write(new byte[sent]);
+        exchange.getResponseBody().flush();
+        sleep(millis);
+        exchange.close();
+    }
+
+    private static long lastNumber(String path) {
+        return Long.parseLong(path.substring(path.lastIndexOf('/') + 1));
+    }
+
+    private static void sleep(long millis) {
+        try {
+            TimeUnit.MILLISECONDS.sleep(millis);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 
