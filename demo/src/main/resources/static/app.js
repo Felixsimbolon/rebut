@@ -162,9 +162,9 @@ const standNodes = new Map();
 function renderStands(s) {
   const state = $("tiles-state");
   const holder = $("stands");
-  if (s.inventory.status === "none" || !s.inventory.data && s.inventory.status === "ok") {
+  if (s.inventory.status === "none") {
     state.hidden = false;
-    state.textContent = "No rush yet. Start one to see its tickets.";
+    state.textContent = s.rush.state === "idle" ? "No rush yet. Start one to see its tickets." : "Reading the tickets from Inventory.";
     clear(holder);
     standNodes.clear();
     return;
