@@ -58,6 +58,15 @@ class CatalogController {
         }
     }
 
+    /** Straight from the database, never the cache. Under /admin, which the gateway does not route. */
+    @GetMapping("/admin/events/{eventId}/summary")
+    List<CatalogRepository.Summary> summary(@PathVariable UUID eventId) {
+        if (!catalog.eventExists(eventId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event " + eventId + " not found");
+        }
+        return catalog.summaryOf(eventId);
+    }
+
     @GetMapping("/events/{eventId}/categories")
     List<Category> categories(@PathVariable UUID eventId) {
         return cache.getOrLoad(eventId, () -> {
