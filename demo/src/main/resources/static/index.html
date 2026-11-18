@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rebut live rush</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div>
+      <h1>Rebut: a ticket rush, live</h1>
+      <p class="lede">Buyers rush a small event through the real gateway. Watch tickets go from available to held to sold, and kill a service mid-rush.</p>
+    </div>
+    <p class="notice">This page is a demo. Its numbers are not measurements. Measured results are in the README.</p>
+  </header>
+
+  <div id="connection" class="banner" role="status" hidden>Stream lost. Trying again.</div>
+
+  <main class="layout">
+    <section class="panel controls" aria-labelledby="controls-h">
+      <h2 id="controls-h">Rush</h2>
+      <form id="rush-form">
+        <div class="fields">
+          <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
+          <label>Tickets <input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
+          <label>Bots <input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
+          <label>Admit rate per second <input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
+        </div>
+        <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
+        <div class="row">
+          <button type="submit" id="start" class="primary">Start rush</button>
+          <button type="button" id="stop">Stop rush</button>
+        </div>
+        <p id="form-message" class="message" role="status"></p>
+      </form>
+      <p id="run-line" class="muted">No rush yet.</p>
+    </section>
+
+    <section class="panel tickets" aria-labelledby="tickets-h">
+      <h2 id="tickets-h">Tickets</h2>
+      <div class="tabs" role="tablist" aria-label="Ticket views">
+        <button role="tab" id="tab-tiles" aria-selected="true" aria-controls="view-tiles">Stands</button>
+        <button role="tab" id="tab-stadium" aria-selected="false" aria-controls="view-stadium" tabindex="-1">Stadium</button>
+      </div>
+      <div id="view-tiles" role="tabpanel" aria-labelledby="tab-tiles">
+        <ul class="legend" aria-label="Tile key">
+          <li><span class="tile available"></span> Available</li>
+          <li><span class="tile held"></span> Held, waiting for payment</li>
+          <li><span class="tile sold"></span> Sold</li>
+        </ul>
+        <p id="tiles-state" class="muted">No rush yet. Start one to see its tickets.</p>
+        <div id="stands"></div>
+      </div>
+      <div id="view-stadium" role="tabpanel" aria-labelledby="tab-stadium" hidden>
+        <p>The 3D stadium is not built yet. It will show the same stands and tickets as the Stands tab, which stays as the view for browsers without WebGL.</p>
+      </div>
+    </section>
+
+    <section class="panel promises" aria-labelledby="promises-h">
+      <h2 id="promises-h">The three promises</h2>
+      <p id="promises-state" class="muted">Checked live once a rush starts.</p>
+      <ol id="promise-list" class="promise-list"></ol>
+    </section>
+
+    <section class="panel buyers" aria-labelledby="buyers-h">
+      <h2 id="buyers-h">Buyers and orders</h2>
+      <div class="two">
+        <div>
+          <h3>Buyers by step</h3>
+          <table><tbody id="phase-rows"></tbody></table>
+        </div>
+        <div>
+          <h3>Orders by status</h3>
+          <table><tbody id="order-rows"></tbody></table>
+        </div>
+      </div>
+      <p id="orders-note" class="muted"></p>
+    </section>
+
+    <section class="panel room" aria-labelledby="room-h">
+      <h2 id="room-h">Waiting room</h2>
+      <p id="room-state" class="muted">Off for this rush.</p>
+      <dl id="room-numbers" class="numbers" hidden></dl>
+    </section>
+
+    <section class="panel gateway" aria-labelledby="gateway-h">
+      <h2 id="gateway-h">Gateway</h2>
+      <p class="muted">Answers to POST /orders, counted by this page. Bots are counted apart.</p>
+      <table>
+        <thead><tr><th scope="col">Sender</th><th scope="col">Accepted</th><th scope="col">429 limited</th><th scope="col">403 refused</th><th scope="col">No answer or 5xx</th></tr></thead>
+        <tbody id="gateway-rows"></tbody>
+      </table>
+      <p id="gateway-metrics" class="muted"></p>
+    </section>
+
+    <section class="panel services" aria-labelledby="services-h">
+      <h2 id="services-h">Services</h2>
+      <p class="muted">Kill sends SIGKILL to the container. The rush keeps going.</p>
+      <p id="services-state" class="muted">Waiting for Docker.</p>
+      <ul id="service-list" class="service-list"></ul>
+    </section>
+
+    <section class="panel events" aria-labelledby="events-h">
+      <h2 id="events-h">Recent events</h2>
+      <p id="events-state" class="muted">Nothing has happened yet.</p>
+      <ol id="event-list" class="event-list"></ol>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>Demo service for Rebut. It controls Docker containers on this machine, so it listens on localhost only.</p>
+  </footer>
+</body>
+</html>

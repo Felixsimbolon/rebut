@@ -1,0 +1,173 @@
+/* Calm operations page (ENERGY 1, RHYTHM 2, MOTION 1): neutral paper and ink, blue for sold and the main action,
+   amber for held, red for danger. System fonts, because nothing here needs a typeface to be recognised. */
+:root {
+  --bg: #f3f2ee;
+  --surface: #ffffff;
+  --ink: #1b1c1e;
+  --muted: #565a60;
+  --line: #c9c8c2;
+  --blue: #1b5e9b;
+  --on-blue: #ffffff;
+  --amber: #8a5300;
+  --amber-fill: #f3c872;
+  --red: #b3261e;
+  --on-red: #ffffff;
+  --focus: #1b5e9b;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #131416;
+    --surface: #1b1d20;
+    --ink: #ecebe8;
+    --muted: #a6aab0;
+    --line: #3d4046;
+    --blue: #7db8f2;
+    --on-blue: #0a1722;
+    --amber: #f0b24a;
+    --amber-fill: #5a3d0c;
+    --red: #ff9188;
+    --on-red: #2a0a07;
+    --focus: #7db8f2;
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-variant-numeric: tabular-nums;
+}
+
+h1, h2, h3 { line-height: 1.2; margin: 0; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.125rem; margin-bottom: 0.75rem; }
+h3 { font-size: 0.9375rem; margin: 0 0 0.5rem; color: var(--muted); font-weight: 600; }
+p { margin: 0 0 0.75rem; }
+.muted { color: var(--muted); }
+
+.top, .layout, .foot, .banner { max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
+.top { padding-top: 24px; padding-bottom: 8px; display: grid; gap: 12px; }
+.lede { margin: 6px 0 0; max-width: 60ch; }
+.notice { margin: 0; padding: 8px 12px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.banner { margin-top: 8px; padding-top: 8px; padding-bottom: 8px; background: var(--red); color: var(--on-red); max-width: none; text-align: center; }
+.foot { padding-top: 16px; padding-bottom: 32px; color: var(--muted); font-size: 0.875rem; }
+
+.layout { display: grid; gap: 16px; padding-top: 8px; grid-template-columns: minmax(0, 1fr); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 16px; min-width: 0; }
+
+@media (min-width: 960px) {
+  .layout {
+    grid-template-columns: minmax(0, 1.7fr) minmax(300px, 1fr);
+    grid-template-areas:
+      "tickets controls"
+      "tickets promises"
+      "buyers  room"
+      "buyers  services"
+      "gateway services"
+      "events  events";
+    align-items: start;
+  }
+  .controls { grid-area: controls; }
+  .tickets { grid-area: tickets; }
+  .promises { grid-area: promises; }
+  .buyers { grid-area: buyers; }
+  .room { grid-area: room; }
+  .gateway { grid-area: gateway; }
+  .services { grid-area: services; }
+  .events { grid-area: events; }
+}
+
+/* Controls */
+.fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); }
+input[type="number"] {
+  font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 4px;
+  padding: 8px; min-height: 44px; width: 100%;
+}
+.check { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; color: var(--ink); font-size: 1rem; min-height: 44px; }
+.check input { width: 20px; height: 20px; accent-color: var(--blue); cursor: pointer; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; }
+.message { margin: 8px 0 0; min-height: 1.5em; }
+.message.error { color: var(--red); }
+
+button {
+  font: inherit; min-height: 44px; padding: 8px 16px; border-radius: 4px; border: 1px solid var(--ink);
+  background: transparent; color: var(--ink); cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--bg); }
+button:active:not(:disabled) { transform: translateY(1px); }
+button:disabled { cursor: not-allowed; color: var(--muted); border-color: var(--line); border-style: dashed; }
+button.primary { background: var(--blue); border-color: var(--blue); color: var(--on-blue); font-weight: 600; }
+button.primary:hover:not(:disabled) { background: var(--blue); filter: brightness(0.92); }
+button.primary:disabled { background: transparent; color: var(--muted); border-color: var(--line); }
+button.danger { border-color: var(--red); color: var(--red); }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+input:disabled { cursor: not-allowed; opacity: 0.6; }
+
+/* Tabs */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); margin-bottom: 12px; }
+.tabs button { border: 1px solid transparent; border-bottom: 0; border-radius: 4px 4px 0 0; margin-bottom: -1px; }
+.tabs button[aria-selected="true"] { border-color: var(--line); background: var(--surface); font-weight: 600; }
+
+/* Tiles: available is an outline, held is dashed with a fill, sold is solid, so colour is never the only cue. */
+.legend { list-style: none; display: flex; flex-wrap: wrap; gap: 8px 20px; padding: 0; margin: 0 0 12px; font-size: 0.875rem; }
+.legend li { display: flex; align-items: center; gap: 8px; }
+.tile { display: inline-block; width: 14px; height: 14px; border-radius: 2px; flex: none; }
+.tile.available { border: 1.5px solid var(--muted); background: transparent; }
+.tile.held { border: 2px dashed var(--amber); background: var(--amber-fill); }
+.tile.sold { border: 1.5px solid var(--blue); background: var(--blue); }
+.stand { margin-bottom: 16px; }
+.stand h3 { color: var(--ink); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
+.stand h3 span { font-weight: 400; color: var(--muted); font-size: 0.875rem; }
+.stand-tiles { display: flex; flex-wrap: wrap; gap: 3px; }
+
+/* Promises */
+.promise-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+.promise { border: 1px solid var(--line); border-radius: 4px; padding: 12px; }
+.promise-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.promise-head strong { font-size: 1rem; }
+.state { font-size: 0.8125rem; font-weight: 700; padding: 2px 8px; border-radius: 3px; border: 2px solid var(--muted); color: var(--muted); }
+.state.pass { background: var(--blue); border-color: var(--blue); color: var(--on-blue); }
+.state.fail { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.state.pending { border-style: dashed; }
+.promise-detail { margin: 6px 0 0; }
+.promise details { margin-top: 6px; font-size: 0.875rem; color: var(--muted); }
+.promise summary { cursor: pointer; }
+
+/* Tables and numbers */
+table { border-collapse: collapse; width: 100%; font-size: 0.9375rem; }
+th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(--line); }
+th { font-weight: 600; color: var(--muted); font-size: 0.8125rem; }
+td.n, th.n { text-align: right; }
+.two { display: grid; gap: 16px; grid-template-columns: 1fr; }
+@media (min-width: 520px) { .two { grid-template-columns: 1fr 1fr; } }
+.numbers { display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; margin: 0; }
+.numbers dt { color: var(--muted); }
+.numbers dd { margin: 0; font-weight: 600; }
+.gateway { overflow-x: auto; }
+
+/* Services */
+.service-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.service { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.service .name { font-weight: 600; }
+.service .info { grid-column: 1 / -1; color: var(--muted); font-size: 0.875rem; }
+.service .buttons { display: flex; gap: 8px; }
+.service button { min-width: 64px; }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; border: 2px solid var(--muted); }
+.dot.running { background: var(--blue); border-color: var(--blue); }
+.dot.down { border-color: var(--red); background: transparent; }
+
+/* Events */
+.event-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 4px; max-height: 320px; overflow-y: auto; }
+.event-list li { display: grid; grid-template-columns: 5.5em 6em 1fr; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); font-size: 0.9375rem; }
+.event-list .kind { color: var(--muted); }
+.event-list .kind.error, .event-list .kind.promise-fail { color: var(--red); font-weight: 600; }
+@media (max-width: 520px) { .event-list li { grid-template-columns: 1fr; gap: 0; } }
+
+@media (prefers-reduced-motion: reduce) {
+  button:active:not(:disabled) { transform: none; }
+}
