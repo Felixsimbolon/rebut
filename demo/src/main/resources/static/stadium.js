@@ -509,7 +509,7 @@ export function mount() {
       built.stands.forEach((stand, i) => {
         stand.data = stands[i];
         stand.counts.textContent = countsText(stands[i]);
-        stand.tagCounts.textContent = stands[i].sold + " sold, " + stands[i].held + " held, " + stands[i].available + " free";
+        stand.tagCounts.textContent = stands[i].sold + " sold, " + stands[i].held + " held, " + stands[i].available + " available";
         paint(stand, false);
       });
     },
