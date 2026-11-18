@@ -197,8 +197,10 @@ public class SnapshotHub {
         }
 
         Reading<List<CategoryView>> stands = summary.latest();
+        // A read made before this rush existed has no value yet.
         Source<List<CategoryView>> inventory = run == null ? Source.none()
-                : stands.ok() ? Source.ok(stands.value()) : Source.unavailable(stands.error());
+                : stands.ok() && stands.value() != null ? Source.ok(stands.value())
+                : Source.unavailable(stands.ok() ? "waiting for the first read" : stands.error());
         if (run != null && stands.ok() && stands.value() != null) {
             logSoldOut(run, stands.value());
         }

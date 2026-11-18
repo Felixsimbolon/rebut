@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rebut live rush</title>
+  <link rel="icon" href="data:,">
   <link rel="stylesheet" href="app.css">
   <script src="app.js" defer></script>
 </head>
@@ -19,25 +20,7 @@
   <div id="connection" class="banner" role="status" hidden>Stream lost. Trying again.</div>
 
   <main class="layout">
-    <section class="panel controls" aria-labelledby="controls-h">
-      <h2 id="controls-h">Rush</h2>
-      <form id="rush-form">
-        <div class="fields">
-          <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
-          <label>Tickets <input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
-          <label>Bots <input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
-          <label>Admit rate per second <input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
-        </div>
-        <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
-        <div class="row">
-          <button type="submit" id="start" class="primary">Start rush</button>
-          <button type="button" id="stop">Stop rush</button>
-        </div>
-        <p id="form-message" class="message" role="status"></p>
-      </form>
-      <p id="run-line" class="muted">No rush yet.</p>
-    </section>
-
+    <div class="col">
     <section class="panel tickets" aria-labelledby="tickets-h">
       <h2 id="tickets-h">Tickets</h2>
       <div class="tabs" role="tablist" aria-label="Ticket views">
@@ -58,12 +41,6 @@
       </div>
     </section>
 
-    <section class="panel promises" aria-labelledby="promises-h">
-      <h2 id="promises-h">The three promises</h2>
-      <p id="promises-state" class="muted">Checked live once a rush starts.</p>
-      <ol id="promise-list" class="promise-list"></ol>
-    </section>
-
     <section class="panel buyers" aria-labelledby="buyers-h">
       <h2 id="buyers-h">Buyers and orders</h2>
       <div class="two">
@@ -79,20 +56,46 @@
       <p id="orders-note" class="muted"></p>
     </section>
 
-    <section class="panel room" aria-labelledby="room-h">
-      <h2 id="room-h">Waiting room</h2>
-      <p id="room-state" class="muted">Off for this rush.</p>
-      <dl id="room-numbers" class="numbers" hidden></dl>
-    </section>
-
     <section class="panel gateway" aria-labelledby="gateway-h">
       <h2 id="gateway-h">Gateway</h2>
       <p class="muted">Answers to POST /orders, counted by this page. Bots are counted apart.</p>
       <table>
-        <thead><tr><th scope="col">Sender</th><th scope="col">Accepted</th><th scope="col">429 limited</th><th scope="col">403 refused</th><th scope="col">No answer or 5xx</th></tr></thead>
+        <thead><tr><th scope="col">Sender</th><th scope="col" class="n">Accepted</th><th scope="col" class="n">429 limited</th><th scope="col" class="n">403 refused</th><th scope="col" class="n">No answer or 5xx</th></tr></thead>
         <tbody id="gateway-rows"></tbody>
       </table>
       <p id="gateway-metrics" class="muted"></p>
+    </section>
+    </div>
+    <div class="col">
+    <section class="panel controls" aria-labelledby="controls-h">
+      <h2 id="controls-h">Rush</h2>
+      <form id="rush-form">
+        <div class="fields">
+          <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
+          <label>Tickets <input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
+          <label>Bots <input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
+          <label>Admit rate per second <input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
+        </div>
+        <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
+        <div class="row">
+          <button type="submit" id="start" class="primary">Start rush</button>
+          <button type="button" id="stop">Stop rush</button>
+        </div>
+        <p id="form-message" class="message" role="status"></p>
+      </form>
+      <p id="run-line" class="muted">No rush yet.</p>
+    </section>
+
+    <section class="panel promises" aria-labelledby="promises-h">
+      <h2 id="promises-h">The three promises</h2>
+      <p id="promises-state" class="muted">Checked live once a rush starts.</p>
+      <ol id="promise-list" class="promise-list"></ol>
+    </section>
+
+    <section class="panel room" aria-labelledby="room-h">
+      <h2 id="room-h">Waiting room</h2>
+      <p id="room-state" class="muted">Off for this rush.</p>
+      <dl id="room-numbers" class="numbers" hidden></dl>
     </section>
 
     <section class="panel services" aria-labelledby="services-h">
@@ -101,7 +104,7 @@
       <p id="services-state" class="muted">Waiting for Docker.</p>
       <ul id="service-list" class="service-list"></ul>
     </section>
-
+    </div>
     <section class="panel events" aria-labelledby="events-h">
       <h2 id="events-h">Recent events</h2>
       <p id="events-state" class="muted">Nothing has happened yet.</p>
