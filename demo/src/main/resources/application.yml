@@ -1,0 +1,55 @@
+spring:
+  application:
+    name: demo
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+
+server:
+  port: 8085
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+
+# Where the services are on the compose network; docker-compose.yml needs none of these overridden.
+demo:
+  gateway-url: http://gateway:8080
+  management-url: http://gateway:9081
+  inventory-url: http://inventory-service:8080
+  bank-url: http://fake-bank:8080
+  # Every service serves /actuator/prometheus; the gateway serves it on its management port.
+  metrics:
+    gateway: http://gateway:9081
+    inventory-service: http://inventory-service:8080
+    order-service: http://order-service:8080
+    payment-service: http://payment-service:8080
+    notification-service: http://notification-service:8080
+    fake-bank: http://fake-bank:8080
+  docker-socket: /var/run/docker.sock
+  compose-project: rebut
+  # Must match inventory.hold-duration, which promise 2 waits for. docker-compose.yml sets both from HOLD_DURATION.
+  hold-duration: 10m
+  # Added to the hold duration before promise 2 can fail: the sweeper runs every second, plus slack for a busy machine.
+  hold-margin: 15s
+  stream-interval: 500ms
+  # Bots keep posting orders for this long from the start of the rush, like the load test's bots.
+  bot-duration: 20s
+  limits:
+    buyers: 500
+    tickets: 1000
+    bots: 20
+    ramp-seconds: 60
+    admit-rate: 100
+  defaults:
+    buyers: 200
+    tickets: 60
+    bots: 5
+    waiting-room: true
+    admit-rate: 20
+    ramp-seconds: 10
