@@ -32,6 +32,8 @@ demo:
     notification-service: http://notification-service:8080
     fake-bank: http://fake-bank:8080
   docker-socket: /var/run/docker.sock
+  # A Docker reply that never ends would block a Kill or Start click, and a test, forever.
+  docker-timeout: 10s
   compose-project: rebut
   # Must match inventory.hold-duration, which promise 2 waits for. docker-compose.yml sets both from HOLD_DURATION.
   hold-duration: 10m

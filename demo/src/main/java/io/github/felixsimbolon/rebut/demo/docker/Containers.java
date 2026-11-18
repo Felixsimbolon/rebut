@@ -43,7 +43,7 @@ public class Containers {
 
     @Autowired
     public Containers(DemoProperties properties, JsonMapper json) {
-        this(new DockerSocket(properties.dockerSocket()), properties.composeProject(), json);
+        this(new DockerSocket(properties.dockerSocket(), properties.dockerTimeout()), properties.composeProject(), json);
     }
 
     public Containers(DockerSocket docker, String project, JsonMapper json) {

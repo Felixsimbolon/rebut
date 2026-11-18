@@ -17,6 +17,7 @@ public record DemoProperties(
         @DefaultValue("http://fake-bank:8080") String bankUrl,
         @DefaultValue Map<String, String> metrics,
         @DefaultValue("/var/run/docker.sock") String dockerSocket,
+        @DefaultValue("10s") Duration dockerTimeout,
         @DefaultValue("rebut") String composeProject,
         @DefaultValue("10m") Duration holdDuration,
         @DefaultValue("15s") Duration holdMargin,

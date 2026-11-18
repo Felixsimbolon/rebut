@@ -77,6 +77,22 @@ class ContainersTests {
     }
 
     @Test
+    void aReplyThatNeverComesEndsInAnErrorAfterTheTimeout() throws IOException {
+        try (FakeDocker docker = new FakeDocker(line -> {
+            try {
+                Thread.sleep(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            return FakeDocker.noContent();
+        })) {
+            DockerSocket socket = new DockerSocket(docker.socketPath(), java.time.Duration.ofMillis(300));
+            assertThatThrownBy(() -> socket.send("GET", "/containers/json")).isInstanceOf(IOException.class)
+                    .hasMessageContaining("did not finish");
+        }
+    }
+
+    @Test
     void anErrorFromDockerIsReported() throws IOException {
         try (FakeDocker docker = new FakeDocker(line -> line.startsWith("GET")
                 ? FakeDocker.json(200, listOf("redis")) : FakeDocker.json(409, "{\"message\":\"container is not running\"}"))) {

@@ -8,6 +8,11 @@ import java.nio.ByteBuffer;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * A minimal HTTP/1.1 client for the Docker Engine API on its unix socket. java.net.http cannot connect to a unix
@@ -20,9 +25,15 @@ public class DockerSocket {
     }
 
     private final Path socket;
+    private final Duration timeout;
 
     public DockerSocket(String socketPath) {
+        this(socketPath, Duration.ofSeconds(10));
+    }
+
+    public DockerSocket(String socketPath, Duration timeout) {
         this.socket = Path.of(socketPath);
+        this.timeout = timeout;
     }
 
     public Reply send(String method, String pathAndQuery) throws IOException {
@@ -34,7 +45,31 @@ public class DockerSocket {
             while (out.hasRemaining()) {
                 channel.write(out);
             }
-            return parse(readAll(channel));
+            return parse(readWithinTimeout(channel));
+        }
+    }
+
+    // A blocking channel read has no timeout of its own, so the read runs aside and the channel is closed when it is late.
+    private byte[] readWithinTimeout(SocketChannel channel) throws IOException {
+        CompletableFuture<byte[]> read = new CompletableFuture<>();
+        Thread.ofVirtual().start(() -> {
+            try {
+                read.complete(readAll(channel));
+            } catch (IOException | RuntimeException e) {
+                read.completeExceptionally(e);
+            }
+        });
+        try {
+            return read.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (TimeoutException e) {
+            channel.close();
+            throw new IOException("The Docker engine did not finish its reply within " + timeout.toSeconds() + " s");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            channel.close();
+            throw new IOException("Interrupted while waiting for the Docker engine");
+        } catch (ExecutionException e) {
+            throw e.getCause() instanceof IOException io ? io : new IOException(e.getCause());
         }
     }
 
