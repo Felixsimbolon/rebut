@@ -10,7 +10,7 @@ The system is meant to keep three promises, each proven by a test:
 
 ## Status
 
-Stage 4: buyers reach the system through a gateway that limits how fast each buyer can send requests. A buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund, and is told the outcome by the Notification service. All three promises are implemented and tested end to end, including with services killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. The e2e tests show the gateway limiting a burst from one buyer and letting requests through when Redis is down. Metrics, a dashboard and a load test are in place; see "Measured results". The four load runs made through the gateway so far are not clean (all swapped; the gateway container hit its memory limit in three of them), so the rate limit has not been measured under a full rush on a healthy gateway. A warm-up on a fresh stack did show it working: bots sent 282 requests and 212 got a 429.
+Stage 6: an event can be put behind a waiting room at the gateway, which lets buyers in at a fixed rate in join order and refuses orders without a place; Redis keeps its data across a restart (AOF every second). Three e2e scenarios cover the room (a rush through it, Redis killed mid-queue, selling out), and six load runs with and without the room are in "Measured results": with the room Order's connection pool never queued and no bot got an order, but only one of the six runs was clean and the data does not show the room making the line fairer. Stage 4, before that: buyers reach the system through a gateway that limits how fast each buyer can send requests. A buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund, and is told the outcome by the Notification service. All three promises are implemented and tested end to end, including with services killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. The e2e tests show the gateway limiting a burst from one buyer and letting requests through when Redis is down. Metrics, a dashboard and a load test are in place; see "Measured results". The four load runs made through the gateway so far are not clean (all swapped; the gateway container hit its memory limit in three of them), so the rate limit has not been measured under a full rush on a healthy gateway. A warm-up on a fresh stack did show it working: bots sent 282 requests and 212 got a 429.
 
 ## Placing an order
 
@@ -56,6 +56,9 @@ The `e2e-tests` module drives the running compose stack and checks both database
 | Kill Order | 300 buyers; Order is killed and started again while clients keep retrying with the same key. Every request ends up as exactly one order. |
 | Burst | One buyer sends 40 `POST /orders` at once with different keys. Some get `429` with `Retry-After`, Order holds exactly as many orders for that buyer as got `202`, another buyer sending at the same time is not limited, and the limited buyer is let in again after waiting. |
 | Redis stopped | Redis is killed. A buyer places ten orders in a row without a `429`, follows an order to `HELD`, and the category list still answers. After Redis starts again, a new buyer's burst gets `429`. |
+| Room rush | Forty buyers join a room opened at 5 per second, poll as told, order with their token and pay. Admission follows join order and no tick admits more than 5 (read from the tick stored in each token, because a buyer's poll can lag the admission by seconds). A buyer who never joined, or who uses another buyer's token or none, gets `403`, the gateway counts those refusals, and the consistency and notification checks pass. |
+| Room, Redis killed | Thirty buyers wait in a room at 2 per second. Redis is killed with SIGKILL: queue calls, joins and an order with a good token answer `503` with `Retry-After`. After the restart the room is still open with its rate, every buyer that was in line more than 2 seconds before the kill is still in line (admitted ones with the same token), waiting buyers keep their relative order behind the admitted ones, admission resumes and everyone orders and pays. Writes from the last 2 seconds before the kill may be missing, which the test allows and counts; anything older missing fails it. |
+| Room sold out | Ten tickets, sixty buyers in a room at 2 per second. After the last ticket is held, every buyer still waiting is told `SOLD_OUT` within the sold-out check interval plus Inventory's cache lifetime plus the tick, the longest poll interval and 3 seconds (all but the 3 seconds are read from the services' `application.yml`); buyers told so never ordered, and the ten tickets end `CONFIRMED`. |
 | Kill Notification | Five orders are settled and notified, then Notification is killed and ten more are confirmed or declined. Nothing is recorded while it is down; after it starts, every order has exactly its notification. |
 
 Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
@@ -76,6 +79,62 @@ Buyers reach the system only through the gateway on port 8080. It routes `POST /
 **When Redis is down the gateway lets requests through.** If Redis does not answer within the command timeout (500 ms) or cannot be reached, that request goes through unlimited, a warning is logged and `gateway_ratelimit_failopen_total` counts it. One failed or slow call does not switch limiting off: after 3 failed calls in a row Redis is not tried for 2 seconds, and then the next request tries it again. Calls that were in flight together when the first one failed (a gateway pause times them all out at once) count as one failure, and one successful call resets the count. The timeout, the count and the interval are settings, not measurements; the first version switched limiting off for 5 seconds after a single 200 ms timeout, which on a busy laptop let most requests through. The gateway also opens its Redis connection in the background at startup, so the first requests are limited too. This is safe for the three promises because none of them depends on the limit. Tickets are protected by the database statement in Inventory, held tickets by their deadline and the sweeper, and money by one charge per order and the refund path; all of those also hold when a buyer repeats a request, because of the idempotency key. The limit only protects capacity. Failing closed would turn a Redis outage into an outage of selling, which is the worse failure. The price is that during an outage a client can send as much as it likes; the e2e tests check both sides.
 
 **Errors from a service.** A service that cannot be reached is a 503 and one that does not answer within 30 seconds is a 504 (connect and read timeouts are settings, and the read timeout covers the whole answer, headers and body: an answer cut off by it is also a 504, and one the service breaks off a 502, as long as nothing has been sent to the buyer yet). The gateway never retries, because a repeated `POST /orders` could place an order twice; the buyer's client repeats the request with the same `Idempotency-Key` and, after a 429, waits `Retry-After` first.
+
+## Waiting room
+
+The admin can open a waiting room for an event. While it is open, buyers for that event queue at the gateway and are let in at a fixed rate, and only a buyer who has been let in can place an order for it. The room exists to stop the flood reaching Order and to keep the order fair (earlier in line, earlier in). Events without a room work exactly as before.
+
+```sh
+# 1. Join. Joining again keeps the place.
+curl -s -X POST localhost:8080/events/<eventId>/queue -H 'X-Buyer-Id: alice'
+# {"status":"WAITING","position":<n>,"estimatedWaitSeconds":<n>,"pollAfterSeconds":<n>}
+
+# 2. Poll every pollAfterSeconds. Polling is what keeps the place.
+curl -s localhost:8080/events/<eventId>/queue/me -H 'X-Buyer-Id: alice'
+# {"status":"ADMITTED","admissionToken":"...","tokenExpiresAt":"..."}
+
+# 3. Order with the token.
+curl -i -X POST localhost:8080/orders \
+  -H 'X-Buyer-Id: alice' -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
+  -H 'X-Admission-Token: <admissionToken>' \
+  -d '{"categoryId":"<id>","quantity":2}'
+```
+
+The status is one of `WAITING` (the position is exact; the wait is an estimate worked out from the position and the admission rate, not a promise), `ADMITTED` (the answer carries the token), `SOLD_OUT`, `NOT_IN_QUEUE` (never joined, dropped for not polling, or admitted but the token ran out unused: join again, at the back) and `CLOSED` (there is no room for this event, so orders need no token). Both queue calls use the read bucket of the rate limit, so polling never uses up the allowance for placing orders, and both need `X-Buyer-Id`.
+
+**The token.** A random string kept in Redis for one event and one buyer, made when the buyer is let in. It lives for the room's token window, which the admin sets per room and which defaults to `gateway.waiting-room.default-token-window`. It can be used for several orders and for retries of the same order inside the window, and `POST /orders` for a category of that event is refused with a 403 problem when the token is missing, belongs to another buyer or has expired; that request is not passed on to Order. Paying and reading an order need no token, and neither do orders for categories whose event has no open room. A token that runs out unused gives the place back: the buyer joins again at the back. The buyer id is a plain header with no authentication, as for the rate limit, so the token ties an order to the id that queued, not to a person; one client can still queue under many ids.
+
+**Who goes first.** Join order comes from a counter in Redis, not from any gateway's clock. Every gateway instance runs an admitter every tick; for each room and tick Redis lets exactly one of them in (`SET NX PX`), and that one lets in up to the room's rate, in join order. Adding instances does not raise the rate and losing one does not stop the room. A buyer who has not polled for the room's abandon timeout is removed from the queue when the admitter next runs, wherever they stand, and may join again at the back.
+
+**Sold out.** At most once per `sold-out-check-interval` per room (whichever instance gets there first), the gateway reads the event's category list from Inventory, which Inventory serves from its short-lived cache. When every category shows 0 available, waiting buyers are told `SOLD_OUT` and the admitter stops until the list shows tickets again. That list is display data, a few seconds old at times: it only saves buyers from waiting for nothing and never refuses an order. The database statement in Inventory still decides who gets a ticket.
+
+**When Redis is down the room fails closed.** The queue calls and `POST /orders` for a roomed category answer `503` with `Retry-After` (`retry-after`), and nothing is passed on to Order, even for a buyer who held a good token a moment ago. The rate limit does the opposite and lets requests through, and both are right for what they protect. The three promises (tickets, held tickets, money) never depend on the limit or the room, so either can fail either way without breaking them. The rate limit only protects capacity, and refusing everyone would stop sales. The room exists to stop the flood and keep the order fair; if it let everyone through while Redis was away, the flood would arrive at Order at the worst moment and the line would mean nothing. Orders for events without a room are not touched: the gateway keeps its own copy of the category-to-event map (refreshed from Redis every tick, and kept as it was when a refresh fails), so deciding whether a category has a room needs no Redis call. A category known to have a room gets the 503; one not known to have a room passes. The gaps are a gateway that starts while Redis is down (it knows no rooms yet) and a room opened on another instance, which this one learns about at its next tick.
+
+**Opening a room.** The admin endpoint is on the management port, which is not published, so only someone inside the compose network can reach it; there is no login on it for that reason. Opening fetches the event's categories from Inventory and stores which categories belong to the event. Opening an open room again changes its settings and keeps the queue; closing it drops the queue and the tokens.
+
+```sh
+docker compose exec gateway curl -s -X POST localhost:9081/actuator/waitingroom/<eventId> \
+  -H 'Content-Type: application/json' -d '{"rate":<buyers per second>,"tokenWindow":"60s","abandonAfter":"30s"}'
+docker compose exec gateway curl -s localhost:9081/actuator/waitingroom/<eventId>
+docker compose exec gateway curl -s -X DELETE localhost:9081/actuator/waitingroom/<eventId>
+```
+
+Leaving out `rate`, `tokenWindow` or `abandonAfter` takes the defaults below. The status shows the settings, `queued`, `admitted` (tokens that have not run out) and `soldOut`. `/actuator/waitingroom` is a 404 on port 8080.
+
+Settings in `gateway/src/main/resources/application.yml` under `gateway.waiting-room`; they are starting values that were not tuned from measurements, and the admission rate is meant to be chosen per event from load test results:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `tick` | `1s` | How often the admitter runs; one instance admits per room per tick. |
+| `default-rate` | `10` | Buyers let in per second when the admin gives no rate. |
+| `default-token-window` | `60s` | How long a token works. |
+| `default-abandon-after` | `30s` | How long a waiting buyer may go without polling. |
+| `sold-out-check-interval` | `5s` | Longest a room goes without reading Inventory's list, across all instances. |
+| `retry-after` | `5s` | `Retry-After` sent with a 503. |
+| `max-poll-seconds` | `5` | Longest `pollAfterSeconds`. |
+| `max-order-body` | `16KB` | While a room is open the gateway reads each POST body to find the category; a larger body is refused with 413. |
+
+The room's keys in Redis all start with `wr:`, so they cannot meet the rate limit's buckets or Inventory's cache. **What Redis keeps.** Redis in `docker-compose.yml` writes an append-only file (AOF, `appendfsync everysec`, in the named volume `redis-data`), so a restart or a kill loses at most about a second of writes: rooms, queues, places and tokens come back, and the e2e test below checks it. Its memory policy is `volatile-lru` with a 64 MB cap, so only keys that carry a TTL can be evicted: rate limit buckets, Inventory's category cache, admission tokens, the tick locks and the sold-out flags (checked in a running Redis). Room settings, the category map, the join counter and the queues have no TTL and are never evicted. If memory fills with those, writes fail: the room answers 503 (it fails closed) and the rate limiter lets requests through (it fails open), which is the split described above. The cost of the policy is that under memory pressure a token can be evicted before its window ends, and that buyer then loses the place. `docker compose down -v` removes the volume, and with it every room.
 
 ## Paying
 
@@ -234,6 +293,12 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gat
 | `order_transitions_total{to}` | order | Orders that moved to a status, counted only when the guarded update changed a row. |
 | `gateway_ratelimit_decisions_total{bucket,outcome}` | gateway | Rate limit decisions: bucket `write` or `read`, outcome `allowed` or `limited`. |
 | `gateway_ratelimit_failopen_total` | gateway | Requests let through unlimited because Redis could not answer. |
+| `gateway_waitingroom_joined_total` | gateway | Buyers who entered a queue; joining again while queued is not counted. |
+| `gateway_waitingroom_admitted_total` | gateway | Buyers given a token by this instance's admitter (the other instances count their own). |
+| `gateway_waitingroom_skipped_abandoned_total` | gateway | Queued buyers removed because they stopped polling. |
+| `gateway_waitingroom_tokens_rejected_total{reason}` | gateway | `POST /orders` for a roomed category refused with a 403: `missing`, or `invalid` (wrong buyer, unknown or expired token). |
+| `gateway_waitingroom_redis_failures_total` | gateway | Waiting room calls that Redis did not answer; the room answers 503 for them. |
+| `gateway_waitingroom_queue_length{event}` | gateway | Buyers waiting in an open room, as this instance's admitter last saw it. |
 | `notification_sent_total{kind}` | notification | Notifications sent, once per order and kind. |
 | `notification_duplicate_total{kind}` | notification | Jobs skipped because that order and kind was already notified. |
 
@@ -258,6 +323,19 @@ How it was measured: all runs on 2026-11-16 on a Windows laptop (4 threads), wit
 Through the gateway (2026-11-17, the Stage 4 stack with the gateway, Redis and Notification added, 10 bots sending `POST /orders` in a loop for 15 seconds from the start of the rush): both runs at 700 : 140 swapped (6,231 and 29,876 pages) and are not results. The gateway container hit its own 384 MB limit 245 and 1,018 times while no other container hit its limit, 53% and 31% of requests failed (mostly the gateway's 5 second read timeout, and in the second run Gatling failing to connect to the gateway), and the gateway let 795 and 821 requests through without a limit decision because Redis commands timed out. No normal buyer got a 429 and the bots got none and one, so the limit's effect on bots under load was not measured. The promise check and the notification check passed in both runs: 62 and 69 notifications sent, 62 and 69 expected. A third run was not made, because the second swapped as well.
 
 Through the gateway, after the fixes (later on 2026-11-17: gateway container 512 MB, a Redis timeout of 500 ms and limiting skipped only after 3 failed calls in a row, a 30 second read timeout, bodies cut off by a timeout answered 504 instead of 500, actuator off the public port; same bots): two runs at 700 : 140, and neither is a result. The first swapped 1,333 pages and failed 3.75% of requests (73 gateway 503s whose cause was not found); the second swapped 20,318 pages, the gateway container hit its 512 MB limit 959 times (the other four containers 0), and 0.59% of requests failed. Two runs in a row swapped, so a third was not made. The gateway let 34 of 1,947 and 91 of 2,375 requests through without a limit decision (about 1.7% and 3.8%, against about 70% before), and its log never showed limiting being switched off. The bots sent only 59 and 69 requests because the gateway answered them slowly, so they got 0 and 4 429s; no normal buyer got a 429. The gateway answered no request with a 500 in these runs (264 and 102 before). The promise check and the notification check passed: 74 and 71 notifications sent, 74 and 71 expected. Through the gateway the order to "held" or "sold out" p50 was 13.7 s and 13.1 s, and place order p50 was 7.7 s and 3.9 s, against 0.4 to 5.2 s place order p50 in the three direct runs at the same size; the runs are not like for like (three more containers, bots, swapping), and the direct runs differed from each other by a factor of 4 to 9.5 on their own.
+
+With and without the waiting room (2026-11-17, six runs at 700 : 140 with 10 bots, alternating, order-service and gateway recreated and warmed up with a 200 : 40 run before each; the room admits 40 buyers per second, the highest arrival rate at which Order's pool stayed unqueued in the Stage 5 runs):
+
+| Run | Room | Place order p50 / p95 | Arrival to final outcome p50 / p95 | Order pending connections (max) | Buyer requests failed | Swapped pages |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | no | 7.8 s / 15.3 s | 20.9 s / 31.0 s | 284 | 5.13% | 20,926 |
+| 2 | yes | 4.5 s / 7.1 s | 6.4 s / 14.8 s | 0 | 4.23% | 347 |
+| 3 | no | 7.5 s / 14.9 s | 25.7 s / 30.4 s | 364 | 1.16% | 28,151 |
+| 4 | yes | 4.8 s / 8.9 s | 18.1 s / 25.2 s | 0 | 0.19% | 1 |
+| 5 | no | 8.1 s / 13.3 s | 21.9 s / 33.9 s | 291 | 0.44% | 28,650 |
+| 6 | yes | 4.6 s / 8.0 s | 9.0 s / 18.5 s | 7 | 1.31% | 0 |
+
+Only run 4 is clean: the runs without the room swapped (the gateway container hit its 512 MB limit 567 to 939 times) and runs 2 and 6 failed more than 1% of the buyers' requests, mostly with 503s from the room failing closed when a Redis call took over 500 ms. With the room Order never queued, and no bot got an order in any run (0 of 85, 73 and 76 bot requests; without the room the bots got 33, 63 and 43 orders and held tickets nobody paid for). About 430 to 440 of the 700 buyers were told sold out in the queue instead of by Order, which is most of the shorter total time and also means the runs cannot separate the effect of the rate from the effect of the early sold-out answer. The tickets went to the first quarter of the buyers by arrival or join (94% to 100% of the tickets in all six runs, with or without the room), because they are gone within the first 2 seconds of the ramp, so these runs do not show a fairness difference; what the room guarantees (admission in join order, never above the rate) is shown by the e2e tests. The room's admitter also issued 124 to 203 more tokens than buyers who saw one (some of those went to buyers whose poll failed), probably mostly to buyers already told sold out; see `load-tests/RESULTS.md`, "Waiting room".
 
 Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out (two orders ended expired in the Order run), and the bank held money only for the confirmed ones. All three of these runs swapped more than 1,000 pages, so they show the promises holding, not clean timings.
 
@@ -288,9 +366,9 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `payment-service` | Charges and refunds through the fake bank. |
 | `notification-service` | Takes notification jobs from RabbitMQ and records and logs each order outcome once. |
 | `e2e-tests` | Tests against the running compose stack through the gateway, including killing services and Redis. Run with `-Pe2e`. |
-| `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots, and `run.sh`, which runs it and then checks the three promises and the notifications. Never runs in a normal build. |
+| `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
-| `gateway` | The public entry point. Routes buyer requests to Order and Inventory and limits each buyer's request rate with buckets in Redis. |
+| `gateway` | The public entry point. Routes buyer requests to Order and Inventory, limits each buyer's request rate with buckets in Redis, and runs the waiting room for events that have one. |
 
 ## Decisions so far
 
@@ -305,7 +383,8 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
 - **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed. The buyer id is a plain header, so the limit only holds a client that keeps its id.
 - **The rate limit fails open.** When Redis cannot answer, requests go through unlimited. Nothing that keeps the three promises depends on the limit, and refusing everyone would stop sales. The cost is that after 3 failed Redis calls in a row (500 ms timeout each) the limit is off for 2 seconds; with the first version (one 200 ms timeout, 5 seconds off) the gateway counted 13,975 requests let through over the e2e work on a busy laptop and 795 and 821 in the first two load runs.
-- **Redis holds only what can be lost.** Rate limit buckets and the category cache; no persistence, a memory cap and `allkeys-lru`.
+- **The waiting room fails closed, unlike the rate limit.** When Redis cannot answer, the queue calls and orders for a category with a room get a 503 with `Retry-After`. The room exists to stop the flood and keep the order fair, and neither works if everyone is let through during an outage; the three promises hold either way. Events without a room are not affected. The cost is that selling for a roomed event pauses while Redis is away, and that Redis in compose keeps its data (AOF every second), so a restart brings rooms and queues back, minus at most about the last second.
+- **Redis keeps what the room needs and may drop the rest.** AOF with `appendfsync everysec` and `volatile-lru` under a 64 MB cap: buckets, the category cache, tokens and locks have a TTL and can be evicted; room settings, the category map and queues have none and cannot. A restart loses at most about a second. When memory fills with keys that cannot be evicted, writes fail and the room answers 503 while the rate limit lets requests through.
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 
 ## License

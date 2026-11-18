@@ -1,0 +1,32 @@
+package io.github.felixsimbolon.rebut.gateway.waitingroom;
+
+import io.github.felixsimbolon.rebut.gateway.ratelimit.BucketKind;
+import io.github.felixsimbolon.rebut.gateway.ratelimit.RateLimitFilter;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerResponse;
+
+@Configuration(proxyBeanMethods = false)
+class WaitingRoomRoutes {
+
+    /**
+     * Must come before the proxied {@code GET /events/**} route, which would otherwise take the status request.
+     * Both endpoints use the read bucket: joining is idempotent and polling is the point of the room, and neither
+     * should use up the small allowance for placing orders.
+     */
+    @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    RouterFunction<ServerResponse> queueRoutes(QueueHandler handler, RateLimitFilter rateLimit,
+            WaitingRoomProperties properties) {
+        return RouterFunctions.route()
+                .POST("/events/{eventId}/queue", handler::join)
+                .GET("/events/{eventId}/queue/me", handler::me)
+                .filter(rateLimit.forBucket(BucketKind.READ))
+                .filter(Problems.unavailableAs503(properties))
+                .build();
+    }
+}

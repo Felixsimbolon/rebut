@@ -4,9 +4,9 @@ Everything below was measured on 2026-11-16 (the section "Through the gateway" o
 setup, not for production hardware. Each cell comes from one run unless it says otherwise; one run is weak
 evidence, and the repeats show how far the same run can differ from itself.
 
-Three sets of runs are below. The first ("Runs on the 768 MB default") was made after the Order container limit
+Four sets of runs are below. The first ("Runs on the 768 MB default") was made after the Order container limit
 was raised from 512 MB to 768 MB (commit `20bb965`), with buyers calling Order directly. "Through the gateway" was made
-after Stage 4, with buyers calling the gateway; its runs, in both rounds, are not clean. Everything after it ("old 512 MB
+after Stage 4, with buyers calling the gateway; its runs, in both rounds, are not clean. "Waiting room" (2026-11-17, six runs at 700:140 with and without the Stage 6 waiting room, through the gateway) follows it. Everything after that ("old 512 MB
 default") was measured before the 768 MB change, with Order at 512 MB, and is kept as history. The Method section
 below describes the direct runs; "Through the gateway" lists where it differs.
 
@@ -386,6 +386,123 @@ Reading the runs:
   limit (the next thing to decide), the cause of the 503s and 504s above, and the rate limit against bots on a gateway that
   is healthy under a full rush.
 
+## Waiting room
+
+Measured on 2026-11-17 on the same laptop, after Stage 6 added the waiting room to the gateway and moved Redis to AOF persistence. Six runs at 700:140 with 10 bots, alternating three without the room and three with it (without, with, without, with, without, with), so drift over the sitting affects both kinds. **Only one of the six (on2) is clean by the rule below: the three without the room swapped, and two of the three with it failed more than 1% of the buyers' requests. Every run is listed.** One run per cell; three runs per arm is weak evidence.
+
+### Method
+
+**Stack.** Started from nothing (`docker compose down -v`, then `docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait` and `up -d prometheus`; no Grafana). Order 768 MB, gateway 512 MB, the others as in "Through the gateway". Differences from the gateway rounds above: Redis now runs with AOF (`appendfsync everysec`, 64 MB cap, `volatile-lru`; commit `96d2508`), and the simulation, `run.sh` and the new `report.sh` are the Stage 6 versions (`TicketRushSimulation` as of `bb293dd`, `run.sh` and `report.sh` as of `32b3650`).
+
+**Fresh JVMs before every run (a procedure, not a configuration change).** Before each run, `docker compose ... up -d --force-recreate --wait order-service gateway`, then a 200:40 warm-up with the same 10 bots and no room, then 20 seconds' pause, then the measured run, then 20 seconds' pause. This was meant to reduce the known effect of heap growth over a long series (Order at 768 MB and the gateway at 512 MB both filled their containers after several runs on one JVM). The warm-ups are not results; one of the six warm-ups swapped (692 pages, the first) and none hit a container limit. The whole series, warm-ups included, took about 46 minutes (`22:25` to `23:11` local time), the same containers for Postgres, Kafka, RabbitMQ, Redis, Inventory, Payment, Notification and the fake bank throughout.
+
+**Scenario.** As before (700 buyers, 140 tickets, ramp 10 s, 1 to 4 tickets each, `tok_ok` 85%, 1 s status polls, a failed request is not retried) plus 10 bots that send `POST /orders` in a loop for 15 seconds from the start, each with its own buyer id and no token. With the room (`WAITING_ROOM=1 ADMIT_RATE=40`), the simulation opens a room for the run's event on the gateway's management port with rate 40 per second (token window and abandon timeout at their defaults, 60 s and 30 s) and each buyer joins, polls `GET /events/{id}/queue/me` after the `pollAfterSeconds` it is told, and once ADMITTED places the order with its token and carries on as before. A buyer told SOLD_OUT in the queue stops and is counted as sold out, not as failed. Groups: "queue wait" (join until ADMITTED or SOLD_OUT), "order to held or sold out" (place order until held or sold out), "pay to final result", and "arrival to final outcome" around all of them. Place order is the request, as in the earlier tables, so its numbers cover only the buyers who got a token. Percentiles are Gatling's and include failed requests; they come from `index.html` through `load-tests/report.sh`.
+
+**Clean run.** As before (under 1% of requests failed, under 1,000 pages swapped, promise check passed), applied to the buyers' requests. The bots' refusals (403, 429) are the room and the limit working and are not counted against a run. Each run's promise and notification check passed, and in every run notifications sent equalled notifications expected.
+
+**Fairness.** `buyers.csv` (one line per buyer, copied to the run's `STATS_OUT`) holds the time of every step. A buyer "won" tickets if its order was `HELD` when first read; tickets won are the quantity of those orders. The gateway's join counter is not visible from outside, so the join sequence is the order in which the join answers came back and the arrival sequence is the order in which buyers started; quartile 1 is the first quarter of 700. Order's pending connections, GC and outbox figures are Prometheus over the window from the "gatling started" to the "gatling finished" line of `run.sh` (samples every 5 s, so a shorter peak can be missed; "longest step" is the largest growth of the summed GC pause time between two samples).
+
+### The admission rate: 40 per second
+
+Chosen before the runs from the Stage 5 tables above, and not changed afterwards. The question was: at what arrival rate did Order's pool of connections stay un-queued in a clean run? Arrival rate is buyers divided by the 10 s ramp, and each buyer also polls.
+
+| Run (Stage 5 tables) | Arrival rate | Order pending connections (max) | Clean |
+| --- | --- | --- | --- |
+| 200:40 warm-up (768 MB) | 20 per second | 0 | yes |
+| 400:80, run 2 (512 MB) | 40 per second | 14 | yes |
+| 700:140, A2 and A3 (768 MB) | 70 per second | 15 and 0 | yes |
+| 700:140, A1 (768 MB) | 70 per second | 562 | yes by the rule |
+| 700:140, run 3 (512 MB) | 70 per second | 257 | yes |
+| 1000:200, B1 and B2 (768 MB) | 100 per second | 8 and 226 | yes |
+
+"Low" was taken as about the size of the pool (10), so the highest rate at which every clean run stayed low is 40 per second (14 waiting, one run, on the old 512 MB stack). At 70 per second two of the five clean runs stayed low and three did not (562, 257, and 15 and 0 for the others), and at 100 per second one of two did. So 40 per second is the highest rate with no clean run that queued at Order, and it rests on one run at that rate; 20 per second rests on two. These were runs at a fixed arrival rate with no waiting room, so the number says how fast new orders can arrive, not how fast a room should admit; it ignores that sold-out buyers stop and that the room adds its own load on the gateway.
+
+### The six runs
+
+| Run | Room | Requests | Failed, all | Failed, buyers only | Swapped pages | Limit hits (gateway; the other four 0) | Clean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | no | 3,584 | 5.19% (186) | 5.13% (182 of 3,547) | 20,926 | 567 | no, swapped and failed |
+| on1 | yes | 2,187 | 7.96% (174) | 4.23% (89 of 2,102) | 347 | 0 | no, buyers failed 4.2% |
+| off2 | no | 4,050 | 1.26% (51) | 1.16% (46 of 3,982) | 28,151 | 939 | no, swapped |
+| on2 | yes | 3,215 | 2.46% (79) | 0.19% (6 of 3,142) | 1 | 0 | yes |
+| off3 | no | 3,435 | 0.44% (15) | 0.44% (15 of 3,392) | 28,650 | 819 | no, swapped |
+| on3 | yes | 2,753 | 4.03% (111) | 1.31% (35 of 2,677) | 0 | 0 | no, buyers failed 1.3% |
+
+Failed, all, includes the bots' refusals: 85, 73 and 76 of the 85, 73 and 76 bot requests in the room runs (403 and 429). Without the room the bots' failed requests were 4 (503), 5 (429) and 0.
+
+| Run | Place order p50 / p95 / p99 (ms) | Queue wait p50 / p95 (ms) | Order to held or sold out p50 / p95 (ms) | Pay to final result p50 / p95 (ms) | Arrival to final outcome p50 / p95 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| off1 | 7,823 / 15,286 / 17,963 | | 18,630 / 28,510 | 18,829 / 22,160 | 20,867 / 30,993 |
+| on1 | 4,495 / 7,089 / 7,884 | 5,303 / 8,098 | 7,902 / 9,282 | 4,620 / 6,128 | 6,355 / 14,848 |
+| off2 | 7,515 / 14,924 / 17,206 | | 25,138 / 29,546 | 25,200 / 29,891 | 25,653 / 30,381 |
+| on2 | 4,833 / 8,926 / 16,612 | 14,751 / 22,827 | 7,781 / 18,436 | 7,006 / 15,073 | 18,073 / 25,181 |
+| off3 | 8,052 / 13,276 / 14,643 | | 20,819 / 30,098 | 25,083 / 30,322 | 21,867 / 33,865 |
+| on3 | 4,605 / 7,953 / 10,617 | 7,244 / 12,515 | 7,928 / 10,819 | 6,965 / 11,298 | 8,989 / 18,494 |
+
+Place order covers 700 buyers without the room and the 197, 261 and 238 buyers who got a token with it. The group columns count each buyer once, so "order to held or sold out" covers the same 700 and 197, 261 and 238 buyers, and "pay to final result" the 46, 52 and 52 (no room) and 57, 67 and 62 (room) whose order was held.
+
+| Run | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Order heap committed (max) | Gateway GC pauses, total (longest 5 s step) | Gateway heap committed (max) | Order outbox oldest (max) |
+| --- | --- | --- | --- | --- | --- | --- |
+| off1 | 284 | 1.93 s (1.07 s) | 103 MiB | 9.69 s (2.53 s) | 247 MiB | 2.3 s |
+| on1 | 0 | 0.41 s (0.19 s) | 50 MiB | 1.63 s (0.59 s) | 149 MiB | 1.1 s |
+| off2 | 364 | 2.98 s (1.11 s) | 123 MiB | 7.46 s (1.69 s) | 246 MiB | 1.9 s |
+| on2 | 0 | 0.31 s (0.09 s) | 46 MiB | 2.98 s (0.87 s) | 205 MiB | 0.4 s |
+| off3 | 291 | 2.65 s (1.16 s) | 115 MiB | 8.39 s (1.09 s) | 246 MiB | 1.9 s |
+| on3 | 7 | 0.25 s (0.07 s) | 54 MiB | 2.27 s (0.57 s) | 182 MiB | 0.2 s |
+
+| Run | Final order statuses (bots included) | Bank (charged / declined) | Orders in Order's database | Notifications sent / expected |
+| --- | --- | --- | --- | --- |
+| off1 | 44 confirmed, 26 expired, 2 payment failed, 498 sold out | 44 / 2 | 570 | 72 / 72 |
+| on1 | 50 confirmed, 7 payment failed, 113 sold out | 50 / 7 | 170 | 57 / 57 |
+| off2 | 48 confirmed, 22 expired, 3 payment failed, 666 sold out | 48 / 3 | 739 | 73 / 73 |
+| on2 | 59 confirmed, 8 payment failed, 194 sold out | 59 / 8 | 261 | 67 / 67 |
+| off3 | 49 confirmed, 11 expired, 2 payment failed, 674 sold out | 49 / 2 | 736 | 62 / 62 |
+| on3 | 57 confirmed, 5 payment failed, 173 sold out | 57 / 5 | 235 | 62 / 62 |
+
+The promise check passed in all six. The expired orders without the room are mostly bots' holds, which nobody paid (see below).
+
+| Run | Bot requests | Bot orders accepted (202) | Bot 403 | Bot 429 | Bot other failures | Bot orders in Order's database | Normal-buyer 429 / 403 | Gateway rate limit: let through without a decision | Waiting room: Redis calls that failed (503 to the buyer) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 37 | 33 | 0 | 0 | 4 (503) | 33 | 0 / 0 | 396 | not applicable |
+| on1 | 85 | 0 | 71 | 14 | 0 | 0 | 0 / 0 | 169 | 87 |
+| off2 | 68 | 63 | 0 | 5 | 0 | 63 | 0 / 0 | 8 | not applicable |
+| on2 | 73 | 0 | 71 | 2 | 0 | 0 | 0 / 0 | 386 | 7 |
+| off3 | 43 | 43 | 0 | 0 | 0 | 43 | 0 / 0 | 254 | not applicable |
+| on3 | 76 | 0 | 68 | 8 | 0 | 0 | 0 / 0 | 0 | 35 |
+
+With the room no bot got an order in any of the three runs (Gatling's assertion on `bot place order` successes and the count in Order's database both said 0). The gateway counted 71, 71 and 68 tokens rejected, the same as the bots' 403s.
+
+| Run | Buyers told SOLD_OUT in the queue | Buyers admitted who ordered | Buyers whose order was held | Buyers whose order said SOLD_OUT | Buyers who failed |
+| --- | --- | --- | --- | --- | --- |
+| off1 | not applicable | 700 tried | 46 | 472 | 182 |
+| on1 | 441 | 197 | 57 | 113 | 89 (62 in the queue, 27 placing the order) |
+| off2 | not applicable | 700 tried | 52 | 604 | 44 |
+| on2 | 433 | 261 | 67 | 194 | 6 |
+| off3 | not applicable | 700 tried | 52 | 634 | 14 |
+| on3 | 430 | 238 | 62 | 173 | 35 (32 in the queue, 3 placing the order) |
+
+Tickets won by quartile of the first-order outcome (share of the tickets whose order was held; no room by arrival quartile, room by join quartile, the arrival quartile gave 94.9%, 98.6% and 100.0% for the first quartile in on1 to on3 in the same way):
+
+| Run | Q1 | Q2 | Q3 | Q4 |
+| --- | --- | --- | --- | --- |
+| off1 | 98.0% | 2.0% | 0% | 0% |
+| off2 | 94.5% | 5.5% | 0% | 0% |
+| off3 | 100% | 0% | 0% | 0% |
+| on1 | 100% | 0% | 0% | 0% |
+| on2 | 94.3% | 5.7% | 0% | 0% |
+| on3 | 98.6% | 1.4% | 0% | 0% |
+
+### What changed, and what the data does not show
+
+- **Order.** Its pool never queued with the room (0, 0 and 7 waiting connections at most) and queued heavily without it (284, 364 and 291). GC pauses at Order were 0.25 to 0.41 s in total with the room and 1.93 to 2.98 s without, the longest step 0.07 to 0.19 s against 1.07 to 1.16 s, and the outbox lag 0.2 to 1.1 s against 1.9 to 2.3 s. Place order p50 was 4.5 to 4.8 s with the room against 7.5 to 8.1 s without, and p95 7.1 to 8.9 s against 13.3 to 15.3 s. Order's database held 170, 261 and 235 orders with the room and 570, 739 and 736 without (33, 63 and 43 of those bots'). **This does not separate two things the room did:** it spread the orders over time at 40 per second, and it turned away about 430 to 440 buyers per run with SOLD_OUT before they reached Order at all. The runs cannot say how much of Order's relief is the rate and how much is the early sold-out.
+- **Buyers' total time.** Arrival to final outcome p50 was 6.4, 18.1 and 9.0 s with the room against 20.9, 25.7 and 21.9 s without, and p95 14.8, 25.2 and 18.5 s against 31.0, 30.4 and 33.9 s. Most of that difference is buyers learning "sold out" sooner: 430 to 440 of 700 are told in the queue, against waiting for Order to say so. The queue itself took p50 5.3, 14.8 and 7.2 s (on2 was far slower than the others; its join queue p95 was 16.4 s against 4.8 and 7.3 s, and why was not found). A buyer who is going to get a ticket was not measured on its own, and slightly more buyers had an order held with the room (57, 67 and 62 against 46, 52 and 52), so the room did not visibly cost winners time, but the runs were not designed to show that.
+- **Failures.** Buyers' failed requests were 4.23%, 0.19% and 1.31% with the room and 5.13%, 1.16% and 0.44% without; the groups of runs overlap and there is no consistent winner. Without the room the failures were gateway 503s and 504s while Order was queued and the gateway was swapping (567, 939 and 819 limit hits). With the room they were 503s from the room itself failing closed because a Redis call took over its 500 ms timeout (87, 7 and 35 times; the buyers lost in the queue were 62, 6 and 32), plus 27 and 3 place order 503s in on1 and on3. A buyer whose queue poll fails is lost in this simulation (nothing retries), while a real client would repeat the poll after `Retry-After`; so the room's failure numbers are worse than what a retrying client would see, and the no-room ones are too. Why those Redis calls were slow was not found: Redis itself reported no delayed fsync and used about 2.6 MB of its 64 MB at its peak, and the gateway had GC steps of 0.57 to 0.87 s.
+- **The gateway container.** All three runs without the room swapped (20,926, 28,151 and 28,650 pages) and the gateway hit its 512 MB limit 567, 939 and 819 times, with 246 to 247 MiB of heap committed and 7.5 to 9.7 s of GC. None of the three with the room swapped (347, 1 and 0 pages, 0 limit hits, 149 to 205 MiB committed, 1.6 to 3.0 s of GC). Three against none is the pattern, but the mechanism was not tested: it may be that fewer requests were in flight at the gateway waiting on a queued Order, and it may be the early sold-out answers, or chance. Order's heap was 46 to 123 MiB at the end of every run, so recreating the two JVMs before every run did stop Order's heap from growing across the series.
+- **Fairness.** Not shown. In all six runs the first quarter of the buyers (by arrival, or by join with the room) won 94% to 100% of the tickets, because 140 tickets are gone within about the first 2 seconds of a 10 second ramp whether or not there is a room. The share by quartile differs between runs without a room (98.0%, 94.5%, 100%) as much as between with and without. What the room guarantees, admission in join order and never above the rate, is shown by the e2e tests (see the README), not by these runs. The join order here is the order in which the join answers returned, which may differ slightly from the order Redis counted.
+- **Bots.** With the room no bot order was accepted or created in any run (0 of 85, 73 and 76 requests; Order's database held 0 bot orders). Without it the bots got 33, 63 and 43 orders accepted, and held tickets that nobody paid: 26, 22 and 11 `EXPIRED` orders without the room against none with it, tickets that other buyers could not have in the meantime (over the whole series, warm-ups included, Order's database holds 66 expired bot orders and 18 expired buyer orders, so the expired orders are mostly the bots' unpaid holds; they were not matched run by run). The rate limit did not bother them either way (0, 5 and 0 429s without the room), as in the earlier rounds. With the room the gateway answers a bot with 403 before the request reaches Order, and it is the 403 and not the limit that stopped them.
+- **A weak point seen in the metrics.** In every room run the admitter issued far more tokens than buyers who saw one: 400, 385 and 414 tokens (Prometheus) against 197, 261 and 238 buyers who read ADMITTED. The per-5-second series for on3 shows 254 tokens issued, then no change for 10 seconds, then 294 and 414. The reading that fits is that the room stopped admitting when Inventory's list showed no tickets, then admitted again when the list showed tickets (a declined payment gives its tickets back), and the admitter handed those tokens to buyers who had already been told SOLD_OUT, stopped polling and were still in the queue until the 30 s abandon timeout. This is a reading of the counters, not confirmed (the tokens' holders were not looked up), and no code was changed. The tokens wasted this way did no harm to the three promises.
+- **What the data does not show.** The room's effect on any one buyer's chance of getting a ticket; how a room behaves at a rate other than 40 (the rate was not tuned or compared); a clean run without the room on a gateway that does not swap, so how much of "without" is the gateway container and how much is Order; whether three runs per arm is enough (the three runs without the room agree on the pattern of swapping, but their failure rates went from 0.44% to 5.13%); how long it takes from the last ticket until a waiting buyer is told SOLD_OUT under load (the e2e test measures that, on an idle stack); Redis's cost with AOF at this load (peak 2.6 MB used, AOF file 8.2 MB after the series with no rewrite, no delayed fsync, no eviction, and no run without AOF to compare); and the room on a gateway with a bigger container.
+
 ## Old 512 MB default: stepped runs
 
 Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.
@@ -552,6 +669,7 @@ docker compose -f docker-compose.yml -f docker-compose.load.yml up -d prometheus
 STATS_OUT=target/run-700 load-tests/run.sh 700 140 10
 BOTS=10 BOT_SECONDS=15 load-tests/run.sh 700 140 10   # 10 bots send POST /orders in a loop through the gateway
 load-tests/run.sh 700 140 10 payment-service       # kill Payment during the rush
+BOTS=10 BOT_SECONDS=15 WAITING_ROOM=1 ADMIT_RATE=40 STATS_OUT=target/room load-tests/run.sh 700 140 10   # behind a waiting room; report.txt and buyers.csv land in STATS_OUT
 ```
 
 To apply an experiment, recreate the service first, for example

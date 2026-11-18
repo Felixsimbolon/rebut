@@ -20,8 +20,10 @@ import io.gatling.javaapi.core.Assertion;
 import io.gatling.javaapi.core.ChainBuilder;
 import io.gatling.javaapi.core.PopulationBuilder;
 import io.gatling.javaapi.core.ScenarioBuilder;
+import io.gatling.javaapi.core.Session;
 import io.gatling.javaapi.core.Simulation;
 import io.gatling.javaapi.http.HttpProtocolBuilder;
+import io.gatling.javaapi.http.HttpRequestActionBuilder;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -31,11 +33,13 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
@@ -52,6 +56,11 @@ import java.util.stream.Stream;
  * Buyers go through the gateway (-DgatewayUrl); the category is created on Inventory directly (-DinventoryUrl).
  * With -Dbots=10 that many bots, each with its own buyer id, send POST /orders with a new key in a loop for
  * -DbotSeconds seconds from the start of the rush, for the category the buyers are after.
+ *
+ * With -DwaitingRoom=true the event gets a waiting room (opened on the gateway's management port, -DmanagementUrl,
+ * at -DadmitRate buyers per second) and each buyer joins, polls as told, and orders with the token once admitted.
+ * A buyer told SOLD_OUT in the queue stops there. Bots stay as they are: no token. With -DbuyersCsv=<file> one line
+ * per buyer (times, queue end, order outcome) is written when the simulation ends.
  */
 public class TicketRushSimulation extends Simulation {
 
@@ -60,19 +69,32 @@ public class TicketRushSimulation extends Simulation {
     private static final int RAMP_SECONDS = Integer.getInteger("rampSeconds", 10);
     private static final String INVENTORY = System.getProperty("inventoryUrl", "http://localhost:8081");
     private static final String GATEWAY = System.getProperty("gatewayUrl", "http://gateway:8080");
+    private static final String MANAGEMENT = System.getProperty("managementUrl", "http://gateway:9081");
     private static final int BOTS = Integer.getInteger("bots", 0);
     private static final int BOT_SECONDS = Integer.getInteger("botSeconds", 20);
+    private static final boolean WAITING_ROOM = Boolean.getBoolean("waitingRoom");
+    private static final int ADMIT_RATE = Integer.getInteger("admitRate", 0);
+    private static final String BUYERS_CSV = System.getProperty("buyersCsv", "");
 
     /** About how often a status page refreshes; faster polling turns the test into a read benchmark. */
     private static final Duration POLL = Duration.ofSeconds(1);
     /** With POLL this gives an order four minutes to settle before the buyer gives up. */
     private static final int MAX_POLLS = 240;
+    /** The queue is polled as the gateway says (1 to 5 s); this lets a buyer wait about ten minutes at most. */
+    private static final int MAX_QUEUE_POLLS = 600;
 
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
     private static final Set<String> WAITING_FOR_PAYMENT =
             Set.of("HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING", "REFUND_PENDING");
 
-    private static final String CATEGORY_ID = createCategory();
+    private record Target(String eventId, String categoryId) {
+    }
+
+    private static final Target TARGET = createTarget();
+    private static final String CATEGORY_ID = TARGET.categoryId();
+
+    /** What each buyer did and when, by buyer id; written out as one CSV line per buyer after the run. */
+    private static final Map<String, Map<String, String>> NOTES = new ConcurrentHashMap<>();
 
     private final HttpProtocolBuilder protocol = http.baseUrl(GATEWAY)
             .contentTypeHeader("application/json")
@@ -97,6 +119,26 @@ public class TicketRushSimulation extends Simulation {
         return roll < 97 ? "tok_slow" : "tok_no_reply";
     }
 
+    private static ChainBuilder stamp(String field) {
+        return exec(session -> {
+            note(session, field, Long.toString(System.currentTimeMillis()));
+            return session;
+        });
+    }
+
+    private static ChainBuilder noteFrom(String field, String sessionKey) {
+        return exec(session -> {
+            if (session.contains(sessionKey)) {
+                note(session, field, session.get(sessionKey).toString());
+            }
+            return session;
+        });
+    }
+
+    private static void note(Session session, String field, String value) {
+        NOTES.computeIfAbsent(session.getString("buyer"), id -> new ConcurrentHashMap<>()).put(field, value);
+    }
+
     private final ChainBuilder readOrder = exec(http("read order")
             .get("/orders/#{orderId}")
             .header("X-Buyer-Id", "#{buyer}")
@@ -111,32 +153,85 @@ public class TicketRushSimulation extends Simulation {
                                 .exec(session -> session.set("polls", session.getInt("polls") + 1))));
     }
 
-    // The group durations are the buyer's waiting times: request to held or sold out, and pay to final result.
+    private HttpRequestActionBuilder placeOrder(boolean withToken) {
+        HttpRequestActionBuilder request = http("place order")
+                .post("/orders")
+                .header("X-Buyer-Id", "#{buyer}")
+                .header("Idempotency-Key", "#{key}")
+                .body(StringBody("{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":#{quantity}}"));
+        if (withToken) {
+            request = request.header("X-Admission-Token", "#{token}");
+        }
+        return request.check(status().is(202), jsonPath("$.orderId").saveAs("orderId"),
+                jsonPath("$.status").saveAs("status"));
+    }
+
+    // The group durations are the buyer's waiting times: queue wait, request to held or sold out, pay to final result,
+    // and the whole way from arrival to the final outcome.
+    private ChainBuilder orderToHeldOrSoldOut(boolean withToken) {
+        return group("order to held or sold out").on(
+                exec(placeOrder(withToken))
+                        .exitHereIfFailed()
+                        .exec(stamp("orderDoneMs"))
+                        .exec(pollWhile(WAITING_FOR_TICKETS)))
+                .exec(noteFrom("firstOutcome", "status"));
+    }
+
+    private final ChainBuilder payAndFollow = doIf(session -> "HELD".equals(session.getString("status"))).then(
+            group("pay to final result").on(
+                    exec(http("pay")
+                            .post("/orders/#{orderId}/pay")
+                            .header("X-Buyer-Id", "#{buyer}")
+                            .body(StringBody("{\"paymentMethod\":\"#{paymentMethod}\"}"))
+                            .check(status().is(202), jsonPath("$.status").saveAs("status")))
+                            .exec(pollWhile(WAITING_FOR_PAYMENT))));
+
+    private final ChainBuilder joinAndWait = group("queue wait").on(
+            exec(session -> session.set("queuePolls", 0))
+                    .exec(stamp("joinSentMs"))
+                    .exec(http("join queue")
+                            .post("/events/" + TARGET.eventId() + "/queue")
+                            .header("X-Buyer-Id", "#{buyer}")
+                            .check(status().is(200), jsonPath("$.status").saveAs("queue"),
+                                    jsonPath("$.position").ofLong().optional().saveAs("position"),
+                                    jsonPath("$.pollAfterSeconds").ofInt().optional().saveAs("pollAfter"),
+                                    jsonPath("$.admissionToken").optional().saveAs("token")))
+                    .exitHereIfFailed()
+                    .exec(stamp("joinDoneMs"))
+                    .exec(noteFrom("positionAtJoin", "position"))
+                    .exec(asLongAs(session -> "WAITING".equals(session.getString("queue"))
+                            && session.getInt("queuePolls") < MAX_QUEUE_POLLS)
+                            .on(pause(session -> Duration.ofSeconds(Math.max(1, session.getInt("pollAfter"))))
+                                    .exec(http("queue status")
+                                            .get("/events/" + TARGET.eventId() + "/queue/me")
+                                            .header("X-Buyer-Id", "#{buyer}")
+                                            .check(status().is(200), jsonPath("$.status").saveAs("queue"),
+                                                    jsonPath("$.pollAfterSeconds").ofInt().optional().saveAs("pollAfter"),
+                                                    jsonPath("$.admissionToken").optional().saveAs("token")))
+                                    .exitHereIfFailed()
+                                    .exec(session -> session.set("queuePolls", session.getInt("queuePolls") + 1)))))
+            .exec(noteFrom("queueEnd", "queue"))
+            .exec(doIf(session -> "ADMITTED".equals(session.getString("queue"))).then(stamp("admittedMs")));
+
     private final ScenarioBuilder rush = scenario("ticket rush")
             .feed(buyers)
-            .exec(group("order to held or sold out").on(
-                    exec(http("place order")
-                            .post("/orders")
-                            .header("X-Buyer-Id", "#{buyer}")
-                            .header("Idempotency-Key", "#{key}")
-                            .body(StringBody("{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":#{quantity}}"))
-                            .check(status().is(202), jsonPath("$.orderId").saveAs("orderId"),
-                                    jsonPath("$.status").saveAs("status")))
-                            .exitHereIfFailed()
-                            .exec(pollWhile(WAITING_FOR_TICKETS))))
-            .exec(doIf(session -> "HELD".equals(session.getString("status"))).then(
-                    group("pay to final result").on(
-                            exec(http("pay")
-                                    .post("/orders/#{orderId}/pay")
-                                    .header("X-Buyer-Id", "#{buyer}")
-                                    .body(StringBody("{\"paymentMethod\":\"#{paymentMethod}\"}"))
-                                    .check(status().is(202), jsonPath("$.status").saveAs("status")))
-                                    .exec(pollWhile(WAITING_FOR_PAYMENT)))));
+            .exec(stamp("arrivalMs"))
+            .exec(session -> {
+                note(session, "quantity", session.get("quantity").toString());
+                return session;
+            })
+            .exec(group("arrival to final outcome").on(
+                    WAITING_ROOM
+                            ? joinAndWait.exec(doIf(session -> "ADMITTED".equals(session.getString("queue")))
+                                    .then(orderToHeldOrSoldOut(true).exec(payAndFollow)))
+                            : orderToHeldOrSoldOut(false).exec(payAndFollow)))
+            .exec(noteFrom("finalStatus", "status"))
+            .exec(stamp("endMs"));
 
     private final Iterator<Map<String, Object>> botIds = Stream.iterate(0, n -> n + 1)
             .<Map<String, Object>>map(n -> Map.of("bot", "bot-" + n + "-" + UUID.randomUUID())).iterator();
 
-    // A 429 is a failed check on purpose: the report then counts bot requests (total), accepted orders (OK) and
+    // A refusal is a failed check on purpose: the report then counts bot requests (total), accepted orders (OK) and
     // refused ones (KO) under their own request name and error message, apart from the buyers'.
     private final ScenarioBuilder bots = scenario("bots")
             .feed(botIds)
@@ -155,31 +250,56 @@ public class TicketRushSimulation extends Simulation {
         if (BOTS > 0) {
             populations.add(bots.injectOpen(atOnceUsers(BOTS)));
         }
-        // With bots the bots' own 429s must not fail the run, so the limit applies to the buyers' requests only.
-        List<Assertion> assertions = BOTS == 0
-                ? List.of(global().failedRequests().percent().lt(1.0))
-                : List.of(
-                        details("order to held or sold out", "place order").failedRequests().percent().lt(1.0),
-                        details("order to held or sold out", "read order").failedRequests().percent().lt(1.0),
-                        details("pay to final result", "pay").failedRequests().percent().lt(1.0),
-                        details("pay to final result", "read order").failedRequests().percent().lt(1.0));
-        setUp(populations).protocols(protocol).assertions(assertions);
+        setUp(populations).protocols(protocol).assertions(assertions());
     }
 
-    /** Creates the category to fight over and writes its id where the consistency check finds it. */
-    private static String createCategory() {
+    @Override
+    public void after() {
+        writeBuyersCsv();
+        closeRoom();
+    }
+
+    // With bots the bots' own refusals must not fail the run, so the limit applies to the buyers' requests only.
+    // With a room, no bot order may be accepted: the bots send no token.
+    private static List<Assertion> assertions() {
+        if (BOTS == 0) {
+            return List.of(global().failedRequests().percent().lt(1.0));
+        }
+        String all = "arrival to final outcome";
+        List<Assertion> assertions = new ArrayList<>(List.of(
+                details(all, "order to held or sold out", "place order").failedRequests().percent().lt(1.0),
+                details(all, "order to held or sold out", "read order").failedRequests().percent().lt(1.0),
+                details(all, "pay to final result", "pay").failedRequests().percent().lt(1.0),
+                details(all, "pay to final result", "read order").failedRequests().percent().lt(1.0)));
+        if (WAITING_ROOM) {
+            assertions.add(details(all, "queue wait", "join queue").failedRequests().percent().lt(1.0));
+            assertions.add(details(all, "queue wait", "queue status").failedRequests().percent().lt(1.0));
+            assertions.add(details("bot place order").successfulRequests().count().is(0L));
+        }
+        return assertions;
+    }
+
+    /** Creates the category to fight over, opens its room if asked, and writes the ids where the consistency check finds them. */
+    private static Target createTarget() {
         try {
             HttpClient client = HttpClient.newHttpClient();
             String eventId = field(post(client, INVENTORY + "/admin/events",
-                    "{\"name\":\"load-" + UUID.randomUUID() + "\"}"), "id");
+                    "{\"name\":\"load-" + UUID.randomUUID() + "\"}", 201), "id");
             String categoryId = field(post(client, INVENTORY + "/admin/events/" + eventId + "/categories",
-                    "{\"name\":\"general\",\"total\":" + TICKETS + ",\"price\":150000}"), "id");
+                    "{\"name\":\"general\",\"total\":" + TICKETS + ",\"price\":150000}", 201), "id");
+            if (WAITING_ROOM) {
+                if (ADMIT_RATE < 1) {
+                    throw new IllegalStateException("-DwaitingRoom=true needs -DadmitRate=<buyers per second>");
+                }
+                post(client, MANAGEMENT + "/actuator/waitingroom/" + eventId, "{\"rate\":" + ADMIT_RATE + "}", 200);
+            }
             // run.sh passes an absolute path: the forked JVM does not start in the module directory.
             Path runFile = Path.of(System.getProperty("runFile", "target/load-run.properties")).toAbsolutePath();
             Files.createDirectories(runFile.getParent());
-            Files.writeString(runFile,
-                    "category=" + categoryId + "\ntotal=" + TICKETS + "\nbuyers=" + BUYERS + "\nrampSeconds=" + RAMP_SECONDS + "\n");
-            return categoryId;
+            Files.writeString(runFile, "category=" + categoryId + "\nevent=" + eventId + "\ntotal=" + TICKETS
+                    + "\nbuyers=" + BUYERS + "\nrampSeconds=" + RAMP_SECONDS + "\nwaitingRoom=" + WAITING_ROOM
+                    + "\nadmitRate=" + ADMIT_RATE + "\n");
+            return new Target(eventId, categoryId);
         } catch (IOException e) {
             throw new IllegalStateException("Could not create the category for the load test", e);
         } catch (InterruptedException e) {
@@ -188,11 +308,61 @@ public class TicketRushSimulation extends Simulation {
         }
     }
 
-    private static String post(HttpClient client, String url, String json) throws IOException, InterruptedException {
+    private static void closeRoom() {
+        if (!WAITING_ROOM) {
+            return;
+        }
+        try {
+            HttpClient.newHttpClient().send(HttpRequest.newBuilder(URI.create(MANAGEMENT + "/actuator/waitingroom/" + TARGET.eventId()))
+                    .DELETE().build(), HttpResponse.BodyHandlers.discarding());
+        } catch (IOException e) {
+            System.err.println("Could not close the room: " + e);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static final List<String> CSV_FIELDS = List.of("quantity", "arrivalMs", "joinSentMs", "joinDoneMs",
+            "positionAtJoin", "admittedMs", "queueEnd", "orderDoneMs", "firstOutcome", "finalStatus", "endMs");
+
+    /**
+     * One line per buyer. The gateway's join counter is not visible from outside, so the join sequence is the order in
+     * which the join answers came back; the arrival sequence is the order in which the buyers started.
+     */
+    private static void writeBuyersCsv() {
+        if (BUYERS_CSV.isEmpty()) {
+            return;
+        }
+        List<Map.Entry<String, Map<String, String>>> rows = new ArrayList<>(NOTES.entrySet());
+        rows.sort(Comparator.comparingLong(e -> Long.parseLong(e.getValue().getOrDefault("arrivalMs", "0"))));
+        List<String> byJoin = rows.stream().filter(e -> e.getValue().containsKey("joinDoneMs"))
+                .sorted(Comparator.comparingLong(e -> Long.parseLong(e.getValue().get("joinDoneMs"))))
+                .map(Map.Entry::getKey).toList();
+        StringBuilder csv = new StringBuilder("buyer,arrivalSeq,joinSeq," + String.join(",", CSV_FIELDS) + "\n");
+        int arrivalSeq = 0;
+        for (Map.Entry<String, Map<String, String>> row : rows) {
+            arrivalSeq++;
+            int joinSeq = byJoin.indexOf(row.getKey()) + 1;
+            csv.append(row.getKey()).append(',').append(arrivalSeq).append(',').append(joinSeq > 0 ? joinSeq : "");
+            for (String field : CSV_FIELDS) {
+                csv.append(',').append(row.getValue().getOrDefault(field, ""));
+            }
+            csv.append('\n');
+        }
+        try {
+            Path file = Path.of(BUYERS_CSV).toAbsolutePath();
+            Files.createDirectories(file.getParent());
+            Files.writeString(file, csv.toString());
+        } catch (IOException e) {
+            System.err.println("Could not write " + BUYERS_CSV + ": " + e);
+        }
+    }
+
+    private static String post(HttpClient client, String url, String json, int expectedStatus) throws IOException, InterruptedException {
         HttpResponse<String> response = client.send(HttpRequest.newBuilder(URI.create(url))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json)).build(), HttpResponse.BodyHandlers.ofString());
-        if (response.statusCode() != 201) {
+        if (response.statusCode() != expectedStatus) {
             throw new IllegalStateException("POST " + url + " answered " + response.statusCode() + ": " + response.body());
         }
         return response.body();
