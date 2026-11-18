@@ -75,6 +75,7 @@ public class SnapshotHub {
     private final List<SseEmitter> viewers = new CopyOnWriteArrayList<>();
     private volatile String latestJson = "{}";
     private volatile boolean running = true;
+    private volatile long lastAskedNanos = System.nanoTime() - TimeUnit.MINUTES.toNanos(1);
 
     private final Polled<List<CategoryView>> summary;
     private final Polled<Backend.RoomView> room;
@@ -156,12 +157,14 @@ public class SnapshotHub {
 
     /** The snapshot as JSON, for a page that cannot use the stream and for a quick look with curl. */
     public String current() {
+        lastAskedNanos = System.nanoTime();
         return build();
     }
 
     private boolean wanted() {
         RushRun run = driver.current();
-        return !viewers.isEmpty() || (run != null && run.active());
+        boolean asked = System.nanoTime() - lastAskedNanos < TimeUnit.SECONDS.toNanos(5);
+        return !viewers.isEmpty() || asked || (run != null && run.active());
     }
 
     private void loop() {

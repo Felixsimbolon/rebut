@@ -25,7 +25,7 @@ final class Buyers {
 
     private static final Set<String> HELD_OR_SOLD_OUT = Set.of("HELD", "SOLD_OUT", "FAILED", "EXPIRED");
     private static final Duration POLL = Duration.ofSeconds(1);
-    private static final Duration RETRY = Duration.ofMillis(700);
+    private static final Duration RETRY = Duration.ofMillis(1500);
     private static final Duration BOT_PAUSE = Duration.ofMillis(100);
     /** How long a buyer keeps trying one step before leaving, like the load test's four minutes of order polls. */
     private static final Duration GIVE_UP = Duration.ofMinutes(4);
