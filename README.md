@@ -205,6 +205,8 @@ docker compose exec inventory-service curl -s -X POST localhost:8080/admin/event
 curl localhost:8080/events/{eventId}/categories -H 'X-Buyer-Id: alice'
 ```
 
+`GET /admin/events/{eventId}/summary` gives total, available, held and sold per category, summed from the hold table in one statement and never from the cache; the live demo reads it.
+
 The category list is served from a short-lived Redis cache, so the remaining count shown to buyers may be a few seconds old; buying never reads it and always checks the database.
 
 ### How it keeps the promises
@@ -260,6 +262,43 @@ Stop everything and delete the database volume:
 ```sh
 docker compose down -v
 ```
+
+## Live demo
+
+A browser page that runs a ticket rush through the real gateway and shows it as it happens: tickets going from available to held to sold, buyers waiting in the room, bots being refused, and a service killed in the middle of the rush while the three promises are checked again and again.
+
+```sh
+docker compose --profile demo up --build
+```
+
+Then open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started.
+
+**The numbers on the page are a demo, not measurements.** The sizes are small, the buyers run in one process on the same machine as the services, and every run differs. Measured results are in "Measured results" and `load-tests/RESULTS.md`; nothing on the page should be quoted as one.
+
+**Warning: the demo container mounts the Docker socket** (`/var/run/docker.sock`), so it can start and kill containers and, through that, control the Docker host. It runs as root in its container, because the socket is root-only there. That is why it is published only on `127.0.0.1:8085` and only under the `demo` profile. Never expose this port or run the profile on a shared machine. The page can kill and start only `order-service`, `inventory-service`, `payment-service`, `notification-service` and `redis`, found by their compose service label; any other name is refused.
+
+What the page shows:
+
+| Panel | What it shows |
+| --- | --- |
+| Rush | Buyers, tickets, bots, waiting room on or off and its admit rate, Start and Stop. One rush at a time. Each rush creates a new event with four stands and splits the tickets between them. The form refuses sizes over the limits in `demo/src/main/resources/application.yml` (`demo.limits`), which are settings that keep a click from swamping the machine. |
+| Tickets, Stands tab | One tile per ticket, per stand, read from Inventory's own database through `GET /admin/events/{eventId}/summary` (not the cache the gateway serves). Available is an outline, held is dashed with a fill, sold is solid, so colour is not the only cue. The Stadium tab is empty for now: a 3D view will go there, and the Stands tab stays as the view for browsers without WebGL. |
+| The three promises | Each promise with the rule it checks, and PASS, FAIL or PENDING. 1: for every stand, sold + held is at most the total and available + held + sold equals the total, and the tickets the page saw confirmed never exceed the tickets created. 2: after the rush ends, held tickets reach 0 within the hold time plus a margin (`demo.hold-duration` and `demo.hold-margin`). 3: every bank charge for the rush's orders matches its order (the rule of `e2e-tests`' `Consistency`, read from outside). A breach of 1 or 3 is remembered. |
+| Buyers and orders | Buyers by step, and the rush's orders by status as the buyers last saw them. |
+| Waiting room | Rate, waiting, let in, sold out, from the gateway's management endpoint. |
+| Gateway | The answers the page's buyers and bots got to `POST /orders`, bots apart, and the gateway's own counters for the rush. |
+| Services | Docker's state of each service, whether it answers, a few of its own counters, and Kill (SIGKILL) and Start buttons. |
+| Recent events | Rush started, room opened, service killed or started, sold out, promises that changed, errors. |
+
+A source that does not answer, such as a service you just killed, shows as unavailable in its own panel; the rest of the page keeps going. The demo calls the gateway (port 8080, and the management port 9081 for the room and metrics), Inventory's admin API, the fake bank's `/admin/charges` and each service's `/actuator/prometheus`, all on the compose network, and never reads a database. Nothing needs the observability profile. The buyers follow the load test's simulation: join the queue if there is a room, order with the token, wait for held or sold out, pay with a mix of `tok_ok`, `tok_decline`, `tok_slow` and `tok_no_reply`, and bots post orders without a token for 20 seconds.
+
+**Why the form starts at 200 buyers and 60 tickets, with the room on at 20 per second and 5 bots.** It was chosen by trying on 2026-11-18, on the Windows laptop of "Measured results" with the Docker VM at about 5 GB, and not by measuring. The check was the one `load-tests/run.sh` uses: pages the Docker VM swapped out during a rush (`pswpout` in `/proc/vmstat`). At this size a rush with nothing killed swapped none, and two rushes in a row with `order-service` killed after 8 seconds swapped 915 and 952 pages, under the 1,000 that "Measured results" calls clean. Larger sizes swapped more with a service killed, with `inventory-service` killed unless noted: 300 buyers and 100 tickets swapped 935 and 2,220 pages in two runs (and none in an earlier run with `order-service` killed), 200 and 100 swapped 8,081 in the first run after Docker was restarted, 400 and 250 swapped 4,028, and 300 and 150 swapped 11,751, so those are not offered as defaults. The numbers moved from run to run and with what had run before, so treat the size as a starting point; on another machine it may swap. The form accepts up to the limits in `demo.limits`.
+
+Tickets are held for 10 minutes unless `HOLD_DURATION` is set, so with bots and no room the second promise can stay PENDING that long. For a quicker demo start the stack with `HOLD_DURATION=1m docker compose --profile demo up --build`; Inventory and the demo both read it.
+
+Kill and Start on Redis work: the waiting room answers again after Redis starts. A compose command that recreates Redis while the gateway is running is different, because the gateway keeps the old address and the room answers 503 until `docker compose restart gateway`; this showed up twice while preparing the demo.
+
+Stop it with `docker compose --profile demo down -v`.
 
 ## Metrics and dashboards
 
@@ -368,6 +407,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | `e2e-tests` | Tests against the running compose stack through the gateway, including killing services and Redis. Run with `-Pe2e`. |
 | `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
+| `demo` | A browser page that runs a ticket rush through the gateway, shows it live, can kill and start services through the Docker socket, and re-checks the three promises. Only under the `demo` compose profile. See "Live demo". |
 | `gateway` | The public entry point. Routes buyer requests to Order and Inventory, limits each buyer's request rate with buckets in Redis, and runs the waiting room for events that have one. |
 
 ## Decisions so far
