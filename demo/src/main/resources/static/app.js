@@ -122,6 +122,34 @@ $("f-room").addEventListener("change", syncAdmit);
 /* Tabs */
 
 const tabs = [$("tab-tiles"), $("tab-stadium")];
+// The 3D code and Three.js load the first time the Stadium tab opens, so the page stays light until then.
+let stadium = null;
+let stadiumLoading = false;
+
+function ticketsView(s) {
+  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data };
+}
+
+async function openStadium() {
+  if (stadium) {
+    stadium.setActive(true);
+    return;
+  }
+  if (stadiumLoading) return;
+  stadiumLoading = true;
+  try {
+    const module = await import("./stadium.js");
+    stadium = module.mount();
+    if (lastSnapshot) stadium.update(ticketsView(lastSnapshot));
+    stadium.setActive(tabs[1].getAttribute("aria-selected") === "true");
+  } catch (error) {
+    $("stadium-fallback").hidden = false;
+    $("stadium-state").hidden = true;
+    $("stadium-key").hidden = true;
+  }
+  stadiumLoading = false;
+}
+
 function selectTab(selected) {
   for (const tab of tabs) {
     const on = tab === selected;
@@ -129,6 +157,8 @@ function selectTab(selected) {
     tab.tabIndex = on ? 0 : -1;
     $(tab.getAttribute("aria-controls")).hidden = !on;
   }
+  if (selected === tabs[1]) openStadium();
+  else if (stadium) stadium.setActive(false);
 }
 tabs.forEach((tab, index) => {
   tab.addEventListener("click", () => selectTab(tab));
@@ -425,6 +455,7 @@ function render(s) {
   lastSnapshot = s;
   renderControls(s);
   renderStands(s);
+  if (stadium) stadium.update(ticketsView(s));
   renderBuyers(s);
   renderPromises(s);
   renderRoom(s);
@@ -446,5 +477,10 @@ function connect() {
   };
 }
 
-loadConfig().catch(() => message("Could not read the demo's settings.", true));
-connect();
+// ?fixture feeds canned snapshots for developing the page without the stack; see fixture.js.
+if (new URLSearchParams(location.search).has("fixture")) {
+  import("./fixture.js").then((fixture) => fixture.start(render));
+} else {
+  loadConfig().catch(() => message("Could not read the demo's settings.", true));
+  connect();
+}

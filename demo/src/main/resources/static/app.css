@@ -13,6 +13,14 @@
   --red: #b3261e;
   --on-red: #ffffff;
   --focus: #1b5e9b;
+  /* The 3D stadium reads these. Seats differ in brightness as well as hue: pale, middle, dark in light mode and the reverse order in dark mode. */
+  --seat-available: #e4e2dc;
+  --seat-held: #d9962b;
+  --seat-sold: #1b5e9b;
+  --venue-floor: #bdbbb3;
+  --venue-tier: #8e8c85;
+  --venue-stage: #2b2d30;
+  --venue-stage-top: #55585d;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -29,6 +37,13 @@
     --red: #ff9188;
     --on-red: #2a0a07;
     --focus: #7db8f2;
+    --seat-available: #4b4f56;
+    --seat-held: #b87a14;
+    --seat-sold: #7db8f2;
+    --venue-floor: #25272b;
+    --venue-tier: #33363b;
+    --venue-stage: #52565d;
+    --venue-stage-top: #6b6f77;
   }
 }
 
@@ -114,6 +129,33 @@ input:disabled { cursor: not-allowed; opacity: 0.6; }
 .stand h3 { color: var(--ink); display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
 .stand h3 span { font-weight: 400; color: var(--muted); font-size: 0.875rem; }
 .stand-tiles { display: flex; flex-wrap: wrap; gap: 3px; }
+
+/* Stadium */
+.seat-swatch { display: inline-block; width: 14px; height: 14px; border-radius: 2px; flex: none; border: 1.5px solid var(--muted); }
+.seat-swatch.available { background: var(--seat-available); }
+.seat-swatch.held { background: var(--seat-held); }
+.seat-swatch.sold { background: var(--seat-sold); }
+.stadium-box { position: relative; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+.stadium-viewport { aspect-ratio: 16 / 10; min-height: 260px; max-height: 70vh; width: 100%; }
+.stadium-viewport canvas { display: block; width: 100%; height: 100%; }
+.stadium-tags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.stadium-tag {
+  position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 0;
+  padding: 2px 6px; border-radius: 3px; background: var(--surface); color: var(--ink); border: 1px solid var(--line);
+  font-size: 0.8125rem; line-height: 1.25; white-space: nowrap; translate: -50% -110%;
+}
+.stadium-tag-counts { color: var(--muted); font-size: 0.75rem; }
+.stadium-tags.in-stand .stadium-tag:not(:first-child) { display: none; }
+.stadium-back { position: absolute; top: 8px; left: 8px; background: var(--surface); }
+.stand-list { list-style: none; padding: 0; margin: 12px 0 0; display: grid; gap: 8px; }
+.stand-row { display: grid; grid-template-columns: 8em 1fr auto; gap: 4px 12px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.stand-row-counts { color: var(--muted); font-size: 0.875rem; }
+.fallback { border: 1px solid var(--line); border-radius: 4px; padding: 12px; }
+@media (max-width: 600px) {
+  .stadium-viewport { aspect-ratio: 4 / 3; }
+  .stadium-tag-counts { display: none; }
+  .stand-row { grid-template-columns: 1fr; }
+}
 
 /* Promises */
 .promise-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
