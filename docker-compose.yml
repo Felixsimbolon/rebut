@@ -137,6 +137,8 @@ services:
       SPRING_DATASOURCE_PASSWORD: order_pw
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPRING_RABBITMQ_HOST: rabbitmq
+      # Heap share 60% instead of the Dockerfile's 75%: Order and the gateway filled their containers in repeated load runs, see load-tests/RESULTS.md.
+      MAX_RAM_PERCENTAGE: "60"
     depends_on:
       postgres:
         condition: service_healthy
@@ -210,6 +212,8 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       GATEWAY_ORDERURL: http://order-service:8080
       GATEWAY_INVENTORYURL: http://inventory-service:8080
+      # 60% like Order; see the comment there.
+      MAX_RAM_PERCENTAGE: "60"
     # Health and metrics are on the management port 9081, which is not published; /actuator on 8080 is a 404.
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9081/actuator/health"]
