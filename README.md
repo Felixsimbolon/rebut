@@ -16,6 +16,7 @@ Stage 6: an event can be put behind a waiting room at the gateway, which lets bu
 
 ## Contents
 
+- [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
 - [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [paying](#paying)
 - [In front of the services](#in-front-of-the-services): [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [Pattern B](#pattern-b-a-redis-counter-in-front)
@@ -27,6 +28,69 @@ Stage 6: an event can be put behind a waiting room at the gateway, which lets bu
 - [Design decisions and tradeoffs](#design-decisions-and-tradeoffs)
 - [License](#license)
 
+## How the parts fit together
+
+```mermaid
+flowchart LR
+    buyer([Buyer])
+
+    subgraph spring["Spring services"]
+        gw["Gateway<br/>routes, rate limit,<br/>waiting room"]
+        order["Order"]
+        inv["Inventory"]
+        pay["Payment"]
+        notif["Notification"]
+        bank["Fake bank"]
+    end
+
+    subgraph pg["Postgres: one database and user per service"]
+        odb[("order_db")]
+        idb[("inventory_db")]
+        pdb[("payment_db")]
+        ndb[("notification_db")]
+    end
+
+    kafka{{"Kafka<br/>inventory.* and payment.* topics"}}
+    rabbit{{"RabbitMQ<br/>notification jobs, payment retry jobs"}}
+    redis[("Redis<br/>rate limit buckets, rooms, tokens,<br/>category cache")]
+
+    prom["Prometheus"]:::optional
+    graf["Grafana"]:::optional
+    tempo["Tempo"]:::optional
+    demo["Live demo page"]:::optional
+
+    buyer -->|"POST /orders, pay,<br/>GET /orders, GET /events"| gw
+    gw --> order
+    gw --> inv
+    gw --> redis
+    inv --> redis
+    pay -->|"charge, lookup, refund"| bank
+
+    order --> odb
+    inv --> idb
+    pay --> pdb
+    notif --> ndb
+
+    order <==> kafka
+    inv <==> kafka
+    pay <==> kafka
+    order ==> rabbit
+    pay <==> rabbit
+    rabbit ==> notif
+
+    order -.->|"stock counter, Pattern B"| redis
+    order -.->|"available count, Pattern B"| inv
+    demo -.->|"buyers and bots"| gw
+    demo -.->|"kill and start<br/>through the Docker socket"| spring
+    prom -.->|"scrapes metrics"| spring
+    graf -.-> prom
+    graf -.-> tempo
+    spring -.->|"spans"| tempo
+
+    classDef optional stroke-dasharray: 5 5
+```
+
+Solid arrows are HTTP calls and database access. Thick arrows are messages: Kafka carries the purchase flow between Order, Inventory and Payment, and RabbitMQ carries jobs (Payment's retries after a pause, Order's notification jobs for Notification). Dashed boxes and arrows are optional: the demo page, Prometheus and Grafana, Tempo, and the Redis counter of Pattern B each need a compose profile or override file (see [Run it](#run-it)). The services and Redis are described in the sections below.
 ## Run it
 
 Requirements: Docker with Compose. Java is only needed to build or run outside Docker; the Maven Wrapper downloads Maven itself.
