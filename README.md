@@ -1,21 +1,35 @@
 # Rebut
 
-A backend for selling concert tickets when thousands of buyers try to buy a limited number at the same moment. There is no frontend; everything is used through the API.
+Rebut is a backend for selling concert tickets when thousands of buyers try to buy a limited number at the same moment. There is no frontend; everything is used through the API. Buyers come in through a gateway, hold tickets in Inventory, pay through a fake bank and are told the outcome; the Java services behind the gateway talk through Kafka and RabbitMQ and each keeps its own database.
 
 ## The three promises
 
-The system is meant to keep three promises, each proven by a test:
+The system is meant to keep three promises, each checked by tests (what has run and what has not is listed next):
 
 1. It never sells more tickets than exist.
 2. Tickets that were set aside but not paid for always go back on sale, even after a crash.
 3. A buyer is never charged without ending up with either tickets or a refund.
 
-## Status
+## What is proven and what is not yet
 
-Stage 6: an event can be put behind a waiting room at the gateway, which lets buyers in at a fixed rate in join order and refuses orders without a place; Redis keeps its data across a restart (AOF every second). Three e2e scenarios cover the room (a rush through it, Redis killed mid-queue, selling out), and six load runs with and without the room are in "Measured results": with the room Order's connection pool never queued and no bot got an order, but only one of the six runs was clean and the data does not show the room making the line fairer. Stage 4, before that: buyers reach the system through a gateway that limits how fast each buyer can send requests. A buyer can place an order, pay for it through a fake bank, and ends up with confirmed tickets, a failed payment with the tickets released, or a refund, and is told the outcome by the Notification service. All three promises are implemented and tested end to end, including with services killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush. The e2e tests show the gateway limiting a burst from one buyer and letting requests through when Redis is down. Metrics, a dashboard and a load test are in place; see "Measured results". The four load runs made through the gateway so far are not clean (all swapped; the gateway container hit its memory limit in three of them), so the rate limit has not been measured under a full rush on a healthy gateway. A warm-up on a fresh stack did show it working: bots sent 282 requests and 212 got a 429.
+**Proven, by tests that have run** (on the system as it stood when the waiting room was finished; see [Tests](#tests) and [Measured results](#measured-results)):
+
+- All three promises are implemented and tested end to end, including with Inventory, Order, Payment, Notification and Redis killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush.
+- The gateway limits a burst from one buyer and lets requests through when Redis is down. The waiting room admits buyers in join order at its rate and refuses them when Redis is down; three e2e scenarios cover it (a rush through it, Redis killed mid-queue, selling out).
+
+**Built, but its tests that need Docker have not run yet:** the two waiting room fixes made after the load runs (a buyer told sold out leaves the queue; the room has its own Redis timeout), the heap setting for Order and the gateway, the live demo, Pattern B (a Redis counter in front of the order row) and tracing. Details are in each section.
+
+**Not measured:**
+
+- Pattern A against Pattern B. See [Pattern B](#pattern-b-a-redis-counter-in-front).
+- The rate limit under a full rush on a healthy gateway: the four load runs through the gateway all swapped and the gateway container hit its memory limit in three of them.
+- Whether the waiting room makes the line fairer. With the room Order's connection pool never queued and no bot got an order, but only one of the six runs was clean and the data does not show a fairness difference.
+- What tracing costs, and the effect of the changes made after the six waiting room runs.
+- The numbers on the live demo page are not measurements.
 
 ## Contents
 
+- [What is proven and what is not yet](#what-is-proven-and-what-is-not-yet)
 - [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
 - [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [paying](#paying)
