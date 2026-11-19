@@ -107,7 +107,9 @@ flowchart LR
 Solid arrows are HTTP calls and database access. Thick arrows are messages: Kafka carries the purchase flow between Order, Inventory and Payment, and RabbitMQ carries jobs (Payment's retries after a pause, Order's notification jobs for Notification). Dashed boxes and arrows are optional: the demo page, Prometheus and Grafana, Tempo, and the Redis counter of Pattern B each need a compose profile or override file (see [Run it](#run-it)). The services and Redis are described in the sections below.
 ## Run it
 
-Requirements: Docker with Compose. Java is only needed to build or run outside Docker; the Maven Wrapper downloads Maven itself.
+Requirements: Docker with Compose. Java is only needed to build or run outside Docker; the Maven Wrapper downloads Maven itself. All commands are run from the repository root.
+
+### The base stack
 
 ```sh
 docker compose up --build --wait
@@ -122,7 +124,9 @@ The first build downloads every Maven dependency and takes several minutes. Late
 | Kafka | 9092 | |
 | RabbitMQ | 5672, management UI on 15672 | |
 
-The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in "Inventory"; the e2e and load compose files open the service ports their tests need.
+The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
+
+Once it is up, create an event and its categories as shown in [Inventory](#inventory), then place an order as shown in [Placing an order](#placing-an-order). A waiting room is opened as shown in [Waiting room](#waiting-room).
 
 To work on one service from the IDE, start only the infrastructure and run that service's main class. Its defaults point at `localhost`. Redis has no host port, so Inventory run this way works without its category cache.
 
@@ -134,6 +138,79 @@ Stop everything and delete the database volume:
 
 ```sh
 docker compose down -v
+```
+
+### Optional parts
+
+Each one needs a compose profile or an override file; without it the base stack is unchanged. Stop any of them with `down -v` and the same profile or files.
+
+#### Switch on Pattern B (the stock gate)
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.stock-gate.yml up --build --wait
+```
+
+Order then keeps a Redis counter in front of the order row; see [Pattern B](#pattern-b-a-redis-counter-in-front).
+
+#### Start Prometheus and Grafana
+
+```sh
+docker compose --profile observability up --build --wait
+```
+
+| What | URL |
+| --- | --- |
+| Grafana, dashboard "Rebut" | http://localhost:3000 |
+| Prometheus | http://localhost:9090 |
+
+Grafana lets anyone in as admin, so use this profile on a local machine only. Stop it with `docker compose --profile observability down -v`. The dashboard and the metrics are described in [Metrics and dashboards](#metrics-and-dashboards).
+
+#### Start tracing
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tracing.yml --profile observability up --build --wait
+```
+
+Grafana at http://localhost:3000 gets Tempo as a second data source, and Tempo's own API is on http://localhost:3200. Do not use this file for a measured load run; see [Tracing](#tracing) for how to read a trace and what the file changes.
+
+#### Start the live demo
+
+> **Warning: the demo container mounts the Docker socket** (`/var/run/docker.sock`), so it can start and kill containers and, through that, control the Docker host. It runs as root in its container, because the socket is root-only there. That is why it is published only on `127.0.0.1:8085` and only under the `demo` profile. Never expose this port or run the profile on a shared machine. The page can kill and start only `order-service`, `inventory-service`, `payment-service`, `notification-service` and `redis`, found by their compose service label; any other name is refused.
+
+```sh
+docker compose --profile demo up --build
+```
+
+Then open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
+
+### Tests and load tests
+
+```sh
+./mvnw verify
+```
+
+Docker has to be running: tests that need Postgres or Kafka start their own containers through Testcontainers. The end-to-end tests are skipped in this build.
+
+End-to-end tests, against a running stack (described in [End-to-end tests](#end-to-end-tests)):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify
+```
+
+The tracing e2e test, against a stack started with the e2e and tracing files:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.tracing.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dtracing=true -Dtest=TracingTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
+Load tests, the runs of [Measured results](#measured-results):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
+load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
+load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
 ```
 
 ## The purchase flow
@@ -243,11 +320,11 @@ Known limit: a charge request delayed in the network could, in theory, reach a r
 
 ### Gateway and rate limit
 
-Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay` and `GET /orders/{id}` to Order and `GET /events/**` to Inventory. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see "Run it"). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
+Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay` and `GET /orders/{id}` to Order and `GET /events/**` to Inventory. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
 
 **What is limited.** Each buyer, named by the `X-Buyer-Id` header (a request without it is refused with 400), has two token buckets in Redis. The write bucket covers `POST /orders` and `POST /orders/{id}/pay`; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. The id is a plain header with no authentication, so this limits a client that keeps one id, not one that invents a new id for every request.
 
-**When Redis is down the gateway lets requests through.** If Redis does not answer within the command timeout (500 ms) or cannot be reached, that request goes through unlimited, a warning is logged and `gateway_ratelimit_failopen_total` counts it. One failed or slow call does not switch limiting off: after 3 failed calls in a row Redis is not tried for 2 seconds, and then the next request tries it again. Calls that were in flight together when the first one failed (a gateway pause times them all out at once) count as one failure, and one successful call resets the count. The timeout, the count and the interval are settings, not measurements; the first version switched limiting off for 5 seconds after a single 200 ms timeout, which on a busy laptop let most requests through (the gateway counted 13,975 requests let through over the e2e work, and 795 and 821 in the first two load runs of "Measured results"). The gateway also opens its Redis connection in the background at startup, so the first requests are limited too. This is safe for the three promises because none of them depends on the limit. Tickets are protected by the database statement in Inventory, held tickets by their deadline and the sweeper, and money by one charge per order and the refund path; all of those also hold when a buyer repeats a request, because of the idempotency key. The limit only protects capacity. Failing closed would turn a Redis outage into an outage of selling, which is the worse failure. The price is that during an outage a client can send as much as it likes; the e2e tests check both sides.
+**When Redis is down the gateway lets requests through.** If Redis does not answer within the command timeout (500 ms) or cannot be reached, that request goes through unlimited, a warning is logged and `gateway_ratelimit_failopen_total` counts it. One failed or slow call does not switch limiting off: after 3 failed calls in a row Redis is not tried for 2 seconds, and then the next request tries it again. Calls that were in flight together when the first one failed (a gateway pause times them all out at once) count as one failure, and one successful call resets the count. The timeout, the count and the interval are settings, not measurements; the first version switched limiting off for 5 seconds after a single 200 ms timeout, which on a busy laptop let most requests through (the gateway counted 13,975 requests let through over the e2e work, and 795 and 821 in the first two load runs of [Measured results](#measured-results)). The gateway also opens its Redis connection in the background at startup, so the first requests are limited too. This is safe for the three promises because none of them depends on the limit. Tickets are protected by the database statement in Inventory, held tickets by their deadline and the sweeper, and money by one charge per order and the refund path; all of those also hold when a buyer repeats a request, because of the idempotency key. The limit only protects capacity. Failing closed would turn a Redis outage into an outage of selling, which is the worse failure. The price is that during an outage a client can send as much as it likes; the e2e tests check both sides.
 
 **Errors from a service.** A service that cannot be reached is a 503 and one that does not answer within 30 seconds is a 504 (connect and read timeouts are settings, and the read timeout covers the whole answer, headers and body: an answer cut off by it is also a 504, and one the service breaks off a 502, as long as nothing has been sent to the buyer yet). The gateway never retries, because a repeated `POST /orders` could place an order twice; the buyer's client repeats the request with the same `Idempotency-Key` and, after a 429, waits `Retry-After` first.
 
@@ -312,7 +389,7 @@ The room's keys in Redis all start with `wr:`, so they cannot meet the rate limi
 
 Off by default. When it is on, Order keeps a count of the tickets left in each category in Redis and checks it before it writes an order. A buyer whose tickets are surely gone is turned away right there with `409` and a problem body (`orderStatus` is `SOLD_OUT`; the problem's own `status` is the HTTP 409). No order row, no message to Kafka and no notification is made, and the request never reaches Inventory. A retry with the same `Idempotency-Key` after tickets came back may pass.
 
-**Where it sits, and why there.** The load runs without the waiting room queued at Order's connection pool: 284, 364 and 291 requests were waiting for a connection at the highest sample ("Measured results", runs 1, 3 and 5), and at 5 buyers per ticket most buyers end up sold out. The gate refuses those buyers before they take a connection, write a row or send a message. The waiting room does a similar job one step earlier, at the gateway, and is a separate feature; this one also works without it.
+**Where it sits, and why there.** The load runs without the waiting room queued at Order's connection pool: 284, 364 and 291 requests were waiting for a connection at the highest sample ([Measured results](#measured-results), runs 1, 3 and 5), and at 5 buyers per ticket most buyers end up sold out. The gate refuses those buyers before they take a connection, write a row or send a message. The waiting room does a similar job one step earlier, at the gateway, and is a separate feature; this one also works without it.
 
 **Inventory's database still decides.** The counter never says that tickets exist, only that they are gone. If it is too high, a buyer gets through and Inventory's conditional UPDATE refuses the hold as before, so the tickets cannot be oversold; the cost is one wasted order. If it is too low for long, tickets stay unsold, so that side is corrected actively.
 
@@ -324,7 +401,7 @@ Off by default. When it is on, Order keeps a count of the tickets left in each c
 
 **Redis trouble lets buyers through (fail open).** A failed or slow call passes that buyer, as the rate limit does; after `consecutive-failures-to-skip` failures in a row Redis is left alone for `redis-retry-interval`. The command timeout is its own setting, `redis-timeout`, so one slow call does not count as an outage. The promises do not depend on the counter, so failing open costs only the saving. Keys all start with `stock:`, so they cannot meet the gateway's `wr:` keys or its buckets, and counters have no TTL, so `volatile-lru` never evicts them; only the idempotency marks and the lock expire.
 
-**Switching it on.** `order.stock-gate.enabled` in `order-service/src/main/resources/application.yml`, default `false`; with it off Order makes no Redis call and registers no gate metric. To run it in compose add the override file: `docker compose -f docker-compose.yml -f docker-compose.stock-gate.yml up --build --wait`. All other settings in that block are starting values, not measurements.
+**Switching it on.** `order.stock-gate.enabled` in `order-service/src/main/resources/application.yml`, default `false`; with it off Order makes no Redis call and registers no gate metric. To run it in compose add the override file `docker-compose.stock-gate.yml` (command under [Run it](#switch-on-pattern-b-the-stock-gate)). All other settings in that block are starting values, not measurements.
 
 | Setting (`order.stock-gate`) | Default | Meaning |
 | --- | --- | --- |
@@ -346,18 +423,7 @@ Metrics on Order, present only when the gate is on: `order_stockgate_passed_tota
 
 ### Metrics and dashboards
 
-Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes.
-
-```sh
-docker compose --profile observability up --build --wait
-```
-
-| What | URL |
-| --- | --- |
-| Grafana, dashboard "Rebut" | http://localhost:3000 |
-| Prometheus | http://localhost:9090 |
-
-Grafana lets anyone in as admin, so use this profile on a local machine only. Prometheus scrapes the six Spring services every 5 seconds. Stop it all with `docker compose --profile observability down -v`.
+Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes. The command, the URLs and the note that Grafana lets anyone in as admin are under [Run it](#start-prometheus-and-grafana). Prometheus scrapes the six Spring services every 5 seconds.
 
 The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gateway and notifications. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
 
@@ -392,11 +458,7 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gat
 
 A trace is the list of timed steps (spans) that one request caused, all carrying one trace id. With tracing on, an order can be followed from the gateway through Order, Kafka, Inventory, Payment, the bank call, RabbitMQ and Notification in Grafana, instead of by matching log lines across six services.
 
-```sh
-docker compose -f docker-compose.yml -f docker-compose.tracing.yml --profile observability up --build --wait
-```
-
-The extra file adds Grafana Tempo (image `grafana/tempo:2.10.10`, local storage, traces are gone when its container is removed) and turns span export on in every service. Grafana at http://localhost:3000 gets Tempo as a second data source next to Prometheus: Explore, pick Tempo, paste a trace id. Tempo's own API is on http://localhost:3200, for example `curl localhost:3200/api/traces/<traceId>`. Tempo's memory limit (512 MB) and the one second batching of spans are settings, not measurements.
+The command is under [Run it](#start-tracing). The extra file adds Grafana Tempo (image `grafana/tempo:2.10.10`, local storage, traces are gone when its container is removed) and turns span export on in every service. Grafana at http://localhost:3000 gets Tempo as a second data source next to Prometheus: Explore, pick Tempo, paste a trace id. Tempo's own API is on http://localhost:3200, for example `curl localhost:3200/api/traces/<traceId>`. Tempo's memory limit (512 MB) and the one second batching of spans are settings, not measurements.
 
 **Finding the trace of an order.** Every log line a service writes while it handles a request or a message has the trace id and span id, as `[<traceId>-<spanId>]` after the thread name, so a log line leads to its trace. A request that arrives without a `traceparent` header starts a new trace, so placing an order and paying for it are two traces. To get one trace for both, send the same W3C `traceparent` header (`00-<32 hex>-<16 hex>-01`) with `POST /orders` and with the pay call; everything that follows, including the notification, then sits under your trace id. The e2e `TracingTest` does that.
 
@@ -410,26 +472,17 @@ The extra file adds Grafana Tempo (image `grafana/tempo:2.10.10`, local storage,
 
 **How the outbox carries the trace.** The relay that sends an outbox row runs on its own thread after the transaction, so the trace has to travel with the row. The outbox write stores the `traceparent` of the span it runs in, in a new nullable `traceparent` column (migrations Order V5, Inventory V4, Payment V2). The relay reads it from the row and sends it as the `traceparent` header of the Kafka record or the RabbitMQ message. A consumer (the Kafka listeners in Order, Inventory and Payment, the RabbitMQ listener in Notification) runs its work in a span named `<topic or queue> process` that is a child of that header. A row written before the column existed has no value: it is relayed without the header and consumed in a trace of its own. The code is `Traces` in the `messaging` module.
 
-**Export is off by default.** Spans leave a service only when `management.tracing.export.otlp.enabled` is true, which the override sets, together with sampling probability 1.0 (a setting) and Tempo's OTLP address. Without the override every service still passes the trace id on and writes it in its log lines, but records no span (sampling 0), so the measured load runs, which do not use the override, export nothing. `management.tracing.export.enabled=false` is not used for this: in Spring Boot 4 it also switches off propagation and the ids in the log lines. What tracing costs in time and memory has not been measured, so the figures in "Measured results" do not include it and a measured run should not use the override.
+**Export is off by default.** Spans leave a service only when `management.tracing.export.otlp.enabled` is true, which the override sets, together with sampling probability 1.0 (a setting) and Tempo's OTLP address. Without the override every service still passes the trace id on and writes it in its log lines, but records no span (sampling 0), so the measured load runs, which do not use the override, export nothing. `management.tracing.export.enabled=false` is not used for this: in Spring Boot 4 it also switches off propagation and the ids in the log lines. What tracing costs in time and memory has not been measured, so the figures in [Measured results](#measured-results) do not include it and a measured run should not use the override.
 
 **Not traced.** The outbox relay and other scheduled work start no trace of their own, Payment's own retry jobs on RabbitMQ are not linked to the charge that scheduled them, and two background HTTP calls (Order's stock reconciler reading Inventory, the gateway's sold-out check of a room) have no spans.
 
-Without Docker, the tests that cover this are unit tests: `Traces` and the outbox write in `messaging`, each consumer in its service, the bank client in `payment-service`, and the gateway and fake bank joining an incoming trace. The ones that need Docker are `TraceAcrossRelayTests` in `messaging` (one trace id through a real Kafka and RabbitMQ) and the e2e `TracingTest`, which places and pays one order and asks Tempo for the trace. Run it against a stack started with the e2e and tracing files:
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.tracing.yml up --build --wait
-./mvnw -B -Pe2e -pl e2e-tests -am verify -Dtracing=true -Dtest=TracingTest -Dsurefire.failIfNoSpecifiedTests=false
-```
+Without Docker, the tests that cover this are unit tests: `Traces` and the outbox write in `messaging`, each consumer in its service, the bank client in `payment-service`, and the gateway and fake bank joining an incoming trace. The ones that need Docker are `TraceAcrossRelayTests` in `messaging` (one trace id through a real Kafka and RabbitMQ) and the e2e `TracingTest`, which places and pays one order and asks Tempo for the trace. Run it against a stack started with the e2e and tracing files; the commands are under [Run it](#tests-and-load-tests).
 
 ## Tests
 
 ### Unit and module tests
 
-```sh
-./mvnw verify
-```
-
-Tests that need Postgres or Kafka start their own containers through Testcontainers, so Docker has to be running. The end-to-end tests are skipped here; they are described [below](#end-to-end-tests).
+`./mvnw verify` runs them (commands under [Run it](#tests-and-load-tests)). Tests that need Postgres or Kafka start their own containers through Testcontainers, so Docker has to be running. The end-to-end tests are skipped there; they are described [below](#end-to-end-tests).
 
 The Inventory tests all run against a real Postgres through Testcontainers.
 
@@ -463,12 +516,7 @@ The `e2e-tests` module drives the running compose stack and checks both database
 
 Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
 
-```sh
-docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
-./mvnw -B -Pe2e -pl e2e-tests -am verify
-```
-
-The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs the suite on every push.
+The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs the suite on every push.
 
 #### Payment scenarios
 
@@ -521,27 +569,17 @@ Only run 4 is clean: the runs without the room swapped (the gateway container hi
 
 Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payments in flight at that moment, left all three promises intact each time: every order ended confirmed, payment failed or sold out (two orders ended expired in the Order run), and the bank held money only for the confirmed ones. All three of these runs swapped more than 1,000 pages, so they show the promises holding, not clean timings.
 
-The full tables, the method, the four gateway runs and what changed between them, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). To repeat a run:
-
-```sh
-docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
-load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
-load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
-```
+The full tables, the method, the four gateway runs and what changed between them, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). The commands to repeat a run are under [Run it](#tests-and-load-tests).
 
 ## Live demo
 
 A browser page that runs a ticket rush through the real gateway and shows it as it happens: tickets going from available to held to sold, buyers waiting in the room, bots being refused, and a service killed in the middle of the rush while the three promises are checked again and again.
 
-```sh
-docker compose --profile demo up --build
-```
+Start it with the command under [Run it](#start-the-live-demo) and open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started.
 
-Then open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started.
+> **Warning: the demo container mounts the Docker socket**, so it can start and kill containers and control the Docker host. Never expose its port or run the profile on a shared machine. The full warning is under [Run it](#start-the-live-demo).
 
-**The numbers on the page are a demo, not measurements.** The sizes are small, the buyers run in one process on the same machine as the services, and every run differs. Measured results are in "Measured results" and `load-tests/RESULTS.md`; nothing on the page should be quoted as one.
-
-**Warning: the demo container mounts the Docker socket** (`/var/run/docker.sock`), so it can start and kill containers and, through that, control the Docker host. It runs as root in its container, because the socket is root-only there. That is why it is published only on `127.0.0.1:8085` and only under the `demo` profile. Never expose this port or run the profile on a shared machine. The page can kill and start only `order-service`, `inventory-service`, `payment-service`, `notification-service` and `redis`, found by their compose service label; any other name is refused.
+**The numbers on the page are a demo, not measurements.** The sizes are small, the buyers run in one process on the same machine as the services, and every run differs. Measured results are in [Measured results](#measured-results) and `load-tests/RESULTS.md`; nothing on the page should be quoted as one.
 
 What the page shows:
 
@@ -563,11 +601,9 @@ A source that does not answer, such as a service you just killed, shows as unava
 
 **Why the form starts at 200 buyers and 60 tickets, with the room on at 20 per second and 5 bots.** It was chosen by trying on 2026-11-18, on the Windows laptop of "Measured results" with the Docker VM at about 5 GB, and not by measuring. The check was the one `load-tests/run.sh` uses: pages the Docker VM swapped out during a rush (`pswpout` in `/proc/vmstat`). At this size a rush with nothing killed swapped none, and two rushes in a row with `order-service` killed after 8 seconds swapped 915 and 952 pages, under the 1,000 that "Measured results" calls clean. Larger sizes swapped more with a service killed, with `inventory-service` killed unless noted: 300 buyers and 100 tickets swapped 935 and 2,220 pages in two runs (and none in an earlier run with `order-service` killed), 200 and 100 swapped 8,081 in the first run after Docker was restarted, 400 and 250 swapped 4,028, and 300 and 150 swapped 11,751, so those are not offered as defaults. The numbers moved from run to run and with what had run before, so treat the size as a starting point; on another machine it may swap. The form accepts up to the limits in `demo.limits`.
 
-Tickets are held for 10 minutes unless `HOLD_DURATION` is set, so with bots and no room the second promise can stay PENDING that long. For a quicker demo start the stack with `HOLD_DURATION=1m docker compose --profile demo up --build`; Inventory and the demo both read it.
+Tickets are held for 10 minutes unless `HOLD_DURATION` is set, so with bots and no room the second promise can stay PENDING that long. Inventory and the demo both read `HOLD_DURATION`; the command for a quicker demo is under [Run it](#start-the-live-demo).
 
 Kill and Start on Redis work: the waiting room answers again after Redis starts. A compose command that recreates Redis while the gateway is running is different, because the gateway keeps the old address and the room answers 503 until `docker compose restart gateway`; this showed up twice while preparing the demo.
-
-Stop it with `docker compose --profile demo down -v`.
 
 ## Layout
 
