@@ -8,6 +8,7 @@ import io.github.felixsimbolon.rebut.contracts.notification.NotificationJob;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import io.github.felixsimbolon.rebut.order.stock.StockGate;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.ResultSet;
@@ -18,11 +19,15 @@ import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.EnumMap;
+import java.util.EnumSet;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
@@ -39,6 +44,14 @@ public class Orders {
             OrderStatus.REFUNDED, NotificationJob.Kind.REFUNDED,
             OrderStatus.EXPIRED, NotificationJob.Kind.EXPIRED);
 
+    /** Statuses after which the tickets are on sale again, so an order that took them from the stock counter adds them back. */
+    private static final Set<OrderStatus> GIVES_BACK = EnumSet.of(
+            OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED);
+
+    /** What a status change returns about the row it changed. */
+    private record Changed(String buyerId, UUID categoryId, int quantity, boolean tookStock) {
+    }
+
     /** @param created false when the buyer's Idempotency-Key had already created this order */
     public record Placed(Order order, boolean created) {
     }
@@ -50,13 +63,16 @@ public class Orders {
     private final TransactionTemplate tx;
     private final Outbox outbox;
     private final Clock clock;
+    private final StockGate stockGate;
     private final Map<OrderStatus, Counter> transitions = new EnumMap<>(OrderStatus.class);
 
-    public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, MeterRegistry metrics) {
+    public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, StockGate stockGate,
+            MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.outbox = outbox;
         this.clock = clock;
+        this.stockGate = stockGate;
         for (OrderStatus status : OrderStatus.values()) {
             transitions.put(status, Counter.builder("order.transitions")
                     .description("Orders that changed to a status, counted when the guarded update changed a row")
@@ -184,15 +200,22 @@ public class Orders {
     }
 
     boolean markFailed(UUID orderId, String reason) {
-        int updated = jdbc.sql("""
+        Optional<Changed> failed = jdbc.sql("""
                         UPDATE orders SET status = 'FAILED', failure_reason = :reason, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
+                        RETURNING buyer_id, category_id, quantity, took_stock
                         """)
                 .param("reason", reason)
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
-                .update();
-        return changed(OrderStatus.FAILED, updated);
+                .query(Orders::mapChanged)
+                .optional();
+        if (failed.isEmpty()) {
+            return false;
+        }
+        changed(OrderStatus.FAILED, 1);
+        giveBackAfterCommit(OrderStatus.FAILED, failed.get());
+        return true;
     }
 
     /**
@@ -201,27 +224,64 @@ public class Orders {
      * event, which changes no row, queues nothing.
      */
     boolean transition(UUID orderId, OrderStatus to, OrderStatus... from) {
-        Optional<String> buyerId = jdbc.sql("""
+        Optional<Changed> row = jdbc.sql("""
                         UPDATE orders SET status = :to, updated_at = :now
                         WHERE id = :id AND status IN (:from)
-                        RETURNING buyer_id
+                        RETURNING buyer_id, category_id, quantity, took_stock
                         """)
                 .param("to", to.name())
                 .param("now", utc(clock.instant()))
                 .param("id", orderId)
                 .param("from", Arrays.stream(from).map(Enum::name).toList())
-                .query(String.class)
+                .query(Orders::mapChanged)
                 .optional();
-        if (buyerId.isEmpty()) {
+        if (row.isEmpty()) {
             return false;
         }
         changed(to, 1);
+        giveBackAfterCommit(to, row.get());
         NotificationJob.Kind kind = NOTIFIED.get(to);
         if (kind != null) {
             outbox.addJob(Queues.NOTIFICATION_JOBS,
-                    new NotificationJob(UUID.randomUUID(), orderId, buyerId.get(), kind, clock.instant()));
+                    new NotificationJob(UUID.randomUUID(), orderId, row.get().buyerId(), kind, clock.instant()));
         }
         return true;
+    }
+
+    /**
+     * Tickets of orders still PENDING that were taken from the stock counter. Inventory has not counted them yet,
+     * so the reconciliation subtracts them from what Inventory reports.
+     */
+    public long pendingStockTaken(UUID categoryId) {
+        return jdbc.sql("""
+                        SELECT COALESCE(SUM(quantity), 0) FROM orders
+                        WHERE category_id = :categoryId AND status = 'PENDING' AND took_stock
+                        """)
+                .param("categoryId", categoryId)
+                .query(Long.class)
+                .single();
+    }
+
+    static boolean givesBack(OrderStatus to, boolean tookStock) {
+        return tookStock && GIVES_BACK.contains(to);
+    }
+
+    /** After the commit, so a rolled back change never gives tickets back; a crash in between leaves the counter low for the reconciliation. */
+    private void giveBackAfterCommit(OrderStatus to, Changed row) {
+        if (!givesBack(to, row.tookStock())) {
+            return;
+        }
+        Runnable giveBack = () -> stockGate.giveBack(row.categoryId(), row.quantity());
+        if (!TransactionSynchronizationManager.isSynchronizationActive()) {
+            giveBack.run();
+            return;
+        }
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+            @Override
+            public void afterCommit() {
+                giveBack.run();
+            }
+        });
     }
 
     private boolean changed(OrderStatus to, int rows) {
@@ -230,6 +290,11 @@ public class Orders {
         }
         transitions.get(to).increment();
         return true;
+    }
+
+    private static Changed mapChanged(ResultSet rs, int row) throws SQLException {
+        return new Changed(rs.getString("buyer_id"), rs.getObject("category_id", UUID.class), rs.getInt("quantity"),
+                rs.getBoolean("took_stock"));
     }
 
     private static Order mapOrder(ResultSet rs, int row) throws SQLException {
