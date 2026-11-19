@@ -85,15 +85,10 @@ public class Orders {
      * Creates the order and queues the request to hold tickets, or returns the order this buyer
      * already created with the same Idempotency-Key.
      *
+     * {@code tookStock} records that the stock gate took the order's tickets from the counter, so they are added back
+     * if the order ends without them.
+     *
      * @throws IdempotencyKeyReusedException if that earlier order was for something else
-     */
-    public Order place(String buyerId, String idempotencyKey, UUID categoryId, int quantity) {
-        return place(buyerId, idempotencyKey, categoryId, quantity, false).order();
-    }
-
-    /**
-     * As above, and {@code tookStock} records that the stock gate took the order's tickets from the counter, so they are
-     * added back if the order ends without them.
      */
     public Placed place(String buyerId, String idempotencyKey, UUID categoryId, int quantity, boolean tookStock) {
         return tx.execute(status -> {
