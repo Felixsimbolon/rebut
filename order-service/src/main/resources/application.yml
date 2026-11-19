@@ -17,6 +17,11 @@ spring:
     url: jdbc:postgresql://localhost:5432/order_db
     username: order_user
     password: order_pw
+  data:
+    redis:
+      host: localhost
+      # Only used when order.stock-gate.enabled is true. The command timeout is order.stock-gate.redis-timeout.
+      connect-timeout: 2s
   rabbitmq:
     host: localhost
     port: 5672
@@ -45,6 +50,10 @@ management:
       percentiles-histogram:
         # Buckets so p95 and p99 can be computed in Prometheus.
         http.server.requests: true
+  health:
+    redis:
+      # The stock gate fails open, so a Redis outage must not take Order out of rotation.
+      enabled: false
   endpoint:
     health:
       show-components: always
@@ -52,6 +61,17 @@ management:
 # Placeholder value, see OrderProperties.
 order:
   max-tickets-per-order: 4
+  # Pattern B. Off is Pattern A, and then Order never calls Redis. The values below are settings, not measurements.
+  stock-gate:
+    enabled: false
+    # A retry with the same Idempotency-Key inside this time does not take from the counter twice.
+    idempotency-mark-ttl: 10m
+    redis-timeout: 500ms
+    consecutive-failures-to-skip: 3
+    redis-retry-interval: 2s
+    reconcile-interval: 5s
+    inventory-url: http://localhost:8081
+    inventory-timeout: 2s
 
 logging:
   level:

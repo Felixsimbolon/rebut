@@ -39,6 +39,10 @@ public class Orders {
             OrderStatus.REFUNDED, NotificationJob.Kind.REFUNDED,
             OrderStatus.EXPIRED, NotificationJob.Kind.EXPIRED);
 
+    /** @param created false when the buyer's Idempotency-Key had already created this order */
+    public record Placed(Order order, boolean created) {
+    }
+
     private static final String COLUMNS =
             "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method";
 
@@ -68,12 +72,20 @@ public class Orders {
      * @throws IdempotencyKeyReusedException if that earlier order was for something else
      */
     public Order place(String buyerId, String idempotencyKey, UUID categoryId, int quantity) {
+        return place(buyerId, idempotencyKey, categoryId, quantity, false).order();
+    }
+
+    /**
+     * As above, and {@code tookStock} records that the stock gate took the order's tickets from the counter, so they are
+     * added back if the order ends without them.
+     */
+    public Placed place(String buyerId, String idempotencyKey, UUID categoryId, int quantity, boolean tookStock) {
         return tx.execute(status -> {
             OffsetDateTime now = utc(clock.instant());
             // A concurrent duplicate blocks on the unique index here, then falls through to the first one's row.
             Optional<UUID> created = jdbc.sql("""
-                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, created_at, updated_at)
-                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :now, :now)
+                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, took_stock, created_at, updated_at)
+                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :tookStock, :now, :now)
                             ON CONFLICT (buyer_id, idempotency_key) DO NOTHING
                             RETURNING id
                             """)
@@ -81,6 +93,7 @@ public class Orders {
                     .param("key", idempotencyKey)
                     .param("categoryId", categoryId)
                     .param("quantity", quantity)
+                    .param("tookStock", tookStock)
                     .param("now", now)
                     .query(UUID.class)
                     .optional();
@@ -89,7 +102,8 @@ public class Orders {
                 transitions.get(OrderStatus.PENDING).increment();
                 outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class,
                         new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity));
-                return new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null);
+                return new Placed(
+                        new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null), true);
             }
 
             Order existing = jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE buyer_id = :buyerId AND idempotency_key = :key")
@@ -100,7 +114,7 @@ public class Orders {
             if (!existing.categoryId().equals(categoryId) || existing.quantity() != quantity) {
                 throw new IdempotencyKeyReusedException(idempotencyKey);
             }
-            return existing;
+            return new Placed(existing, false);
         });
     }
 

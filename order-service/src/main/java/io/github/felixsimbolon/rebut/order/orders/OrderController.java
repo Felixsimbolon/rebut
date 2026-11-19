@@ -1,6 +1,7 @@
 package io.github.felixsimbolon.rebut.order.orders;
 
 import io.github.felixsimbolon.rebut.order.OrderProperties;
+import io.github.felixsimbolon.rebut.order.stock.StockGate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
@@ -8,7 +9,9 @@ import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.ErrorResponseException;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -35,10 +38,12 @@ class OrderController {
 
     private final Orders orders;
     private final OrderProperties properties;
+    private final StockGate stockGate;
 
-    OrderController(Orders orders, OrderProperties properties) {
+    OrderController(Orders orders, OrderProperties properties, StockGate stockGate) {
         this.orders = orders;
         this.properties = properties;
+        this.stockGate = stockGate;
     }
 
     @PostMapping("/orders")
@@ -50,15 +55,40 @@ class OrderController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
                     "Quantity must be between 1 and " + properties.maxTicketsPerOrder());
         }
-        Order order;
+        StockGate.Outcome gate = stockGate.admit(buyerId, idempotencyKey, request.categoryId(), request.quantity());
+        if (gate == StockGate.Outcome.TURNED_AWAY) {
+            throw soldOutAtTheDoor();
+        }
+        Orders.Placed placed;
         try {
-            order = orders.place(buyerId, idempotencyKey, request.categoryId(), request.quantity());
+            placed = orders.place(buyerId, idempotencyKey, request.categoryId(), request.quantity(), gate.tookStock());
         } catch (IdempotencyKeyReusedException e) {
+            giveBackOwnTake(gate, request);
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
         }
+        if (!placed.created()) {
+            giveBackOwnTake(gate, request);
+        }
+        Order order = placed.order();
         return ResponseEntity.accepted()
                 .location(URI.create("/orders/" + order.id()))
                 .body(new Accepted(order.id(), order.status()));
+    }
+
+    /** This call took tickets but the key already had its order, which owns the tickets of the first call. */
+    private void giveBackOwnTake(StockGate.Outcome gate, PlaceOrder request) {
+        if (gate == StockGate.Outcome.PASSED) {
+            stockGate.giveBack(request.categoryId(), request.quantity());
+        }
+    }
+
+    /** The problem's own status is the HTTP number, so the order status the buyer would have seen is a separate property. */
+    private static ErrorResponseException soldOutAtTheDoor() {
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.CONFLICT,
+                "No tickets are left in this category; no order was created");
+        problem.setTitle("Sold out");
+        problem.setProperty("orderStatus", OrderStatus.SOLD_OUT.name());
+        return new ErrorResponseException(HttpStatus.CONFLICT, problem, null);
     }
 
     @GetMapping("/orders/{orderId}")
