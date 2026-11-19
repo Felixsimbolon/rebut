@@ -382,6 +382,39 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gat
 | `notification_sent_total{kind}` | notification | Notifications sent, once per order and kind. |
 | `notification_duplicate_total{kind}` | notification | Jobs skipped because that order and kind was already notified. |
 
+## Tracing
+
+A trace is the list of timed steps (spans) that one request caused, all carrying one trace id. With tracing on, an order can be followed from the gateway through Order, Kafka, Inventory, Payment, the bank call, RabbitMQ and Notification in Grafana, instead of by matching log lines across six services.
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.tracing.yml --profile observability up --build --wait
+```
+
+The extra file adds Grafana Tempo (image `grafana/tempo:2.10.10`, local storage, traces are gone when its container is removed) and turns span export on in every service. Grafana at http://localhost:3000 gets Tempo as a second data source next to Prometheus: Explore, pick Tempo, paste a trace id. Tempo's own API is on http://localhost:3200, for example `curl localhost:3200/api/traces/<traceId>`. Tempo's memory limit (512 MB) and the one second batching of spans are settings, not measurements.
+
+**Finding the trace of an order.** Every log line a service writes while it handles a request or a message has the trace id and span id, as `[<traceId>-<spanId>]` after the thread name, so a log line leads to its trace. A request that arrives without a `traceparent` header starts a new trace, so placing an order and paying for it are two traces. To get one trace for both, send the same W3C `traceparent` header (`00-<32 hex>-<16 hex>-01`) with `POST /orders` and with the pay call; everything that follows, including the notification, then sits under your trace id. The e2e `TracingTest` does that.
+
+### What you can follow
+
+| Hop | How the trace crosses it |
+| --- | --- |
+| Buyer to gateway, gateway to Order and Inventory | The gateway's server span, then its HTTP client span with the W3C `traceparent` header (Spring Boot's own instrumentation). |
+| Payment to the fake bank | Payment's bank client uses the JDK HTTP client, which Boot does not instrument, so it makes one client span per attempt itself and sends the `traceparent`. The fake bank serves its request under it. |
+| Order, Inventory and Payment to the next service through Kafka, and Order to Notification through RabbitMQ | The outbox, below. |
+
+**How the outbox carries the trace.** The relay that sends an outbox row runs on its own thread after the transaction, so the trace has to travel with the row. The outbox write stores the `traceparent` of the span it runs in, in a new nullable `traceparent` column (migrations Order V5, Inventory V4, Payment V2). The relay reads it from the row and sends it as the `traceparent` header of the Kafka record or the RabbitMQ message. A consumer (the Kafka listeners in Order, Inventory and Payment, the RabbitMQ listener in Notification) runs its work in a span named `<topic or queue> process` that is a child of that header. A row written before the column existed has no value: it is relayed without the header and consumed in a trace of its own. The code is `Traces` in the `messaging` module.
+
+**Export is off by default.** Spans leave a service only when `management.tracing.export.otlp.enabled` is true, which the override sets, together with sampling probability 1.0 (a setting) and Tempo's OTLP address. Without the override every service still passes the trace id on and writes it in its log lines, but records no span (sampling 0), so the measured load runs, which do not use the override, export nothing. `management.tracing.export.enabled=false` is not used for this: in Spring Boot 4 it also switches off propagation and the ids in the log lines. What tracing costs in time and memory has not been measured, so the figures in "Measured results" do not include it and a measured run should not use the override.
+
+**Not traced.** The outbox relay and other scheduled work start no trace of their own, Payment's own retry jobs on RabbitMQ are not linked to the charge that scheduled them, and two background HTTP calls (Order's stock reconciler reading Inventory, the gateway's sold-out check of a room) have no spans.
+
+Without Docker, the tests that cover this are unit tests: `Traces` and the outbox write in `messaging`, each consumer in its service, the bank client in `payment-service`, and the gateway and fake bank joining an incoming trace. The ones that need Docker are `TraceAcrossRelayTests` in `messaging` (one trace id through a real Kafka and RabbitMQ) and the e2e `TracingTest`, which places and pays one order and asks Tempo for the trace. Run it against a stack started with the e2e and tracing files:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml -f docker-compose.tracing.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dtracing=true -Dtest=TracingTest -Dsurefire.failIfNoSpecifiedTests=false
+```
+
 ## Measured results
 
 A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per ticket arrive over 10 seconds, each asks for 1 to 4 tickets, polls once a second, and pays at once if the tickets are held. Afterwards the three promises are checked against both databases and the bank's records.
@@ -440,7 +473,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 | Module | Purpose |
 | --- | --- |
 | `contracts` | Records for the messages services send each other. No logic. |
-| `messaging` | Outbox, inbox and dead letter handling shared by the services. Mechanism only, no business rules. |
+| `messaging` | Outbox, inbox, dead letter handling and the carrying of a trace across a message, shared by the services. Mechanism only, no business rules. |
 | `inventory-service` | Ticket counts per category, holds, and the sweeper. |
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
@@ -467,6 +500,7 @@ Tests that need Postgres or Kafka start their own containers through Testcontain
 - **The waiting room fails closed, unlike the rate limit.** When Redis cannot answer, the queue calls and orders for a category with a room get a 503 with `Retry-After`. The room exists to stop the flood and keep the order fair, and neither works if everyone is let through during an outage; the three promises hold either way. Events without a room are not affected. The cost is that selling for a roomed event pauses while Redis is away, and that Redis in compose keeps its data (AOF every second), so a restart brings rooms and queues back, minus at most about the last second.
 - **Redis keeps what the room needs and may drop the rest.** AOF with `appendfsync everysec` and `volatile-lru` under a 64 MB cap: buckets, the category cache, tokens and locks have a TTL and can be evicted; room settings, the category map and queues have none and cannot. A restart loses at most about a second. When memory fills with keys that cannot be evicted, writes fail and the room answers 503 while the rate limit lets requests through.
 - **A Redis counter in front of the order row is optional, and the database still decides.** With `order.stock-gate.enabled` (off by default) Order turns away buyers whose tickets are surely gone before it writes anything, to spare its connection pool. The counter may be too high (Inventory refuses, so no oversale) and is raised when too low by a reconciliation job; Redis trouble lets buyers through. It adds Redis calls, a column, a job and a new 409 answer; whether it saves anything has not been measured.
+- **Tracing with Spring Boot's own OpenTelemetry support, and the trace id stored in the outbox row.** No Java agent. The relay sends rows later and on another thread, so without the stored `traceparent` every outbox would end a trace. Export to Tempo is off unless `docker-compose.tracing.yml` is used, and what it costs has not been measured; see "Tracing".
 - **Deadlines use the application's clock, not the database's.** Tests can move time forward instead of waiting. This assumes every copy of the service has its clock synchronized (NTP).
 
 ## License
