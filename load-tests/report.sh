@@ -64,6 +64,9 @@ if [[ -f "$dir/buyers.csv" ]]; then
       for (k in f) printf "  first outcome %-10s %d\n", (k == "" ? "(none)" : k), f[k]
       for (k in s) printf "  final status %-12s %d\n", (k == "" ? "(none)" : k), s[k]
     }' "$dir/buyers.csv"
+  awk -F, 'NR > 1 { if ($13 == "SOLD_OUT_AT_THE_DOOR") door++; else if ($13 == "SOLD_OUT") order++ }
+    END { printf "  sold out at the door (stock gate, no order row)=%d  sold out by Order=%d
+", door, order }' "$dir/buyers.csv"
   # Quartile 1 is the first quarter of the buyers by arrival (and by join, with a room). "Won" is a first outcome of HELD.
   for seqcol in 2 3; do
     name=$([[ $seqcol == 2 ]] && echo arrival || echo join)

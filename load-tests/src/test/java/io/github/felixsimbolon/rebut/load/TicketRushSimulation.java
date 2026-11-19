@@ -59,6 +59,7 @@ import java.util.stream.Stream;
  *
  * With -DwaitingRoom=true the event gets a waiting room (opened on the gateway's management port, -DmanagementUrl,
  * at -DadmitRate buyers per second) and each buyer joins, polls as told, and orders with the token once admitted.
+ * A buyer answered 409 SOLD_OUT by Order's stock gate ends as SOLD_OUT_AT_THE_DOOR, in the CSV and the report.
  * A buyer told SOLD_OUT in the queue stops there. Bots stay as they are: no token. With -DbuyersCsv=<file> one line
  * per buyer (times, queue end, order outcome) is written when the simulation ends.
  */
@@ -86,6 +87,10 @@ public class TicketRushSimulation extends Simulation {
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
     private static final Set<String> WAITING_FOR_PAYMENT =
             Set.of("HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING", "REFUND_PENDING");
+
+    private static final String SOLD_OUT = "SOLD_OUT";
+    /** Turned away by Order's stock gate before any order row exists; kept apart from SOLD_OUT, which Inventory decided. */
+    private static final String SOLD_OUT_AT_THE_DOOR = "SOLD_OUT_AT_THE_DOOR";
 
     private record Target(String eventId, String categoryId) {
     }
@@ -162,9 +167,17 @@ public class TicketRushSimulation extends Simulation {
         if (withToken) {
             request = request.header("X-Admission-Token", "#{token}");
         }
-        return request.check(status().is(202), jsonPath("$.orderId").saveAs("orderId"),
-                jsonPath("$.status").saveAs("status"));
+        // With Order's stock gate on, a sold-out buyer gets 409 and a body whose orderStatus is SOLD_OUT. That is the
+        // buyer's final outcome, not a failure; any other 409 body, or any other status, still fails the request.
+        return request.check(status().in(202, 409))
+                .checkIf((response, session) -> response.status().code() == 202).then(
+                        jsonPath("$.orderId").saveAs("orderId"), jsonPath("$.status").saveAs("status"))
+                .checkIf((response, session) -> response.status().code() == 409).then(
+                        jsonPath("$.orderStatus").is(SOLD_OUT).saveAs("turnedAway"));
     }
+
+    private final ChainBuilder soldOutAtTheDoor = doIf(session -> session.contains("turnedAway"))
+            .then(exec(session -> session.set("status", SOLD_OUT_AT_THE_DOOR)));
 
     // The group durations are the buyer's waiting times: queue wait, request to held or sold out, pay to final result,
     // and the whole way from arrival to the final outcome.
@@ -172,6 +185,7 @@ public class TicketRushSimulation extends Simulation {
         return group("order to held or sold out").on(
                 exec(placeOrder(withToken))
                         .exitHereIfFailed()
+                        .exec(soldOutAtTheDoor)
                         .exec(stamp("orderDoneMs"))
                         .exec(pollWhile(WAITING_FOR_TICKETS)))
                 .exec(noteFrom("firstOutcome", "status"));
