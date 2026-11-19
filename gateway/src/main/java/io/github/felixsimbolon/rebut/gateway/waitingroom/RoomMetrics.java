@@ -18,6 +18,7 @@ class RoomMetrics {
     private final Counter soldOutRemoved;
     private final Counter skippedAbandoned;
     private final Counter redisFailures;
+    private final Counter redisTimeouts;
     private final Counter missingToken;
     private final Counter invalidToken;
     private final Map<String, AtomicLong> queueLengths = new ConcurrentHashMap<>();
@@ -37,6 +38,9 @@ class RoomMetrics {
                 .description("Queued buyers removed because they stopped polling").register(registry);
         redisFailures = Counter.builder("gateway.waitingroom.redis_failures")
                 .description("Waiting room calls that Redis did not answer").register(registry);
+        redisTimeouts = Counter.builder("gateway.waitingroom.redis_timeouts")
+                .description("Waiting room calls that failed because Redis answered after the command timeout, "
+                        + "counted in redis_failures too").register(registry);
         missingToken = rejected("missing");
         invalidToken = rejected("invalid");
     }
@@ -63,6 +67,10 @@ class RoomMetrics {
 
     void redisFailure() {
         redisFailures.increment();
+    }
+
+    void redisTimeout() {
+        redisTimeouts.increment();
     }
 
     void tokenRejected(String reason) {

@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
+import io.lettuce.core.RedisCommandTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -164,6 +166,9 @@ class RoomStore {
             return call.get();
         } catch (RuntimeException e) {
             metrics.redisFailure();
+            if (isCommandTimeout(e)) {
+                metrics.redisTimeout();
+            }
             long now = System.nanoTime();
             long next = nextWarnNanos.get();
             if (now - next >= 0 && nextWarnNanos.compareAndSet(next, now + warnIntervalNanos)) {
@@ -171,6 +176,16 @@ class RoomStore {
             }
             throw new RoomUnavailable(e);
         }
+    }
+
+    /** A command that sat past the timeout, as opposed to a refused or lost connection. */
+    private static boolean isCommandTimeout(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof QueryTimeoutException || t instanceof RedisCommandTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final String ROOMS = "wr:rooms";

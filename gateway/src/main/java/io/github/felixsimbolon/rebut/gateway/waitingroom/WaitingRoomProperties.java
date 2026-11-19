@@ -14,6 +14,7 @@ import org.springframework.util.unit.DataSize;
  * @param soldOutCheckInterval    longest a room goes without reading Inventory's category list, across all instances
  * @param inventoryTimeout        longest one read of Inventory's category list may take
  * @param retryAfter              Retry-After sent with a 503 when Redis is not answering
+ * @param redisTimeout            longest one room command waits for Redis before the room answers 503; separate from the rate limit's
  * @param maxPollSeconds          longest a waiting buyer is told to wait before polling again
  * @param sweepLimit              most abandoned buyers removed from one room in one tick, so one tick cannot hold Redis for long
  * @param maxOrderBody            largest POST body read while a room is open, to find the category in it
@@ -21,5 +22,5 @@ import org.springframework.util.unit.DataSize;
 @ConfigurationProperties("gateway.waiting-room")
 public record WaitingRoomProperties(Duration tick, int defaultRate, Duration defaultTokenWindow,
         Duration defaultAbandonAfter, Duration soldOutCheckInterval, Duration inventoryTimeout, Duration retryAfter,
-        int maxPollSeconds, int sweepLimit, DataSize maxOrderBody) {
+        Duration redisTimeout, int maxPollSeconds, int sweepLimit, DataSize maxOrderBody) {
 }

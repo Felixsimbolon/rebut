@@ -11,8 +11,7 @@ spring:
   data:
     redis:
       host: redis
-      # The waiting room fails closed, so its Redis calls give up quickly and answer 503. Settings, not measurements.
-      timeout: 500ms
+      # The command timeout of the waiting room is gateway.waiting-room.redis-timeout.
       connect-timeout: 2s
   http:
     clients:
@@ -92,6 +91,9 @@ gateway:
     inventory-timeout: 2s
     # Sent with a 503 while Redis does not answer.
     retry-after: 5s
+    # Longest one room command waits for Redis before a 503; above the rate limit's, so a slow reply or a gateway
+    # pause does not fail a buyer. An unreachable Redis is refused at once. A setting, not a measurement.
+    redis-timeout: 2s
     # Upper bound of pollAfterSeconds in the queue status answer.
     max-poll-seconds: 5
     # Most abandoned buyers removed per room per tick, so one tick cannot hold Redis for long.

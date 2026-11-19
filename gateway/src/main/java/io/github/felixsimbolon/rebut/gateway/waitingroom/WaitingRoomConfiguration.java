@@ -19,12 +19,13 @@ class WaitingRoomConfiguration {
      * before the 503. Rejecting at once makes the room fail closed quickly.
      */
     @Bean
-    LettuceClientConfigurationBuilderCustomizer waitingRoomClientOptions(DataRedisProperties redis) {
-        return builder -> builder.clientOptions(ClientOptions.builder()
+    LettuceClientConfigurationBuilderCustomizer waitingRoomClientOptions(DataRedisProperties redis,
+            WaitingRoomProperties room) {
+        return builder -> builder.commandTimeout(room.redisTimeout()).clientOptions(ClientOptions.builder()
                 .autoReconnect(true)
                 .disconnectedBehavior(DisconnectedBehavior.REJECT_COMMANDS)
                 .socketOptions(SocketOptions.builder().connectTimeout(redis.getConnectTimeout()).build())
-                .timeoutOptions(TimeoutOptions.enabled(redis.getTimeout()))
+                .timeoutOptions(TimeoutOptions.enabled(room.redisTimeout()))
                 .build());
     }
 }
