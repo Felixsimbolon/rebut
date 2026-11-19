@@ -1,0 +1,53 @@
+# Traces in Grafana Tempo. Add it to the base file, for example
+#   docker compose -f docker-compose.yml -f docker-compose.tracing.yml --profile observability up --build --wait
+# Without this file no service exports spans and there is no Tempo. With it every service sends its spans to Tempo,
+# and Grafana (profile observability) gets Tempo as a second data source. Sampling is 1.0 here. Do not use it for a
+# measured load run: what tracing costs has not been measured.
+x-tracing-env: &tracing-env
+  MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED: "true"
+  MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_OTLP_ENDPOINT: http://tempo:4318/v1/traces
+  # A setting: spans are sent in batches this often, so a trace shows up in Tempo about a second after it ends.
+  MANAGEMENT_OPENTELEMETRY_TRACING_EXPORT_SCHEDULEDELAY: 1s
+
+x-tracing-depends: &tracing-depends
+  tempo:
+    condition: service_started
+
+services:
+  tempo:
+    image: grafana/tempo:2.10.10
+    # A setting, not a measurement.
+    mem_limit: 512m
+    command: ["-config.file=/etc/tempo.yaml"]
+    # The image runs as a non-root user and /var/tempo is not writable by it without a volume; traces are not kept anyway.
+    user: root
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./docker/tempo/tempo.yaml:/etc/tempo.yaml:ro
+
+  gateway:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  order-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  inventory-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  payment-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  notification-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  fake-bank:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+
+  # This directory holds the Prometheus data source of the base file again, next to Tempo's: a file added to the
+  # base mount would be seen without this override too. Keep prometheus.yml in step with docker/grafana/provisioning.
+  grafana:
+    volumes:
+      - ./docker/tempo/grafana-datasources:/etc/grafana/provisioning/datasources:ro
