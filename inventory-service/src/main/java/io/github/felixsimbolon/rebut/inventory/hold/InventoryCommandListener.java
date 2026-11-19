@@ -16,9 +16,11 @@ import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Categor
 import io.github.felixsimbolon.rebut.inventory.hold.Holds.ConfirmResult;
 import io.github.felixsimbolon.rebut.messaging.Inbox;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import io.github.felixsimbolon.rebut.messaging.Traces;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 import tools.jackson.databind.json.JsonMapper;
@@ -36,20 +38,26 @@ class InventoryCommandListener {
     private final Outbox outbox;
     private final Holds holds;
     private final CatalogRepository catalog;
+    private final Traces traces;
 
     InventoryCommandListener(JsonMapper json, TransactionTemplate tx, Inbox inbox, Outbox outbox, Holds holds,
-            CatalogRepository catalog) {
+            CatalogRepository catalog, Traces traces) {
         this.json = json;
         this.tx = tx;
         this.inbox = inbox;
         this.outbox = outbox;
         this.holds = holds;
         this.catalog = catalog;
+        this.traces = traces;
     }
 
     @KafkaListener(topics = Topics.INVENTORY_COMMANDS, groupId = "inventory-service")
-    void on(String payload) {
+    void on(String payload, @Header(name = Traces.HEADER, required = false) byte[] traceparent) {
         InventoryCommand command = json.readValue(payload, InventoryCommand.class);
+        traces.continueFrom(Topics.INVENTORY_COMMANDS + " process", traceparent, () -> handle(command));
+    }
+
+    private void handle(InventoryCommand command) {
         tx.executeWithoutResult(status -> {
             if (!inbox.firstTime(command.messageId())) {
                 return;
