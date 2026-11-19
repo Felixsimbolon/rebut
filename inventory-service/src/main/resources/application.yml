@@ -29,6 +29,19 @@ server:
   port: 8081
 
 management:
+  tracing:
+    export:
+      otlp:
+        # Only docker-compose.tracing.yml turns this on. export.enabled=false would also drop propagation and log ids.
+        enabled: false
+    sampling:
+      # A setting, 1.0 in the tracing override. At 0 no span is recorded, but the trace id still reaches logs and the next hop.
+      probability: 0.0
+  logging:
+    export:
+      otlp:
+        # Logs are not sent to the trace backend.
+        enabled: false
   endpoints:
     web:
       exposure:
