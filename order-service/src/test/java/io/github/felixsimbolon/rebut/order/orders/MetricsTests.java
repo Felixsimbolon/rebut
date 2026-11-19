@@ -61,6 +61,11 @@ class MetricsTests extends KafkaTestBase {
         assertThat(scrape).contains("application=\"order-service\"");
     }
 
+    @Test
+    void withTheStockGateOffTheScrapeHasNoStockGateMetrics() {
+        assertThat(scrape()).doesNotContain("order_stockgate");
+    }
+
     private double transitions(String to) {
         return counter("order.transitions", "to", to);
     }
