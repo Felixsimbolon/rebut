@@ -8,7 +8,8 @@ import java.util.List;
  */
 public interface RabbitSender {
 
-    record Job(String queue, String body) {
+    /** @param traceparent sent as the traceparent header, or null for a job written before traces were stored */
+    record Job(String queue, String body, String traceparent) {
     }
 
     /**
