@@ -14,6 +14,8 @@ class RoomMetrics {
     private final MeterRegistry registry;
     private final Counter joined;
     private final Counter admitted;
+    private final Counter admittedSeen;
+    private final Counter soldOutRemoved;
     private final Counter skippedAbandoned;
     private final Counter redisFailures;
     private final Counter missingToken;
@@ -26,6 +28,11 @@ class RoomMetrics {
                 .description("Buyers who entered a queue; joining again while queued is not counted").register(registry);
         admitted = Counter.builder("gateway.waitingroom.admitted")
                 .description("Buyers given an admission token by this instance").register(registry);
+        admittedSeen = Counter.builder("gateway.waitingroom.admitted_seen")
+                .description("Buyers who read their admission token for the first time, to set against admitted")
+                .register(registry);
+        soldOutRemoved = Counter.builder("gateway.waitingroom.sold_out_removed")
+                .description("Queued buyers taken out of the queue when they were told SOLD_OUT").register(registry);
         skippedAbandoned = Counter.builder("gateway.waitingroom.skipped_abandoned")
                 .description("Queued buyers removed because they stopped polling").register(registry);
         redisFailures = Counter.builder("gateway.waitingroom.redis_failures")
@@ -40,6 +47,14 @@ class RoomMetrics {
 
     void admitted(int count) {
         admitted.increment(count);
+    }
+
+    void admittedSeen() {
+        admittedSeen.increment();
+    }
+
+    void soldOutRemoved() {
+        soldOutRemoved.increment();
     }
 
     void skippedAbandoned(int count) {

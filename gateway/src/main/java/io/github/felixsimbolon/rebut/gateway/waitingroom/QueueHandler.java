@@ -62,6 +62,11 @@ class QueueHandler {
         if (entry.joined()) {
             metrics.joined();
         }
+        if (entry.first() && entry.state() == RoomStore.State.ADMITTED) {
+            metrics.admittedSeen();
+        } else if (entry.first() && entry.state() == RoomStore.State.SOLD_OUT) {
+            metrics.soldOutRemoved();
+        }
         return ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(CacheControl.noStore())
