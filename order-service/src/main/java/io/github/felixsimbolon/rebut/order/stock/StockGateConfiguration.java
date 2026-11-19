@@ -28,4 +28,9 @@ class StockGateConfiguration {
                 .timeoutOptions(TimeoutOptions.enabled(gate.redisTimeout()))
                 .build());
     }
+
+    @Bean
+    InventoryStock inventoryStock(StockGateProperties gate) {
+        return new HttpInventoryStock(gate.inventoryUrl(), gate.inventoryTimeout());
+    }
 }
