@@ -8,8 +8,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * The "to send" list. A message added here is saved in the same transaction as the change
- * that caused it, so either both happen or neither does. OutboxPublisher sends it later. The row also keeps the
- * traceparent of the span that wrote it, so the trace can go on after the relay.
+ * that caused it, so either both happen or neither does. OutboxPublisher sends it later, with the traceparent
+ * of the span that wrote the row.
  */
 public class Outbox {
 

@@ -8,9 +8,8 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * Carries a trace across a message. The outbox stores the W3C traceparent of the span that wrote the row, the relay
- * sends it as a header, and a consumer runs its work in a span that is a child of it. A message without the header
- * is handled in a trace of its own.
+ * Carries a trace across a message: the outbox stores the traceparent, the relay sends it as a header and a consumer
+ * continues it. A message without the header is handled in a trace of its own.
  */
 public class Traces {
 

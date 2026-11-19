@@ -19,9 +19,8 @@ import org.junit.jupiter.api.condition.EnabledIfSystemProperty;
 import tools.jackson.databind.JsonNode;
 
 /**
- * One order, placed and paid with a known trace id, shows up in Tempo as one trace with spans from every service on
- * its way. Runs only against a stack started with docker-compose.tracing.yml as well as the e2e override, and with
- * -Dtracing=true; Tempo's HTTP API is read from -Dtracing.tempoUrl (default http://localhost:3200).
+ * One order placed and paid under a known trace id is one trace in Tempo with spans from every service on its way.
+ * Needs the tracing override next to the e2e one and -Dtracing=true; -Dtracing.tempoUrl defaults to localhost:3200.
  */
 @EnabledIfSystemProperty(named = "tracing", matches = "true")
 class TracingTest extends E2eTest {

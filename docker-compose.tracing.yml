@@ -1,8 +1,7 @@
 # Traces in Grafana Tempo. Add it to the base file, for example
 #   docker compose -f docker-compose.yml -f docker-compose.tracing.yml --profile observability up --build --wait
-# Without this file no service exports spans and there is no Tempo. With it every service sends its spans to Tempo,
-# and Grafana (profile observability) gets Tempo as a second data source. Sampling is 1.0 here. Do not use it for a
-# measured load run: what tracing costs has not been measured.
+# Without this file no service exports spans and there is no Tempo. Do not use it for a measured load run: what
+# tracing costs has not been measured.
 x-tracing-env: &tracing-env
   MANAGEMENT_TRACING_EXPORT_OTLP_ENABLED: "true"
   MANAGEMENT_TRACING_SAMPLING_PROBABILITY: "1.0"
