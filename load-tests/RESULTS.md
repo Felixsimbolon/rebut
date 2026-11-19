@@ -673,5 +673,7 @@ load-tests/run.sh 700 140 10 payment-service       # kill Payment during the rus
 BOTS=10 BOT_SECONDS=15 WAITING_ROOM=1 ADMIT_RATE=40 STATS_OUT=target/room load-tests/run.sh 700 140 10   # behind a waiting room; report.txt and buyers.csv land in STATS_OUT
 ```
 
+To run Pattern B (the Redis counter in front of Order, see the README), add `-f docker-compose.stock-gate.yml` to the compose commands above when the stack is started. It is a switch, not a measured setting: A against B has not been measured yet, and the simulation still counts a 409 from the gate as a failed "place order" check.
+
 To apply an experiment, recreate the service first, for example
 `docker compose -f docker-compose.yml -f docker-compose.load.yml -f load-tests/experiments/order-g1.yml up -d --force-recreate --wait order-service`.
