@@ -39,6 +39,11 @@ public final class Prometheus {
         return new Prometheus(samples);
     }
 
+    /** Whether the page has any sample with this name, as opposed to a zero. */
+    public boolean has(String name) {
+        return samples.stream().anyMatch(sample -> sample.name.equals(name));
+    }
+
     /** The sum of every sample with this name whose labels contain all the fragments, such as outcome="limited". */
     public double sum(String name, String... labelFragments) {
         double sum = 0;

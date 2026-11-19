@@ -36,4 +36,12 @@ class PrometheusTests {
         assertThat(page.sum("gateway_failopen_total")).isZero();
         assertThat(page.sum("nothing_here")).isZero();
     }
+
+    @Test
+    void hasTellsAZeroFromAMissingMetric() {
+        Prometheus page = Prometheus.parse(PAGE);
+
+        assertThat(page.has("gateway_failopen_total")).isTrue();
+        assertThat(page.has("nothing_here")).isFalse();
+    }
 }

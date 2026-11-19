@@ -89,6 +89,10 @@ final class Buyers {
                         phase = run.phases.move(phase, Phase.DONE);
                         return;
                     }
+                } else if (reply != null && reply.status() == 409) {
+                    // Order's stock gate turned this buyer away: sold out, and no order exists to follow.
+                    phase = run.phases.move(phase, Phase.DONE);
+                    return;
                 } else if (reply != null && reply.status() < 500 && reply.status() != 429) {
                     log.add("error", "A buyer's order was refused with " + reply.status() + ".");
                     return;

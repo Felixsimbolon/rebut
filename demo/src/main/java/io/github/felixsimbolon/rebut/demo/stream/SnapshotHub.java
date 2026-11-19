@@ -38,7 +38,12 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class SnapshotHub {
 
-    private record Metric(String label, String name, String... labels) {
+    /** @param onlyWhenPresent shown only if the service's page has the metric, so a number that exists only in some setups is not a misleading zero */
+    record Metric(String label, String name, boolean onlyWhenPresent, String... labels) {
+
+        Metric(String label, String name, String... labels) {
+            this(label, name, false, labels);
+        }
     }
 
     // Counters since each service started, a few that tell what the service just did.
@@ -50,7 +55,8 @@ public class SnapshotHub {
                 new Metric("let in by the room", "gateway_waitingroom_admitted_total")));
         SERVICE_METRICS.put("order-service", List.of(
                 new Metric("orders confirmed", "order_transitions_total", "to=\"CONFIRMED\""),
-                new Metric("orders expired", "order_transitions_total", "to=\"EXPIRED\"")));
+                new Metric("orders expired", "order_transitions_total", "to=\"EXPIRED\""),
+                new Metric("turned away at the door", "order_stockgate_turned_away_total", true)));
         SERVICE_METRICS.put("inventory-service", List.of(
                 new Metric("holds placed", "inventory_holds_total", "outcome=\"held\""),
                 new Metric("holds rejected", "inventory_holds_total", "outcome=\"rejected\""),
@@ -316,9 +322,7 @@ public class SnapshotHub {
                 Prometheus page = metrics.ok() ? metrics.value().get(name) : null;
                 responding = page != null;
                 if (page != null) {
-                    for (Metric metric : entry.getValue()) {
-                        numbers.put(metric.label(), Math.round(page.sum(metric.name(), metric.labels())));
-                    }
+                    numbers.putAll(numbersOf(entry.getValue(), page));
                 }
             }
             views.add(new Snapshot.ServiceView(name, state, controllable, responding, numbers));
@@ -327,6 +331,16 @@ public class SnapshotHub {
             return Source.unavailable(states.error());
         }
         return Source.ok(views);
+    }
+
+    static Map<String, Long> numbersOf(List<Metric> metrics, Prometheus page) {
+        Map<String, Long> numbers = new LinkedHashMap<>();
+        for (Metric metric : metrics) {
+            if (!metric.onlyWhenPresent() || page.has(metric.name())) {
+                numbers.put(metric.label(), Math.round(page.sum(metric.name(), metric.labels())));
+            }
+        }
+        return numbers;
     }
 
     private Map<String, Prometheus> readServiceMetrics() throws InterruptedException {
