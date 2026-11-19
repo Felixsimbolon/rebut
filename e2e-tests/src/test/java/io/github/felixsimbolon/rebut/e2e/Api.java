@@ -150,13 +150,20 @@ final class Api {
 
     /** Asks to pay, retrying the same request while the Order service is unreachable or the buyer is limited. */
     static JsonNode pay(UUID orderId, String buyerId, String paymentMethod) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/pay"))
-                .timeout(Duration.ofSeconds(10))
-                .header("Content-Type", "application/json")
-                .header("X-Buyer-Id", buyerId)
-                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("paymentMethod", paymentMethod))))
-                .build();
-        return JSON.readTree(postUntilAccepted(request, "POST /orders/" + orderId + "/pay").body());
+        return JSON.readTree(postUntilAccepted(payRequest(orderId, buyerId, paymentMethod),
+                "POST /orders/" + orderId + "/pay").body());
+    }
+
+    /** Like {@link #placeOrder(String, String, UUID, int)}, with a W3C traceparent header, so the order joins that trace. */
+    static UUID placeOrderInTrace(String buyerId, String key, UUID categoryId, int quantity, String traceparent) {
+        return postUntilAccepted(withTraceparent(placeRequest(buyerId, key, categoryId, quantity), traceparent),
+                "POST /orders for " + buyerId).orderId();
+    }
+
+    /** Like {@link #pay(UUID, String, String)}, with a W3C traceparent header. */
+    static JsonNode payInTrace(UUID orderId, String buyerId, String paymentMethod, String traceparent) {
+        return JSON.readTree(postUntilAccepted(withTraceparent(payRequest(orderId, buyerId, paymentMethod), traceparent),
+                "POST /orders/" + orderId + "/pay").body());
     }
 
     /** All requests sent at once from separate threads, each with its own key; the answers in no particular order. */
@@ -248,6 +255,19 @@ final class Api {
             Thread.currentThread().interrupt();
             throw new AssertionError("Interrupted while reading the gateway's metrics", e);
         }
+    }
+
+    private static HttpRequest payRequest(UUID orderId, String buyerId, String paymentMethod) {
+        return HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/pay"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-Buyer-Id", buyerId)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("paymentMethod", paymentMethod))))
+                .build();
+    }
+
+    private static HttpRequest withTraceparent(HttpRequest request, String traceparent) {
+        return HttpRequest.newBuilder(request, (name, value) -> true).header("traceparent", traceparent).build();
     }
 
     private static HttpRequest placeRequest(String buyerId, String key, UUID categoryId, int quantity) {
