@@ -12,12 +12,16 @@ The system is meant to keep three promises, each checked by tests (what has run 
 
 ## What is proven and what is not yet
 
-**Proven, by tests that have run** (on the system as it stood when the waiting room was finished; see [Tests](#tests) and [Measured results](#measured-results)):
+**Proven, by tests that have run** (the first two points on the system as it stood when the waiting room was finished, the rest on 2026-11-23; see [Tests](#tests) and [Measured results](#measured-results)):
 
 - All three promises are implemented and tested end to end, including with Inventory, Order, Payment, Notification and Redis killed in the middle, and were checked again after ticket rushes of 700 and 1,000 buyers and with a service killed during a 700 buyer rush.
 - The gateway limits a burst from one buyer and lets requests through when Redis is down. The waiting room admits buyers in join order at its rate and refuses them when Redis is down; three e2e scenarios cover it (a rush through it, Redis killed mid-queue, selling out).
 
-**Built, but its tests that need Docker have not run yet:** the two waiting room fixes made after the load runs (a buyer told sold out leaves the queue; the room has its own Redis timeout), the heap setting for Order and the gateway, the live demo, Pattern B (a Redis counter in front of the order row) and tracing. Details are in each section.
+- On 2026-11-23 the whole Docker build ran and the end-to-end suite passed: 21 tests, 0 failures, 2 skipped by design. The tracing end-to-end test passed too. That run found a bug no earlier test had: the Kafka listeners read the `traceparent` header as bytes instead of a String. It was fixed in commit 42129aa.
+- The live demo ran against the real stack on 2026-11-23, with tickets held for 1 minute so promise 2 could settle. Rushes of 200 buyers and 60 tickets with the waiting room on and `order-service` killed and started in the middle ended with all three promises on PASS on the page, with the stand counts adding up to the total on every read and no errors in the browser console. A run with `inventory-service` killed in a small rush made the page say Inventory was not answering and keep the last counts, and the promises passed after it was started again. Each rush with a kill lasted between 126 and 448 seconds on this laptop, because the stack was slow to bring Order back while buyers kept retrying.
+- The first demo run showed promise 3 as FAIL. The cause is in the page's own check, found by reading the code and the databases and not reproduced: an order that went from EXPIRED to REFUNDED between two looks was compared with a bank reading taken earlier, when the charge was still there. Read afterwards, the bank and the orders agreed. It was fixed in commit 3fc0899 with a unit test, and the runs after it passed.
+
+**Built, but not yet used in a load run:** the two waiting room fixes made after the load runs (a buyer told sold out leaves the queue; the room has its own Redis timeout), the heap setting for Order and the gateway, Pattern B (a Redis counter in front of the order row) and tracing. The Docker build ran with all of them; none has been through a load run. Details are in each section.
 
 **Not measured:**
 
@@ -572,6 +576,8 @@ Killing Payment, Inventory and Order in turn during a 700 : 140 rush, with payme
 The full tables, the method, the four gateway runs and what changed between them, an experiment with G1 garbage collection, the earlier runs at Order's 512 MB limit, and what limited the run are in [`load-tests/RESULTS.md`](load-tests/RESULTS.md). The commands to repeat a run are under [Run it](#tests-and-load-tests).
 
 ## Live demo
+
+[A recording of one demo run](docs/demo.webm) (webm, 37 seconds: the Stadium tab filling, `order-service` killed and started, the three promises passing). It is a recording of a demo run, not a measurement, and the minutes spent waiting for Order to come back are cut to a few sampled frames.
 
 A browser page that runs a ticket rush through the real gateway and shows it as it happens: tickets going from available to held to sold, buyers waiting in the room, bots being refused, and a service killed in the middle of the rush while the three promises are checked again and again.
 
