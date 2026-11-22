@@ -32,10 +32,12 @@ public final class OrderRecord {
     }
 
     public synchronized void update(String newStatus) {
+        String previous = status;
         status = newStatus;
         if (!FINAL.contains(newStatus)) {
             finalAtNanos = 0;
-        } else if (finalAtNanos == 0) {
+        } else if (finalAtNanos == 0 || !newStatus.equals(previous)) {
+            // EXPIRED can become REFUNDED between two looks; the time must restart or a charge read in that gap reads as a breach.
             finalAtNanos = System.nanoTime();
         }
     }
