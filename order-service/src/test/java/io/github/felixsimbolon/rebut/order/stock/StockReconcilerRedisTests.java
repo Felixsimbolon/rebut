@@ -29,7 +29,8 @@ import org.springframework.test.web.servlet.assertj.MockMvcTester;
 @TestPropertySource(properties = {
         "order.stock-gate.enabled=true",
         "order.stock-gate.reconcile-interval=1h",
-        "order.stock-gate.redis-timeout=300ms"
+        // Loose on purpose: a loaded machine can stall a plain GET past 300 ms, and no test here needs Redis to time out.
+        "order.stock-gate.redis-timeout=3s"
 })
 @Import(StockReconcilerRedisTests.ScriptedInventory.class)
 class StockReconcilerRedisTests {
