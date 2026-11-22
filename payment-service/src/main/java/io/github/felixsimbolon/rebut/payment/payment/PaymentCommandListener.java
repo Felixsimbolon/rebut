@@ -30,7 +30,7 @@ class PaymentCommandListener {
     }
 
     @KafkaListener(topics = Topics.PAYMENT_COMMANDS, groupId = "payment-service")
-    void on(String payload, @Header(name = Traces.HEADER, required = false) byte[] traceparent) {
+    void on(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         PaymentCommand command = json.readValue(payload, PaymentCommand.class);
         traces.continueFrom(Topics.PAYMENT_COMMANDS + " process", traceparent, () -> {
             switch (command) {

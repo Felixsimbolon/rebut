@@ -30,7 +30,7 @@ class EventListener {
     }
 
     @KafkaListener(topics = Topics.INVENTORY_EVENTS, groupId = "order-service")
-    void onInventoryEvent(String payload, @Header(name = Traces.HEADER, required = false) byte[] traceparent) {
+    void onInventoryEvent(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         InventoryEvent event = json.readValue(payload, InventoryEvent.class);
         traces.continueFrom(Topics.INVENTORY_EVENTS + " process", traceparent, () -> tx.executeWithoutResult(status -> {
             if (inbox.firstTime(event.messageId())) {
@@ -40,7 +40,7 @@ class EventListener {
     }
 
     @KafkaListener(topics = Topics.PAYMENT_EVENTS, groupId = "order-service")
-    void onPaymentEvent(String payload, @Header(name = Traces.HEADER, required = false) byte[] traceparent) {
+    void onPaymentEvent(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         PaymentEvent event = json.readValue(payload, PaymentEvent.class);
         traces.continueFrom(Topics.PAYMENT_EVENTS + " process", traceparent, () -> tx.executeWithoutResult(status -> {
             if (inbox.firstTime(event.messageId())) {

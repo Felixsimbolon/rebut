@@ -9,7 +9,6 @@ import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.RefundPayment;
 import io.github.felixsimbolon.rebut.messaging.TestTracing;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,7 +19,7 @@ import tools.jackson.databind.json.JsonMapper;
 class CommandListenerTraceTests {
 
     private static final String TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736";
-    private static final byte[] TRACEPARENT = ("00-" + TRACE_ID + "-00f067aa0ba902b7-01").getBytes(StandardCharsets.UTF_8);
+    private static final String TRACEPARENT = "00-" + TRACE_ID + "-00f067aa0ba902b7-01";
 
     private final TestTracing tracing = new TestTracing();
     private final JsonMapper json = JsonMapper.builder().build();

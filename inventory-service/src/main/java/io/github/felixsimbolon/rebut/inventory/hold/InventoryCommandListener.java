@@ -52,7 +52,7 @@ class InventoryCommandListener {
     }
 
     @KafkaListener(topics = Topics.INVENTORY_COMMANDS, groupId = "inventory-service")
-    void on(String payload, @Header(name = Traces.HEADER, required = false) byte[] traceparent) {
+    void on(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         InventoryCommand command = json.readValue(payload, InventoryCommand.class);
         traces.continueFrom(Topics.INVENTORY_COMMANDS + " process", traceparent, () -> handle(command));
     }
