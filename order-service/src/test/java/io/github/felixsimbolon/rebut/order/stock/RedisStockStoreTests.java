@@ -106,6 +106,8 @@ class RedisStockStoreTests {
     void countersHaveNoTtlSoVolatileLruCannotEvictThemButMarksAndTheLockDo() {
         store.fill(category, 4);
         store.take("alice", "k1", category, 1, MARK);
+        // The category set only exists once a take finds a category without a counter.
+        assertThat(store.take("bob", "k1", UUID.randomUUID(), 1, MARK)).isEqualTo(Take.NO_COUNTER);
         store.claimReconcile(Duration.ofSeconds(5));
 
         assertThat(redis.getExpire("stock:category:" + category)).isEqualTo(-1L);
