@@ -6,7 +6,7 @@ evidence, and the repeats show how far the same run can differ from itself.
 
 Four sets of runs are below. The first ("Runs on the 768 MB default") was made after the Order container limit
 was raised from 512 MB to 768 MB (commit `20bb965`), with buyers calling Order directly. "Through the gateway" was made
-after Stage 4, with buyers calling the gateway; its runs, in both rounds, are not clean. "Waiting room" (2026-11-17, six runs at 700:140 with and without the Stage 6 waiting room, through the gateway) follows it. Everything after that ("old 512 MB
+after Stage 4, with buyers calling the gateway; its runs, in both rounds, are not clean. "Waiting room" (2026-11-17, six runs at 700:140 with and without the Stage 6 waiting room, through the gateway) follows it, and "Pattern A against Pattern B" (2026-11-23, eight runs, two of them with a kill) follows that. Everything after that ("old 512 MB
 default") was measured before the 768 MB change, with Order at 512 MB, and is kept as history. The Method section
 below describes the direct runs; "Through the gateway" lists where it differs.
 
@@ -609,6 +609,40 @@ Two more B runs, 700:140 with 10 bots, each made like the six above (Order and g
 - **Order killed.** The kill came 61 seconds after the Gatling container started (the container runs Maven first, and the time of the first buyer was not logged), Gatling finished 9 seconds after the kill, and the service was started again 1 second after Gatling finished; when it was ready again was not logged. 100 orders existed at the kill and none was created after it. 584 buyers were turned away at the door in the run, 34 place order requests and 36 status polls got 503 or 504, and 30 buyers lost the end of their "pay to final result" to a status poll that failed. The promise check afterwards still found every order settled with the bank agreeing (43 charged, 43 confirmed). The counter at the end equalled Inventory's available number (29). Order's gate counters after the restart start from 0 and read 4 given back and 3 counters raised.
 - **What this does not show.** A kill at an early moment of the ramp (this one came after the 100th order row and Gatling ended 9 seconds later, so most buyers had already been answered); an A run with the same kills; whether the counter survived the Redis restart or was refilled by the reconciliation job (both give 41); a clean run.
 
+### The waiting room again, on the current settings (stopped after four of six runs)
+
+After the kill runs I started the six alternating runs of the "Waiting room" section again, now with the two waiting room fixes (a buyer told sold out leaves the queue; the room's own 2 s Redis timeout) and `MAX_RAM_PERCENTAGE=60` for Order and the gateway: off1, on1, off2, on2, off3, on3, where "off" is Pattern A with no room and "on" is Pattern A with `WAITING_ROOM=1 ADMIT_RATE=40`, 10 bots for 15 seconds (`BOT_SECONDS=15`), the same recreate, warm-up and pause procedure as above. **I stopped after the fourth run (on2), so there are two runs of "off" and one finished run of "on", and none of them is clean.** The stop was my call: on2's gateway stopped answering (below), and the 2.5 hour budget was close to used up.
+
+| Run | Room | Requests | Failed, all | Failed, buyers only | Swapped pages | Gateway limit hits | Clean |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | no | 5,551 | 0.04% (2) | 0.04% (2 of 5,513) | 5,369 | 38 | no, swapped |
+| on1 | yes | 2,604 | 5.61% (146) | 1.56% (39 of 2,497) | 18 | 0 | no, buyers failed 1.56% |
+| off2 | no | 2,614 | 26.21% (685) | 26.03% (671 of 2,578) | 3,756 | 0 | no, collapsed (below) |
+| on2 | yes | not completed | | | not recorded | not recorded | no, the gateway stopped answering (below) |
+
+| Run | Place order p50 / p95 / p99 (ms) | Queue wait p50 / p95 (ms) | Order to held or sold out p50 / p95 (ms) | Pay to final result p50 / p95 (ms) | Arrival to final outcome p50 / p95 (ms) |
+| --- | --- | --- | --- | --- | --- |
+| off1 | 7,592 / 16,994 / 18,776 | | 27,393 / 39,250 | 36,257 / 38,090 | 29,354 / 41,725 |
+| on1 | 5,445 / 11,674 / 14,056 | 11,077 / 17,997 | 8,519 / 15,230 | 8,632 / 16,016 | 15,732 / 21,250 |
+| off2 | 12,297 / 60,088 / 63,192 | | 51,038 / 85,533 | 117,541 / 125,043 | 54,224 / 107,339 |
+
+on1's place order covers the 260 buyers who got a token; its "pay to final result" covers the 59 whose order was held (off1: 50, off2: 31).
+
+| Run | Orders in Order's database | Final order statuses (bots included) | Bank | Notifications sent / expected | Bot orders in Order's database | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Gateway GC pauses, total (longest 5 s step) | Outbox oldest (max) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 737 | 45 confirmed, 13 expired, 5 payment failed, 674 sold out | 45 charged, 5 declined | 63 / 63 | 38 | 322 | 3.36 s (1.28 s) | 6.45 s (1.85 s) | 1.8 s |
+| on1 | 251 | 48 confirmed, 9 expired, 5 payment failed, 189 sold out | 48 charged, 5 declined | 62 / 62 | 0 | 0 | 0.27 s (0.07 s) | 2.90 s (1.25 s) | 0.8 s |
+| off2 | 392 | 54 expired, 2 payment failed, 17 refunded, 319 sold out | 17 charged then refunded, 2 declined | 73 / 73 | 27 | 96 | 9.09 s (0.28 s) | 29.68 s (1.13 s) | 22.7 s |
+
+The promise check and the notification check passed in off1, on1 and off2. It did not run for on2.
+
+- **The excess admission tokens are gone in the one finished room run.** In on1 the gateway's `admitted_total` was 260 and `admitted_seen_total` (tokens a buyer read) was 260. In the earlier room runs the admitter issued 400, 385 and 414 tokens for 197, 261 and 238 buyers who saw one. The gateway also removed 418 buyers who had been told SOLD_OUT from the queue (`sold_out_removed_total`) and counted 70 tokens rejected, matching the 70 bot 403s; 37 more bot requests got 429. No bot got an order (0 bot orders in Order's database, against 38 in off1). One run is one run; whether the fix removed the cause for good was not tested beyond it.
+- **No room 503s in on1.** The room's Redis failure and timeout counters stayed at 0; the 39 failed buyer requests were all gateway 504s (24 status polls, 9 place orders, 6 payments). The earlier room runs had 7 to 87 Redis failures. Why on1's 504s happened was not found, and the VM swapped only 18 pages in the run.
+- **Order with and without the room.** Pending connections were 0 with the room and 322 without in the pair that finished (off1 and on1); orders in Order's database were 251 against 737. This is the same shape as before and carries the same caveat: the room spread arrivals out and also told 440 buyers SOLD_OUT in the queue, and the runs cannot separate the two.
+- **off2 collapsed.** 487 of the 700 place order requests failed (503 and 504 answers, and 60 s request timeouts), no order was confirmed, 17 charged orders were refunded and the three promises still held. Order's pending connections peaked at only 96, no container hit its memory limit and the gateway's longest GC step was 1.13 s, so the earlier explanations (Order's pool, the gateway's memory limit) do not fit this run. The Prometheus series of both Order and the gateway have no samples for about a minute inside the run. Redis logged "Asynchronous AOF fsync is taking too long (disk is busy?)" at 22:48:40 local time, inside off2's window (about 22:46:02 to 22:50:23), and `aof_delayed_fsync` reads 1 afterwards. That one event fits in time; it was not tested as the cause, and the cause of the collapse was not found.
+- **on2: the gateway stopped answering.** Prometheus saw the gateway up 46 s after the Gatling container started and down 106 s after and at every sample after that (samples a minute apart), its CPU use was about 1.6% in the last sample before, its Docker health check timed out, and all 710 requests Gatling sent (700 joins and 10 bots) ended in 60 s request timeouts. The container was still running (not restarted, 328 MiB of its 512 MiB in use), Redis answered PING, and the gateway logged nothing after a Rate limit store warning at 22:58:02, before the run started. A thread dump (SIGQUIT) lists only platform threads, since request handling runs on virtual threads, so it did not show where it was stuck. The cause was not found, and one hang in one run does not say how often it happens. I stopped the series here and did not run off3 and on3. The thread dump and the gateway log are in `load-tests/target/final-2026-11-23/on2-gateway-*.txt`.
+- **What this does not settle.** The room against no room on the current settings (two runs of one arm, one of the other, none clean); how often the gateway stops answering (once, in on2); whether the disk is slow on this laptop (the one Redis warning is the only trace).
+
 ## Old 512 MB default: stepped runs
 
 Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.
@@ -778,7 +812,7 @@ load-tests/run.sh 700 140 10 payment-service       # kill Payment during the rus
 BOTS=10 BOT_SECONDS=15 WAITING_ROOM=1 ADMIT_RATE=40 STATS_OUT=target/room load-tests/run.sh 700 140 10   # behind a waiting room; report.txt and buyers.csv land in STATS_OUT
 ```
 
-To run Pattern B (the Redis counter in front of Order, see the README), add `-f docker-compose.stock-gate.yml` to the compose commands above when the stack is started. It is a switch, not a measured setting: A against B has not been measured yet, and the simulation still counts a 409 from the gate as a failed "place order" check.
+To run Pattern B (the Redis counter in front of Order, see the README), add `-f docker-compose.stock-gate.yml` to the compose commands above when the stack is started. It is a switch, not a measured setting. A against B is in "Pattern A against Pattern B (2026-11-23)" above; the simulation counts a buyer's 409 SOLD_OUT from the gate as the outcome `SOLD_OUT_AT_THE_DOOR`, and a bot's 409 as a failed request. To kill a service in a B run, set `EXTRA_COMPOSE` to the same file and, if fewer than a quarter of the buyers get an order row, `KILL_AFTER_ORDERS`.
 
 To apply an experiment, recreate the service first, for example
 `docker compose -f docker-compose.yml -f docker-compose.load.yml -f load-tests/experiments/order-g1.yml up -d --force-recreate --wait order-service`.
