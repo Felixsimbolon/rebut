@@ -584,6 +584,31 @@ The gate's counters are Order's, over the measured run (read before and after, t
 - **Bots.** Bot orders in Order's database were 14, 30 and 27 with the gate against 37, 51 and 68 without. The gate answered bots with 409 quickly and they sent more requests (36, 190 and 291 against 38, 51 and 68), which fits the rate limit giving them 429s in B2 and B3 (111 and 211) and never in the A runs. That reading was not tested.
 - **Not measured.** A clean A run (all three swapped), so how much of the difference is the gateway container and how much is the gate; the cost of the gate's Redis calls on a buyer who passes; the length of time with no counter at the start; whether three runs per arm is enough.
 
+### Pattern B with a kill
+
+Two more B runs, 700:140 with 10 bots, each made like the six above (Order and gateway recreated with the stock gate file, 200:40 warm-up, 20 seconds' pause). `run.sh` killed the service with SIGKILL once the rush was under way and started it again after 5 seconds. Neither has an A run beside it, so they say what happened under B and not what B changed. **Neither is clean: buyers' requests failed 3.30% and 7.22%, both over 1%, and Gatling exited 1 in both. The promise check, the notification check and the bank check passed in both.**
+
+**One run was thrown away and repeated once.** The first attempt to kill Order never killed it. `run.sh` kills after a quarter of the buyers (175) have an order row in Order's database, and with the gate on only 151 order rows existed when I looked, after the rush; the run waited for the trigger and never ended. I stopped it, added `KILL_AFTER_ORDERS` to `run.sh` (commit `67fcbed`) and repeated the run once with `KILL_AFTER_ORDERS=100`. The 100 is a setting I picked, not a measurement. The thrown-away run's warm-up and log are kept as `Bkillorder-aborted.*`.
+
+| Run | Killed | Orders by status when it was killed | Killed at, started again at | Swapped pages |
+| --- | --- | --- | --- | --- |
+| Bkillredis | `redis` | 210 rows at the end; at the kill: 73 pending, 73 sold out, 21 held, 29 confirming, 6 paying, 6 confirmed, 2 payment failed | 1795445992, 1795446003 (11 s apart) | 400 |
+| Bkillorder | `order-service` | 100 rows; at the kill: 37 sold out, 18 held, 25 paying, 4 confirming, 1 payment checking, 15 confirmed | 1795447392, 1795447402 (10 s apart) | 1,232 |
+
+| Run | Requests, all | Failed, all | Failed, buyers only | Place order p50 / p95 / p99 (ms) | Arrival to final outcome p50 / p95 (ms) | Failed buyers' requests |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bkillredis | 1,473 | 7.06% (104) | 3.30% (46 of 1,395) | 6,516 / 10,492 / 11,973 | 6,866 / 17,916 | 33 place order (504), 8 pay (504), 5 status poll (504) |
+| Bkillorder | 1,019 | 9.91% (101) | 7.22% (70 of 970) | 8,319 / 15,283 / 16,769 | 9,261 / 17,689 | 34 place order (22 times 504, 12 times 503), 36 status poll (32 times 503, 4 times 504) |
+
+| Run | Orders in Order's database | Final order statuses (bots included) | Bank (charged / declined) | Notifications sent / expected | Buyers turned away at the door | Counter at the end | Inventory available at the end |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Bkillredis | 210 | 41 confirmed, 21 expired, 3 payment failed, 145 sold out | 41 / 3 | 65 / 65 | 477 | 41 | 41 |
+| Bkillorder | 100 | 43 confirmed, 18 expired, 2 payment failed, 37 sold out | 43 / 2 | 63 / 63 | 584 | 29 | 29 |
+
+- **Redis killed.** The gate counted 104 requests let through for lack of a counter and 106 let through because Redis failed or timed out (over the measured run, warm-up subtracted), 0 passes and 528 turned away; 104 + 106 = 210, the orders in the database. The counter at the end equalled Inventory's available number (41). Over the run the reconciliation job raised counters 2 times, filled 1, and skipped 2 ticks because Redis was down. The gateway counted 222 rate limit decisions let through without a decision, and its room Redis failure counter rose by 9 although no room was open (what that counter counts here was not looked up). Buyers lost 46 requests to 504s; whether these came from the 11 seconds without Redis or from the gateway as in the other B runs (B3 had 25 504s with no kill) was not separated, and no A run was killed the same way.
+- **Order killed.** The kill came 61 seconds after the Gatling container started (the container runs Maven first, and the time of the first buyer was not logged), Gatling finished 9 seconds after the kill, and the service was started again 1 second after Gatling finished; when it was ready again was not logged. 100 orders existed at the kill and none was created after it. 584 buyers were turned away at the door in the run, 34 place order requests and 36 status polls got 503 or 504, and 30 buyers lost the end of their "pay to final result" to a status poll that failed. The promise check afterwards still found every order settled with the bank agreeing (43 charged, 43 confirmed). The counter at the end equalled Inventory's available number (29). Order's gate counters after the restart start from 0 and read 4 given back and 3 counters raised.
+- **What this does not show.** A kill at an early moment of the ramp (this one came after the 100th order row and Gatling ended 9 seconds later, so most buyers had already been answered); an A run with the same kills; whether the counter survived the Redis restart or was refilled by the reconciliation job (both give 41); a clean run.
+
 ## Old 512 MB default: stepped runs
 
 Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.
