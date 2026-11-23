@@ -504,6 +504,86 @@ Tickets won by quartile of the first-order outcome (share of the tickets whose o
 - **Heap setting changed after these runs.** Order and the gateway now run with `-XX:MaxRAMPercentage=60` instead of 75 (the other services keep 75, mem_limit unchanged). Re-measured in a later round; no effect is claimed.
 - **What the data does not show.** The room's effect on any one buyer's chance of getting a ticket; how a room behaves at a rate other than 40 (the rate was not tuned or compared); a clean run without the room on a gateway that does not swap, so how much of "without" is the gateway container and how much is Order; whether three runs per arm is enough (the three runs without the room agree on the pattern of swapping, but their failure rates went from 0.44% to 5.13%); how long it takes from the last ticket until a waiting buyer is told SOLD_OUT under load (the e2e test measures that, on an idle stack); Redis's cost with AOF at this load (peak 2.6 MB used, AOF file 8.2 MB after the series with no rewrite, no delayed fsync, no eviction, and no run without AOF to compare); and the room on a gateway with a bigger container.
 
+## Pattern A against Pattern B (2026-11-23)
+
+Measured on 2026-11-23 on the same laptop. Pattern A is Order as before. Pattern B is Order with the Redis stock counter in front of the order row (`docker-compose.stock-gate.yml`, see the README). Six runs at 700:140 with 10 bots, no waiting room, alternating A and B three times each (A1, B1, A2, B2, A3, B3), and then two B runs with a kill (further down). One run per cell, so this is weak evidence. **Only one of the six (B2) is clean by the rule below. All three A runs swapped, B1 swapped 14 pages over the limit, and B3 failed more than 1% of the buyers' requests. Every run is listed.**
+
+### Method
+
+**Stack.** `docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait` plus `up -d prometheus`, no Grafana, started once at 20:53 local time from images built from commit `10a6879`; all later runs used those images. Order 768 MB and gateway 512 MB, both with `MAX_RAM_PERCENTAGE=60`; the other services 75 (read from the containers). Docker Desktop engine 29.9.3, the Docker VM reports 4,999,732 kB of memory and 2 GB of swap. Pattern B is the same stack with `-f docker-compose.stock-gate.yml` added; its settings are the defaults in `application.yml` (`redis-timeout` 500 ms, `reconcile-interval` 5 s, 3 failures in a row to skip, 2 s retry), none tuned.
+
+**Order of runs and what was recreated.** For every run, in this order: `up -d --force-recreate --wait order-service gateway` with that run's override (none for A, the stock gate file for B), then a 200:40 warm-up with the same 10 bots and the same override, 20 seconds' pause, the measured run, 15 seconds' pause (to read the counters below), 20 seconds' pause. The warm-ups are not results. Postgres, Kafka, RabbitMQ, Redis, Inventory, Payment, Notification and the fake bank were not recreated at any point, so their databases grew over the series. `EXTRA_COMPOSE` was set to the stock gate file for B so that `run.sh`'s kill and start commands use the same override. The series took from 21:02 to 21:54 for the six runs, warm-ups included.
+
+**Scenario.** As in "Waiting room" but with no room: 700 buyers, 140 tickets, 10 s ramp, 1 to 4 tickets each, 85% `tok_ok`, polls once a second, a failed request is not retried, and 10 bots that send `POST /orders` in a loop for 20 seconds (`BOT_SECONDS` left at its default of 20, not the 15 of the room runs) with their own buyer ids. With the gate on, a buyer who is turned away gets a 409 with `orderStatus` SOLD_OUT; the simulation counts that as the buyer's final outcome `SOLD_OUT_AT_THE_DOOR`, not as a failure. The bots' requests are also counted as failed by the simulation when they get a 409 or a 429, so the "all requests" failure rate includes bots that were refused; the tables give buyers separately.
+
+**Clean run.** Under 1% of the buyers' requests failed, fewer than 1,000 pages swapped out during the run, and the promise check passed. The promise check and the notification check passed in all six runs. Numbers come from Gatling's `index.html` through `load-tests/report.sh` (which had a bug: the "sold out at the door" line's newline was a real line break, so awk stopped and the report ended before its fairness and Prometheus parts; fixed in `c010e12` during the series, and A1's `report.txt` was regenerated from the same saved files with the fixed script, the other five ran with it), from `run.sh`'s own output, and from Order's `/actuator/prometheus` read before and after the measured run for the gate counters (the counters start at 0 when Order is recreated, so the warm-up is subtracted).
+
+**Where the files are.** `load-tests/target/final-2026-11-23/` (not committed, `target/`): per run the Gatling report, `simulation.log`, `buyers.csv`, `report.txt`, `run.log`, the two metric snapshots and the counter reading.
+
+### The six runs
+
+| Run | Pattern | Requests, all | Failed, all | Buyers' requests | Failed, buyers only | Swapped pages | Gateway limit hits (the other four 0) | Clean |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| A1 | A | 2,894 | 0.48% (14) | 2,856 | 0.46% (13) | 4,360 | 199 | no, swapped |
+| B1 | B | 1,447 | 1.52% (22) | 1,411 | 0% (0) | 1,014 | 0 | no, swapped (14 pages over) |
+| A2 | A | 3,847 | 0.10% (4) | 3,796 | 0.11% (4) | 3,719 | 92 | no, swapped |
+| B2 | B | 1,549 | 10.33% (160) | 1,359 | 0% (0) | 828 | 0 | yes |
+| A3 | A | 2,926 | 0.14% (4) | 2,858 | 0.14% (4) | 5,075 | 401 | no, swapped |
+| B3 | B | 1,403 | 20.60% (289) | 1,112 | 2.25% (25) | 0 | 0 | no, buyers failed 2.25% (Gatling exit 1) |
+
+In the B runs "failed, all" is mostly the bots: 22 of 36 (all 409), 160 of 190 (111 times 429, 49 times 409) and 264 of 291 (211 times 429, 52 times 409, 1 time 504) bot requests. In the A runs the bots failed 1 of 38 (504), 0 of 51 and 0 of 68. The buyers' failures were gateway 504s and 503s: A1 13 (11 on the status poll, 2 on place order), A2 4, A3 4 (503), B3 25 (all 504: 20 on place order, 4 on the status poll, 1 on another check). Why B3 had 504s at the gateway with no swapping and no container limit hit was not found; the run's Order pending connections peaked at 14 and the gateway's longest GC step was 0.47 s.
+
+| Run | Place order p50 / p95 / p99 (ms) | Order to held or sold out p50 / p95 (ms) | Pay to final result p50 / p95 (ms) | Arrival to final outcome p50 / p95 (ms) |
+| --- | --- | --- | --- | --- |
+| A1 | 9,463 / 20,775 / 22,116 | 24,947 / 28,576 | 17,136 / 20,150 | 25,528 / 29,715 |
+| B1 | 8,344 / 16,932 / 20,405 | 11,834 / 24,628 | 11,146 / 14,902 | 12,270 / 26,340 |
+| A2 | 7,275 / 13,941 / 15,905 | 19,233 / 29,527 | 25,036 / 27,235 | 21,049 / 32,551 |
+| B2 | 5,164 / 10,591 / 12,245 | 6,704 / 12,718 | 4,534 / 12,147 | 6,902 / 16,076 |
+| A3 | 5,381 / 12,272 / 17,567 | 18,384 / 22,754 | 21,304 / 24,164 | 19,139 / 24,002 |
+| B3 | 4,832 / 7,257 / 8,235 | 5,241 / 8,176 | 9,125 / 10,098 | 5,585 / 13,489 |
+
+Place order covers all 700 buyers in every run (a 409 is an answer). Percentiles are Gatling's and include failed requests. The B median was lower than the A median in each of the three pairs (A1 and B1, A2 and B2, A3 and B3), and the place order and order to held or sold out columns fell over the sitting in both patterns, so a pair is read against its neighbours and not alone; the B3 and A3 runs also differ in swapping (0 against 5,075 pages).
+
+| Run | Orders in Order's database | Final order statuses (bots included) | Bank (charged / declined) | Notifications sent / expected | Bot orders in Order's database | Buyers whose order was held |
+| --- | --- | --- | --- | --- | --- | --- |
+| A1 | 735 | 47 confirmed, 13 expired, 5 payment failed, 670 sold out | 47 / 5 | 65 / 65 | 37 | 52 |
+| B1 | 262 | 58 confirmed, 11 expired, 5 payment failed, 188 sold out | 58 / 5 | 74 / 74 | 14 | 63 |
+| A2 | 747 | 53 confirmed, 16 expired, 678 sold out | 53 / 0 | 69 / 69 | 51 | 53 |
+| B2 | 220 | 48 confirmed, 12 expired, 4 payment failed, 156 sold out | 48 / 4 | 64 / 64 | 30 | 52 |
+| A3 | 765 | 51 confirmed, 11 expired, 2 payment failed, 701 sold out | 51 / 2 | 64 / 64 | 68 | 53 |
+| B3 | 168 | 49 confirmed, 15 expired, 2 payment failed, 102 sold out | 49 / 2 | 66 / 66 | 27 | 52 |
+
+| Run | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Order heap committed (max) | Gateway GC pauses, total (longest 5 s step) | Gateway heap committed (max) | Order outbox oldest (max) | Gateway rate limit let through without a decision |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| A1 | 99 | 1.39 s (0.36 s) | 71 MiB | 6.02 s (1.45 s) | 199 MiB | 1.7 s | 483 |
+| B1 | 59 | 0.90 s (0.29 s) | 85 MiB | 6.96 s (2.14 s) | 194 MiB | 5.3 s | 259 |
+| A2 | 323 | 1.82 s (0.72 s) | 114 MiB | 6.53 s (3.23 s) | 194 MiB | 5.1 s | 277 |
+| B2 | 126 | 1.12 s (0.51 s) | 101 MiB | 1.96 s (0.96 s) | 159 MiB | 3.4 s | 0 |
+| A3 | 40 | 1.56 s (0.53 s) | 83 MiB | 5.34 s (1.21 s) | 199 MiB | 2.0 s | 0 |
+| B3 | 14 | 0.41 s (0.18 s) | 69 MiB | 1.81 s (0.47 s) | 141 MiB | 1.4 s | 0 |
+
+### What the gate did
+
+| Run | Buyers turned away at the door (409, no order row) | Buyers told SOLD_OUT by Order | Gate: passed | Gate: let through, no counter yet | Gate: let through, Redis failed or timed out | Gate: turned away (bots included) | Gate: given back | Counter at the end | Inventory available at the end |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| B1 | 452 | 185 | 72 | 143 | 47 | 474 | 67 | 11 | 11 |
+| B2 | 510 | 138 | 134 | 86 | 0 | 559 | 134 | 16 | 16 |
+| B3 | 539 | 86 | 1 | 143 | 24 | 591 | 1 | 20 | 20 |
+
+The gate's counters are Order's, over the measured run (read before and after, the warm-up subtracted), and include the bots. Passed plus the two let-through counts equal the orders in Order's database in each run (72 + 143 + 47 = 262, 134 + 86 + 0 = 220, 1 + 143 + 24 = 168), so every order row was either counted by the gate or let through uncounted, and the gate's turned-away answers wrote no row. "Counter at the end" is Redis `GET stock:category:<id>` and "Inventory available at the end" is `GET /admin/categories/<id>/available`, read 15 seconds after the promise check, which itself waits until every order has settled (50 to 85 seconds after the rush). **The counter was back at Inventory's available number in all three runs (11, 16 and 20).** This does not show that giving back alone keeps the counter right: the reconciliation job also ran in those minutes and changed counters (over the measured run: B1 raised 1, lowered 1, filled 1; B2 raised 2, lowered 1, filled 1; B3 raised 3, filled 1), and the runs cannot separate the job's corrections from the give backs. Give backs equalled passes in B2 and B3 and were 67 of 72 in B1.
+
+### What the data shows and does not show
+
+- **Order's database.** 168 to 262 orders with the gate against 735 to 765 without. That is the direct effect: 452, 510 and 539 of 700 buyers never reached Order's tables.
+- **The gate was open for the first seconds.** In every B run 86 to 143 requests (bots included) passed because the category had no counter yet. Order fills a missing counter from Inventory at the next tick of the reconciliation job (every 5 s, a setting), and the first ticks happen after the first orders, so for the first seconds of the 10 second ramp the gate does nothing. Those buyers got orders. I did not measure how many seconds passed from the first order to the fill, or how many tickets were left at that moment.
+- **Redis calls that failed or timed out.** 47 times in B1, 0 in B2, 24 in B3 (the buyer passed, the gate failed open). B1 was a run that also had the gateway's rate limit skipped 259 times. Why Redis was slow in those runs was not found.
+- **Order's connection pool.** Peak pending connections were 59, 126 and 14 with the gate and 99, 323 and 40 without. The ranges overlap, and B is lower in each of the three pairs; with one run per cell and a drift over the sitting, this is a direction, not a size.
+- **The gateway container.** A swapped in all three runs (3,719 to 5,075 pages) and the gateway hit its 512 MB limit 199, 92 and 401 times; B swapped 1,014, 828 and 0 pages with no limit hit. This is the same shape as the three-against-none of the waiting room runs, and as there, the mechanism was not tested (fewer requests in flight at the gateway is one reading, not checked; B3's 0 pages may be the gate or chance, three runs per arm cannot say).
+- **Buyers.** Their total time was shorter with the gate in each pair (arrival to final outcome p50 12.3, 6.9 and 5.6 s against 25.5, 21.0 and 19.1 s), mostly buyers being told sold out sooner (452 to 539 at the door). Buyers whose order was held were 63, 52 and 52 with the gate against 52, 53 and 53 without, so winners did not visibly lose. B3 lost 25 buyers' requests to 504s while the others lost none, and why was not found.
+- **Fairness.** Not shown, as in the waiting room runs: the first quarter of the buyers by arrival won 94.9% to 100% of the tickets with the gate and 94.8% to 100% without, because the tickets are gone in the first seconds of the ramp.
+- **Bots.** Bot orders in Order's database were 14, 30 and 27 with the gate against 37, 51 and 68 without. The gate answered bots with 409 quickly and they sent more requests (36, 190 and 291 against 38, 51 and 68), which fits the rate limit giving them 429s in B2 and B3 (111 and 211) and never in the A runs. That reading was not tested.
+- **Not measured.** A clean A run (all three swapped), so how much of the difference is the gateway container and how much is the gate; the cost of the gate's Redis calls on a buyer who passes; the length of time with no counter at the start; whether three runs per arm is enough.
+
 ## Old 512 MB default: stepped runs
 
 Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.
