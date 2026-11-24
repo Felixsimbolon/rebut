@@ -12,7 +12,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -26,8 +25,6 @@ public class RushDriver {
 
     /** A rush that is stuck for longer than this is cut off rather than left running forever. */
     private static final Duration LONGEST_RUSH = Duration.ofMinutes(30);
-
-    private static final Set<String> SETTLED = Set.of("CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED");
 
     private final DemoProperties props;
     private final Backend backend;
@@ -176,7 +173,7 @@ public class RushDriver {
         List<OrderRecord> unsettled = new ArrayList<>();
         for (OrderRecord order : gone) {
             String status = order.status();
-            if (SETTLED.contains(status)) {
+            if (OrderRecord.SETTLED.contains(status)) {
                 continue;
             }
             if (status.equals("EXPIRED")) {

@@ -24,7 +24,8 @@ public record DemoProperties(
         @DefaultValue("500ms") Duration streamInterval,
         @DefaultValue("20s") Duration botDuration,
         @DefaultValue Limits limits,
-        @DefaultValue Defaults defaults) {
+        @DefaultValue Defaults defaults,
+        @DefaultValue("4") int maxTicketsPerOrder) {
 
     /** Largest values a rush request may carry. */
     public record Limits(
