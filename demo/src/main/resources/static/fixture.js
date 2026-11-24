@@ -1,11 +1,50 @@
 // Development only: fake snapshots so the page can be checked without the stack. None of these numbers are real.
+// ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
+// first call of the Buy it yourself panel answer 429.
 const SIZES = [["north", "North stand", 105], ["east", "East stand", 75], ["south", "South stand", 75], ["west", "West stand", 45]];
 const RUSH_SECONDS = 20;
+// How long the pretend hold lasts and how long each pretend step of an order takes. Made up for the page.
+const HOLD_MS = 120000;
+const PENDING_MS = 1000;
+const LATENCY_MS = 250;
 
-function stands(progress, wave) {
+const params = new URLSearchParams(location.search);
+const orders = new Map();
+
+/** What the pretend gateway would say about an order now, from the time since it was placed or paid. */
+function statusOf(order, now) {
+  if (now - order.at < PENDING_MS) return "PENDING";
+  if (!order.paid) return now - order.at < PENDING_MS + HOLD_MS ? "HELD" : "EXPIRED";
+  const since = now - order.paid.at;
+  switch (order.paid.card) {
+    case "ok":
+      return since < 1000 ? "PAYING" : "CONFIRMED";
+    case "decline":
+      return since < 1000 ? "PAYING" : "PAYMENT_FAILED";
+    case "slow":
+      return since < 1500 ? "PAYING" : since < 6000 ? "PAYMENT_CHECKING" : "CONFIRMED";
+    default:
+      return since < 1500 ? "PAYING" : since < 5000 ? "PAYMENT_CHECKING" : since < 7000 ? "CONFIRMING" : "CONFIRMED";
+  }
+}
+
+function visitorTickets(id, now) {
+  let sold = 0;
+  let held = 0;
+  for (const order of orders.values()) {
+    if (order.categoryId !== id) continue;
+    const status = statusOf(order, now);
+    if (status === "CONFIRMED") sold += order.quantity;
+    else if (["HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING"].includes(status)) held += order.quantity;
+  }
+  return { sold, held };
+}
+
+function stands(progress, wave, now) {
   return SIZES.map(([id, name, total], i) => {
-    const sold = Math.round(total * 0.88 * progress * (1 - i * 0.04));
-    const held = Math.min(total - sold, Math.round(total * 0.14 * wave));
+    const mine = visitorTickets(id, now);
+    const sold = Math.min(total - mine.held, Math.round(total * 0.88 * progress * (1 - i * 0.04)) + mine.sold);
+    const held = Math.min(total - sold, Math.round(total * 0.14 * wave) + mine.held);
     return { id, name, total, available: total - sold - held, held, sold };
   });
 }
@@ -13,17 +52,39 @@ function stands(progress, wave) {
 function snapshot(now, started) {
   const seconds = (now - started) / 1000;
   const progress = Math.min(1, seconds / RUSH_SECONDS);
-  const data = stands(progress * progress * (3 - 2 * progress), progress < 1 ? Math.sin(Math.PI * progress) : 0.2);
+  const data = stands(progress * progress * (3 - 2 * progress), progress < 1 ? Math.sin(Math.PI * progress) : 0.2, now);
   const confirmed = data.reduce((n, d) => n + d.sold, 0);
+  const visitorStatuses = {};
+  let visitorConfirmed = 0;
+  for (const order of orders.values()) {
+    const status = statusOf(order, now);
+    visitorStatuses[status] = (visitorStatuses[status] || 0) + 1;
+    if (status === "CONFIRMED") visitorConfirmed += order.quantity;
+  }
+  if (params.has("idle")) {
+    return {
+      at: now,
+      rush: { state: "idle", id: null, eventId: null, buyers: 0, tickets: 0, bots: 0, waitingRoom: false, admitRate: 0, startedAt: 0, endedAt: null },
+      inventory: { status: "none", data: null, reason: null },
+      buyers: { phases: {}, total: 0 },
+      orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: 0, tracked: 0, visitor: { byStatus: {}, confirmedTickets: 0, tracked: 0 } },
+      room: { status: "none", data: null, reason: null },
+      gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
+      services: { status: "ok", data: [], reason: null },
+      events: [],
+      promises: [],
+    };
+  }
   return {
     at: now,
-    rush: { state: "running", id: "fixture", eventId: "fixture", buyers: 200, tickets: 300, bots: 5, waitingRoom: false,
+    rush: { state: "running", id: "fixture", eventId: "fixture", buyers: 200, tickets: 300, bots: 5, waitingRoom: !params.has("noroom"),
       admitRate: 20, startedAt: started, endedAt: null },
     inventory: { status: "ok", data, reason: null },
     buyers: { phases: {}, total: 0 },
-    orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: confirmed, tracked: 0 },
+    orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: confirmed - visitorConfirmed, tracked: 0,
+      visitor: { byStatus: visitorStatuses, confirmedTickets: visitorConfirmed, tracked: orders.size } },
     room: { status: "none", data: null, reason: null },
-    gateway: { buyerOrders: null, botOrders: null, metrics: { status: "none", data: null, reason: null } },
+    gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
     services: { status: "ok", data: [], reason: null },
     events: [],
     promises: [],
@@ -32,9 +93,65 @@ function snapshot(now, started) {
 
 /** ?fixture starts at 0 s; ?fixture&t=10 starts the rush as if it began 10 s ago. */
 export function start(render) {
-  const offset = Number(new URLSearchParams(location.search).get("t")) || 0;
+  const offset = Number(params.get("t")) || 0;
   const started = Date.now() - offset * 1000;
   const tick = () => render(snapshot(Date.now(), started));
   tick();
   setInterval(tick, 500);
+}
+
+/** The Buy it yourself calls, answered by the page itself after a short pause, like the demo service would. */
+export function buyApi() {
+  let limitNext = params.has("limit");
+  let place = null;
+  const reply = (status, body, retryAfter = null) =>
+    new Promise((resolve) => setTimeout(() => resolve({ status, body, retryAfter }), LATENCY_MS));
+  const limited = () => reply(429, { detail: "Too many requests, retry later" }, 3);
+  const id = () => (crypto.randomUUID ? crypto.randomUUID() : "00000000-0000-4000-8000-" + Date.now().toString(16).padStart(12, "0").slice(-12));
+
+  function view(order) {
+    const now = Date.now();
+    const status = statusOf(order, now);
+    return {
+      orderId: order.id, status, categoryId: order.categoryId, quantity: order.quantity,
+      holdExpiresAt: new Date(order.at + PENDING_MS + HOLD_MS).toISOString(), failureReason: null, amount: null, serverTime: now,
+    };
+  }
+
+  return {
+    join() {
+      if (limitNext) {
+        limitNext = false;
+        return limited();
+      }
+      if (params.has("noroom")) return reply(200, { status: "CLOSED" });
+      place = 3;
+      return reply(200, { status: "WAITING", position: place, estimatedWaitSeconds: 2, pollAfterSeconds: 1 });
+    },
+    me() {
+      if (place === null) return reply(200, { status: "NOT_IN_QUEUE" });
+      place -= 1;
+      if (place > 0) return reply(200, { status: "WAITING", position: place, estimatedWaitSeconds: 1, pollAfterSeconds: 1 });
+      return reply(200, { status: "ADMITTED", admissionToken: "fixture-token" });
+    },
+    order(body) {
+      const known = [...orders.values()].find((o) => o.key === body.idempotencyKey);
+      if (known) return reply(202, { orderId: known.id, status: statusOf(known, Date.now()) });
+      const order = { id: id(), key: body.idempotencyKey, categoryId: body.categoryId, quantity: body.quantity, at: Date.now(), paid: null };
+      orders.set(order.id, order);
+      return reply(202, { orderId: order.id, status: "PENDING" });
+    },
+    get(orderId) {
+      const order = orders.get(orderId);
+      return order ? reply(200, view(order)) : reply(404, { detail: "Order not found" });
+    },
+    pay(orderId, card) {
+      const order = orders.get(orderId);
+      if (!order) return reply(404, { detail: "Order not found" });
+      if (order.paid) return reply(409, { detail: "This order is already paid or being paid." });
+      if (statusOf(order, Date.now()) !== "HELD") return reply(409, { detail: "This order cannot be paid now." });
+      order.paid = { card, at: Date.now() };
+      return reply(202, { orderId, status: "PAYING" });
+    },
+  };
 }
