@@ -23,6 +23,8 @@ The system is meant to keep three promises, each checked by tests (what has run 
 
 **Used in load runs on 2026-11-23, with no clean result for the room:** Pattern B (a Redis counter in front of the order row: six A and B runs and two kill runs, one of the six clean), and the two waiting room fixes made after the first room runs (a buyer told sold out leaves the queue; the room has its own Redis timeout) together with the heap setting for Order and the gateway (two finished room-off runs and one finished room-on run, none clean; in the room run the gateway issued 260 admission tokens and buyers read 260, against 400, 385 and 414 issued in the first room runs; the next room run never got an answer from the gateway, cause not found). **Not used in a load run:** tracing. Details are in each section.
 
+**Built and unit-tested, not yet run against the real stack:** the Buy it yourself panel on the demo page and the confirmation email through Mailpit (see [Live demo](#live-demo) and [Telling the buyer](#telling-the-buyer)). Their tests run without Docker or are written but have not run; the checks that are left are for the final round.
+
 **Not measured:**
 
 - Pattern A against Pattern B on a clean A run: all three A runs swapped, so how much of B's advantage is the gate and how much the gateway container is not known. See [Pattern B](#pattern-b-a-redis-counter-in-front).
@@ -38,7 +40,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 - [What is proven and what is not yet](#what-is-proven-and-what-is-not-yet)
 - [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
-- [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [paying](#paying)
+- [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [paying](#paying), [telling the buyer](#telling-the-buyer)
 - [In front of the services](#in-front-of-the-services): [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [Pattern B](#pattern-b-a-redis-counter-in-front)
 - [Observability](#observability): [metrics](#metrics-and-dashboards), [tracing](#tracing)
 - [Tests](#tests)
@@ -129,8 +131,9 @@ The first build downloads every Maven dependency and takes several minutes. Late
 | Postgres | 5432 | |
 | Kafka | 9092 | |
 | RabbitMQ | 5672, management UI on 15672 | |
+| Mailpit | the inbox at http://localhost:8025, on this computer only | the container's own check |
 
-The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
+Mailpit catches the confirmation emails that Notification sends and shows them in a web inbox at http://localhost:8025; its SMTP port stays inside the network and nothing is delivered outside it. The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
 
 Once it is up, create an event and its categories as shown in [Inventory](#inventory), then place an order as shown in [Placing an order](#placing-an-order). A waiting room is opened as shown in [Waiting room](#waiting-room).
 
@@ -235,7 +238,7 @@ curl localhost:8080/orders/<orderId> -H 'X-Buyer-Id: alice'
 # {"orderId":"...","status":"HELD","holdExpiresAt":"...", ...}
 ```
 
-The first answer comes at once and the buyer's app asks again until the order is settled. Order statuses so far: `PENDING`, `HELD`, `SOLD_OUT`, `FAILED` (unknown category), `EXPIRED`. Sending the same `Idempotency-Key` again with the same body returns the same order; with a different body it is refused with 422.
+The body may also carry an optional `"email"`: where the confirmation email goes (see [Telling the buyer](#telling-the-buyer)). The first answer comes at once and the buyer's app asks again until the order is settled. Order statuses so far: `PENDING`, `HELD`, `SOLD_OUT`, `FAILED` (unknown category), `EXPIRED`. Sending the same `Idempotency-Key` again with the same body returns the same order; with a different body it is refused with 422.
 
 ```
 buyer ──POST /orders──▶ Order ──HoldTickets──▶ inventory.commands ──▶ Inventory
@@ -304,7 +307,7 @@ The fake bank decides the outcome from the payment method, like test cards at a 
 | `PAYMENT_FAILED` | Declined or bank unavailable. No money moved and the tickets were released. |
 | `REFUND_PENDING`, `REFUNDED` | Money was taken but the tickets could not be given. |
 
-When an order reaches `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`, Order adds a notification job to its outbox in the same transaction, and Notification logs one line per order and outcome even if the job arrives twice.
+When an order reaches `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`, Order adds a notification job to its outbox in the same transaction, and Notification logs one line per order and outcome even if the job arrives twice. If the order was placed with an email address, Notification also sends one email; see [Telling the buyer](#telling-the-buyer).
 
 #### How a buyer is never charged without tickets or a refund
 
@@ -321,6 +324,29 @@ When an order reaches `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`, Or
 **The bank call is protected.** 2 second timeout, two retries with the same key, and a circuit breaker. Only a call the breaker refused before anything was sent counts as "no money moved".
 
 Known limit: a charge request delayed in the network could, in theory, reach a real bank after the bank answered "never received" to a lookup. Real providers handle this with a validity window on the idempotency key; the fake bank on the same host does not reproduce it.
+
+### Telling the buyer
+
+**What is sent.** One email for each of the four outcomes Notification already records (`CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED`, `EXPIRED`), as plain text. It gives the order id, the category's name, the number of tickets, the final status and what that status means in words, and says that this is a demo with a fake bank and that the message went to a Mailpit inbox and nowhere else. An order that goes `EXPIRED` and is then refunded gets two emails, one for each outcome, as it gets two notification rows.
+
+**Where it goes.** Notification speaks SMTP to Mailpit (`SPRING_MAIL_HOST=mailpit`, port 1025 inside the compose network). Mailpit keeps what it receives and shows it at http://localhost:8025, published on this computer only. Any address works, because Mailpit accepts all of them; nothing leaves the compose network, and sending to real addresses would need a real mail server and is not set up.
+
+**How the address travels.** `POST /orders` takes an optional `email`. Order only checks its shape (something before and after an `@`, a dot in the domain, no spaces, at most 254 characters) and answers 400 otherwise, because only a mail server can say whether an address exists. It is stored on the order row (`email`, Order migration V6) and copied into the notification job together with the category id and the quantity, so Notification needs no access to Order's database. `GET /orders/{id}` never returns it. A retry with the same `Idempotency-Key` and another address keeps the first one. Simulated buyers and bots send none, and a job without an address only gets the log line, as before.
+
+**Where the address stays.** In the order row, in the outbox row and in the job on the queue; a job that ends in the dead letter queue keeps it there. Nothing deletes it after the notification, which is acceptable for a demo with a local inbox and would not be for a real system. Logs never show it: the line that says a notification was sent shows the first letter and the domain (`v***@example.com`), and an error from the mail library is rewritten without the address and without its original exception, because that library quotes the address in its messages.
+
+**The category's name.** The job carries only the category's id, so Notification asks Inventory for the name through the same internal path Order uses for stock (`GET /admin/categories/{id}/available`, which now also returns `name`). If that call fails the email shows the category id instead; a missing name never fails the job. `notification.inventory-url` and `notification.inventory-timeout` are settings.
+
+**Once per outcome, even when RabbitMQ delivers twice.** The guard is the same as before: a row in `notifications` with the primary key (order, kind). The email is sent after that row is inserted and before the transaction commits, so the transaction decides whether the email happens:
+
+- A second delivery of the same job, or a second job for the same order and kind, finds the row and sends nothing. Two deliveries at once cannot both send, because the second insert waits for the first one's commit.
+- If the SMTP send fails, the insert rolls back, the job is retried by the listener's retry settings (`spring.rabbitmq.listener.simple.retry` in `notification-service/src/main/resources/application.yml`, placeholder values like the rest of that block) and, once they run out, goes to the dead letter queue. Nothing is recorded as sent, so no email is lost to a failure that was seen.
+- If the email goes out and the process dies, or the commit fails, before the row is committed, the job is delivered again, finds no row and sends a second email. So the trade-off is stated plainly: **at most a duplicate email, never a missing one**, and only after a crash in that short window. Recording first and sending after would turn the same crash into a missing email, so it was not done that way.
+- The SMTP connection and read timeouts are settings (`spring.mail.properties`), not measurements. Without them a mail server that never answers would hold the job and a database connection open for good.
+
+**Mailpit down does not touch the three promises.** Notification is at the end of the line: Order puts the job on RabbitMQ whether or not Mailpit works, and no order, hold or payment waits for a notification. With Mailpit down, emails fail, retry and end in the dead letter queue (`notification_email_failed_total` counts the failed sends), and the log-only notifications of simulated buyers go on as before. Notification's own health does not include the mail server, so it stays UP, and its start does not wait for Mailpit to be healthy.
+
+**What was run.** Unit tests without Docker: the text for each kind, the sender with a mocked mail sender, the address mask, the job's JSON (including a job from before the new fields), the once-per-outcome rules with a stand-in table and transaction (a failed send, a duplicate, and a send followed by a failed commit), the category lookup against a local test server, the mail settings of `application.yml` turning into a sender, and in Order the optional field and its checks. Tests that need Docker were added or changed and have **not been run**: Order's `NotificationJobTests` (the address in the outbox row, a replay with another address) and Inventory's `AvailableTests` (the name in the reply). Nothing has been run against a real Mailpit yet.
 
 ## In front of the services
 
@@ -465,6 +491,8 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gat
 | `gateway_waitingroom_queue_length{event}` | gateway | Buyers waiting in an open room, as this instance's admitter last saw it. |
 | `notification_sent_total{kind}` | notification | Notifications sent, once per order and kind. |
 | `notification_duplicate_total{kind}` | notification | Jobs skipped because that order and kind was already notified. |
+| `notification_email_sent_total{kind}` | notification | Emails the SMTP server took. Can exceed `notification_sent_total` after a crash between the send and the commit, see [Telling the buyer](#telling-the-buyer). |
+| `notification_email_failed_total{kind}` | notification | Emails the SMTP server did not take; the job is retried. |
 
 ### Tracing
 
@@ -615,7 +643,7 @@ What the page shows:
 | Panel | What it shows |
 | --- | --- |
 | Rush | Buyers, tickets, bots, waiting room on or off and its admit rate, Start and Stop. One rush at a time. Each rush creates a new event with four stands and splits the tickets between them. The form refuses sizes over the limits in `demo/src/main/resources/application.yml` (`demo.limits`), which are settings that keep a click from swamping the machine. |
-| Buy it yourself | A visitor buys tickets like in a normal ticket app, next to the simulated buyers and bots: pick a stand and a quantity (up to `demo.max-tickets-per-order`, which must match `order.max-tickets-per-order`), join the waiting room if the event has one and watch the place and the estimated wait, order with the admission token and a fresh idempotency key, count down the hold, pay with a test card (`tok_ok`, `tok_decline`, `tok_slow` or `tok_no_reply`, each explained on the page, no real money moves) and follow the order to its final status with a plain explanation. A 429 is shown with its `Retry-After`. The page talks only to the demo service (`/api/buy/...`), which sends each browser tab's calls to the gateway under its own buyer id (`you-` plus an id kept in `sessionStorage`). The pay button is disabled while a payment is being sent, and the demo refuses a second pay for the same order before it reaches the gateway (Order also never charges an order twice). It needs an event, so it says to start a rush first when there is none; a finished rush's event still sells what is left. |
+| Buy it yourself | A visitor buys tickets like in a normal ticket app, next to the simulated buyers and bots: pick a stand and a quantity (up to `demo.max-tickets-per-order`, which must match `order.max-tickets-per-order`), join the waiting room if the event has one and watch the place and the estimated wait, order with the admission token and a fresh idempotency key, count down the hold, pay with a test card (`tok_ok`, `tok_decline`, `tok_slow` or `tok_no_reply`, each explained on the page, no real money moves) and follow the order to its final status with a plain explanation. An optional email field says the confirmation goes to the Mailpit inbox at http://localhost:8025 and nowhere else; the page checks its shape before the visitor joins the queue. A 429 is shown with its `Retry-After`. The page talks only to the demo service (`/api/buy/...`), which sends each browser tab's calls to the gateway under its own buyer id (`you-` plus an id kept in `sessionStorage`). The pay button is disabled while a payment is being sent, and the demo refuses a second pay for the same order before it reaches the gateway (Order also never charges an order twice). It needs an event, so it says to start a rush first when there is none; a finished rush's event still sells what is left. |
 | Tickets, Stands tab | One tile per ticket, per stand, read from Inventory's own database through `GET /admin/events/{eventId}/summary` (not the cache the gateway serves). Available is an outline, held is dashed with a fill, sold is solid, so colour is not the only cue. The Stands tab stays as the view for browsers without WebGL. |
 | Tickets, Stadium tab | The same counts drawn as a concert venue: a stage at one end and one curved stand per category, with one seat for each ticket. The first seats of a stand are the sold ones, then the held ones, then the available ones, so the seats show counts and not which buyer has which seat. Held and sold differ in brightness as well as colour. Click a stand, or use the list under the view, to see the stage from that stand; Back to overview returns. Dragging turns the overview. Without WebGL it says so and points to the Stands tab, and it draws nothing while its tab is hidden. |
 | The three promises | Each promise with the rule it checks, and PASS, FAIL or PENDING. 1: for every stand, sold + held is at most the total and available + held + sold equals the total, and the tickets the page saw confirmed never exceed the tickets created. 2: after the rush ends, held tickets reach 0 within the hold time plus a margin (`demo.hold-duration` and `demo.hold-margin`). 3: every bank charge for the rush's orders matches its order (the rule of `e2e-tests`' `Consistency`, read from outside). A breach of 1 or 3 is remembered. |
@@ -627,7 +655,7 @@ What the page shows:
 
 The Stadium tab uses Three.js 0.187.0, copied into `demo/src/main/resources/static/vendor/three/0.187.0/` with its licence and loaded through an import map, so the page needs no CDN and no build step. The page loads it only when the Stadium tab is first opened. Opening the page with `?fixture` feeds it canned snapshots from `fixture.js` instead of the stream, to work on the page without the stack; the numbers in it are not real.
 
-**Buy it yourself: built and unit-tested, not yet run against the real stack.** The visitor's orders are real orders in the rush's event, so the three promises check them like any other. They are counted apart from the simulated buyers and bots (orders by status, confirmed tickets, and a "You" row in the Gateway panel), so the buyers' numbers stay about the buyers. A visitor order placed after the rush has ended starts the hold clock of promise 2 from that order, because its tickets are held for a full hold time from then. The visitor's tickets are drawn in a teal, round tile in the Stands tab and in a teal seat in the Stadium tab, as the last of the sold or held ones of the stand, because Inventory does not pick seats. With `?fixture` the panel simulates the queue, the order and the payment in `fixture.js` and says on the page that the data is simulated and no backend is running. The demo module has no browser tests: the proxy, the visitor order tracking and the promise interaction have unit tests, and the page was only clicked through in `?fixture` mode in headless Chrome.
+**Buy it yourself: built and unit-tested, not yet run against the real stack.** The visitor's orders are real orders in the rush's event, so the three promises check them like any other. They are counted apart from the simulated buyers and bots (orders by status, confirmed tickets, and a "You" row in the Gateway panel), so the buyers' numbers stay about the buyers. A visitor order placed after the rush has ended starts the hold clock of promise 2 from that order, because its tickets are held for a full hold time from then. The visitor's tickets are drawn in a teal, round tile in the Stands tab and in a teal seat in the Stadium tab, as the last of the sold or held ones of the stand, because Inventory does not pick seats. With `?fixture` the panel simulates the queue, the order and the payment in `fixture.js`; the page-level notice says the data is simulated and no backend is running, and the email field is disabled with a note that no email is sent there. The page follows an order until its final status; for a paid order that is `EXPIRED` it keeps checking for the refund up to the demo service's own limit (the hold time, the margin and two minutes, sent to the page as `followSeconds` in `/api/config`), then says plainly that it stopped following and what the order was at that point. The demo module has no browser tests: the proxy, the visitor order tracking and the promise interaction have unit tests, and the page was only clicked through in `?fixture` mode in headless Chrome.
 
 A source that does not answer, such as a service you just killed, shows as unavailable in its own panel; the rest of the page keeps going. The demo calls the gateway (port 8080, and the management port 9081 for the room and metrics), Inventory's admin API, the fake bank's `/admin/charges` and each service's `/actuator/prometheus`, all on the compose network, and never reads a database. Nothing needs the observability profile. The buyers follow the load test's simulation: join the queue if there is a room, order with the token, wait for held or sold out, pay with a mix of `tok_ok`, `tok_decline`, `tok_slow` and `tok_no_reply`, and bots post orders without a token for 20 seconds.
 
@@ -646,7 +674,7 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 | `inventory-service` | Ticket counts per category, holds, and the sweeper. |
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
-| `notification-service` | Takes notification jobs from RabbitMQ and records and logs each order outcome once. |
+| `notification-service` | Takes notification jobs from RabbitMQ, records each order outcome once, logs it and, when the order has an address, sends the confirmation email to Mailpit. |
 | `e2e-tests` | Tests against the running compose stack through the gateway, including killing services and Redis. Run with `-Pe2e`. |
 | `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
