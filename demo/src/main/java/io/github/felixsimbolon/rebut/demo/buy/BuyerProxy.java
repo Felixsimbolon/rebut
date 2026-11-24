@@ -11,6 +11,7 @@ import io.github.felixsimbolon.rebut.demo.rush.RushRun;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -35,7 +36,8 @@ public class BuyerProxy {
     public record Proxied(int status, String body, Long retryAfter) {
     }
 
-    public record Place(UUID categoryId, Integer quantity, String admissionToken, String idempotencyKey) {
+    /** {@code email} is optional: where the confirmation mail goes. It is sent to Order and kept nowhere in the demo. */
+    public record Place(UUID categoryId, Integer quantity, String admissionToken, String idempotencyKey, String email) {
     }
 
     /** The panel's card names and the fake bank token each one stands for. */
@@ -44,6 +46,9 @@ public class BuyerProxy {
 
     private static final Pattern VISITOR_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
     private static final int MAX_KEY_LENGTH = 128;
+    /** The same loose shape and length limit as Order's, so a bad address is refused before the visitor waits in the queue. */
+    private static final Pattern EMAIL_SHAPE = Pattern.compile("[^@\\s]+@[^@\\s]+\\.[^@\\s]+");
+    private static final int MAX_EMAIL_LENGTH = 254;
     private static final Duration FOLLOW_EVERY = Duration.ofSeconds(1);
 
     private final DemoProperties props;
@@ -95,6 +100,7 @@ public class BuyerProxy {
         if (key == null || key.isBlank() || key.length() > MAX_KEY_LENGTH) {
             throw new IllegalArgumentException("The idempotency key is required and at most " + MAX_KEY_LENGTH + " characters");
         }
+        String email = email(place.email());
         if (place.categoryId() == null || run.categories.stream().noneMatch(c -> c.id().equals(place.categoryId()))) {
             throw new IllegalStateException("That stand is not in the current event. Pick one again.");
         }
@@ -103,7 +109,13 @@ public class BuyerProxy {
         if (place.admissionToken() != null && !place.admissionToken().isBlank()) {
             headers.put("X-Admission-Token", place.admissionToken());
         }
-        String body = json.writeValueAsString(Map.of("categoryId", place.categoryId(), "quantity", quantity));
+        Map<String, Object> order = new LinkedHashMap<>();
+        order.put("categoryId", place.categoryId());
+        order.put("quantity", quantity);
+        if (email != null) {
+            order.put("email", email);
+        }
+        String body = json.writeValueAsString(order);
         Reply reply = http.post(props.gatewayUrl() + "/orders", body, headers);
         run.visitorOrders.record(reply.status());
         if (reply.status() == 202) {
@@ -153,6 +165,18 @@ public class BuyerProxy {
         }
     }
 
+    /** Empty means none. The message never repeats the address, because a refusal can end up in a log. */
+    private static String email(String given) {
+        if (given == null || given.isBlank()) {
+            return null;
+        }
+        String address = given.strip();
+        if (address.length() > MAX_EMAIL_LENGTH || !EMAIL_SHAPE.matcher(address).matches()) {
+            throw new IllegalArgumentException("That does not look like an email address. Use name@example.com or leave it empty.");
+        }
+        return address;
+    }
+
     private RushRun currentRun() {
         RushRun run = driver.current();
         if (run == null) {
@@ -183,7 +207,7 @@ public class BuyerProxy {
 
     /** The only writer of a visitor order's status, so the promises see it settle even when the page was closed. */
     private void follow(OrderRecord order) {
-        Duration longest = props.holdDuration().plus(props.holdMargin()).plus(Duration.ofMinutes(2));
+        Duration longest = props.followLimit();
         Thread.ofVirtual().name("visitor-" + order.id.toString().substring(0, 8)).start(() -> {
             long giveUp = System.nanoTime() + longest.toNanos();
             try {

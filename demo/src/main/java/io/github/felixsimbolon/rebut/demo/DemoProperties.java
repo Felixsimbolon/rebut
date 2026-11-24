@@ -27,6 +27,11 @@ public record DemoProperties(
         @DefaultValue Defaults defaults,
         @DefaultValue("4") int maxTicketsPerOrder) {
 
+    /** How long a visitor order is followed after it is placed: the hold, the margin, and time for a refund. */
+    public Duration followLimit() {
+        return holdDuration.plus(holdMargin).plus(Duration.ofMinutes(2));
+    }
+
     /** Largest values a rush request may carry. */
     public record Limits(
             @DefaultValue("500") int buyers,

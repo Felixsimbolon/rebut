@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.demo.web;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -11,6 +12,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
+import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import java.io.IOException;
 import java.util.UUID;
@@ -36,6 +38,27 @@ class BuyControllerTests {
                 .andExpect(status().isTooManyRequests())
                 .andExpect(header().string("Retry-After", "3"))
                 .andExpect(content().json("{\"detail\":\"Too many requests, retry later\"}"));
+    }
+
+    @Test
+    void theEmailFieldOfTheOrderBodyReachesTheProxy() throws Exception {
+        when(proxy.place(eq(VISITOR), any())).thenReturn(new Proxied(202, "{}", null));
+        UUID category = UUID.randomUUID();
+
+        mvc.perform(post("/api/buy/orders").header("X-Visitor-Id", VISITOR).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + category + "\",\"quantity\":1,\"idempotencyKey\":\"k\",\"email\":\"visitor@example.com\"}"))
+                .andExpect(status().isAccepted());
+
+        verify(proxy).place(VISITOR, new Place(category, 1, null, "k", "visitor@example.com"));
+    }
+
+    @Test
+    void aRefusedAddressIsA400WithTheProxysMessage() throws Exception {
+        when(proxy.place(eq(VISITOR), any())).thenThrow(new IllegalArgumentException("That does not look like an email address."));
+
+        mvc.perform(post("/api/buy/orders").header("X-Visitor-Id", VISITOR).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + UUID.randomUUID() + "\",\"quantity\":1,\"idempotencyKey\":\"k\",\"email\":\"nope\"}"))
+                .andExpect(status().isBadRequest());
     }
 
     @Test

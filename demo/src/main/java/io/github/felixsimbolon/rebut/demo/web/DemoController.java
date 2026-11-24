@@ -42,7 +42,7 @@ class DemoController {
     @GetMapping("/api/config")
     Map<String, Object> config() {
         return Map.of("defaults", props.defaults(), "limits", props.limits(), "services", Containers.ALLOWED,
-                "maxTicketsPerOrder", props.maxTicketsPerOrder());
+                "maxTicketsPerOrder", props.maxTicketsPerOrder(), "followSeconds", props.followLimit().toSeconds());
     }
 
     @PostMapping("/api/rush")

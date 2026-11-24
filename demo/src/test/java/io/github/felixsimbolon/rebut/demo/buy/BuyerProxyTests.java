@@ -67,7 +67,7 @@ class BuyerProxyTests {
     }
 
     private static Place place(int quantity, String token) {
-        return new Place(NORTH, quantity, token, "key-1");
+        return new Place(NORTH, quantity, token, "key-1", null);
     }
 
     private static String accepted() {
@@ -130,6 +130,49 @@ class BuyerProxyTests {
         assertThat(run.visitorOrders.view().accepted()).isEqualTo(1);
     }
 
+    private Place withEmail(String email) {
+        return new Place(NORTH, 1, null, "key-1", email);
+    }
+
+    private String orderBodyFor(String email) throws Exception {
+        when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
+        when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"PENDING\"}"));
+        proxy.place(VISITOR, withEmail(email));
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(GATEWAY + "/orders"), body.capture(), anyMap());
+        return body.getValue();
+    }
+
+    @Test
+    void anAddressGoesToOrderInTheBodyAndIsTrimmed() throws Exception {
+        String body = orderBodyFor("  visitor@example.com ");
+
+        assertThat(json.readTree(body).path("email").asString()).isEqualTo("visitor@example.com");
+        assertThat(json.readTree(body).path("quantity").asInt()).isEqualTo(1);
+    }
+
+    @Test
+    void noAddressLeavesTheFieldOut() throws Exception {
+        assertThat(json.readTree(orderBodyFor(null)).has("email")).isFalse();
+    }
+
+    @Test
+    void aBlankAddressIsTheSameAsNone() throws Exception {
+        assertThat(json.readTree(orderBodyFor("   ")).has("email")).isFalse();
+    }
+
+    @Test
+    void anAddressThatDoesNotLookLikeOneIsRefusedBeforeTheGatewayAndTheMessageDoesNotRepeatIt() throws Exception {
+        for (String bad : new String[] {"visitor", "visitor@", "visitor@example", "a b@example.com", "a@b@example.com",
+                "x".repeat(250) + "@b.co"}) {
+            assertThatThrownBy(() -> proxy.place(VISITOR, withEmail(bad)))
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining("does not look like an email address")
+                    .hasMessageNotContaining(bad);
+        }
+        verify(http, never()).post(contains("/orders"), anyString(), anyMap());
+    }
+
     @Test
     void anOrderWithoutATokenLeavesTheTokenHeaderOut() throws Exception {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
@@ -172,12 +215,12 @@ class BuyerProxyTests {
     void badOrdersAreRefusedBeforeTheGatewayIsAsked() throws Exception {
         assertThatThrownBy(() -> proxy.place(VISITOR, place(0, null))).hasMessageContaining("between 1 and 4");
         assertThatThrownBy(() -> proxy.place(VISITOR, place(5, null))).hasMessageContaining("between 1 and 4");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, null, null, "k"))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, " "))).hasMessageContaining("idempotency");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, "k".repeat(129)))).hasMessageContaining("idempotency");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(UUID.randomUUID(), 1, null, "k")))
+        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, null, null, "k", null))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, " ", null))).hasMessageContaining("idempotency");
+        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, "k".repeat(129), null))).hasMessageContaining("idempotency");
+        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(UUID.randomUUID(), 1, null, "k", null)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("current event");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(null, 1, null, "k"))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(null, 1, null, "k", null))).isInstanceOf(IllegalStateException.class);
         verify(http, never()).post(contains("/orders"), anyString(), anyMap());
     }
 
