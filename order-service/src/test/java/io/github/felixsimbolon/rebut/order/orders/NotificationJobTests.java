@@ -29,6 +29,7 @@ import org.springframework.amqp.rabbit.core.RabbitTemplate;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 /** Every order that ends in a status the buyer hears about queues one job in the same transaction, and only once. */
 class NotificationJobTests extends KafkaTestBase {
@@ -142,6 +143,30 @@ class NotificationJobTests extends KafkaTestBase {
     }
 
     @Test
+    void theAddressTravelsWithTheJobAndAReplayWithAnotherOneKeepsTheFirst() {
+        String key = "key-" + UUID.randomUUID();
+        UUID order = orderIdOf(postWithEmail("alice", key, "first@example.com"));
+        assertThat(orderIdOf(postWithEmail("alice", key, "second@example.com"))).isEqualTo(order);
+
+        publish(new HoldExpired(UUID.randomUUID(), order));
+        awaitStatus(order, OrderStatus.EXPIRED);
+
+        assertThat(payloadField(order, "email")).isEqualTo("first@example.com");
+        assertThat(payloadField(order, "categoryId")).isEqualTo(CATEGORY.toString());
+        assertThat(payloadField(order, "quantity")).isEqualTo("2");
+    }
+
+    @Test
+    void anOrderPlacedWithoutAnAddressQueuesAJobWithNone() {
+        UUID order = place("alice", "key-" + UUID.randomUUID(), 2);
+
+        publish(new HoldExpired(UUID.randomUUID(), order));
+        awaitStatus(order, OrderStatus.EXPIRED);
+
+        assertThat(payloadField(order, "email")).isNull();
+    }
+
+    @Test
     void statusesTheBuyerIsNotToldAboutQueueNothing() {
         UUID held = heldOrder();
         UUID soldOut = place("bob", "key-" + UUID.randomUUID(), 2);
@@ -169,6 +194,22 @@ class NotificationJobTests extends KafkaTestBase {
     private void awaitInboxRow(UUID messageId) {
         await().atMost(Duration.ofSeconds(30)).until(() -> jdbc.sql("SELECT count(*) FROM inbox WHERE message_id = :id")
                 .param("id", messageId).query(Long.class).single() == 1L);
+    }
+
+    private MvcTestResult postWithEmail(String buyer, String key, String email) {
+        return mvc.post().uri("/orders")
+                .header("X-Buyer-Id", buyer)
+                .header("Idempotency-Key", key)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + CATEGORY + "\",\"quantity\":2,\"email\":\"" + email + "\"}")
+                .exchange();
+    }
+
+    private String payloadField(UUID order, String field) {
+        return jdbc.sql("SELECT payload->>'" + field + "' FROM outbox WHERE destination = 'RABBIT' AND message_key = :key")
+                .param("key", order.toString())
+                .query(String.class)
+                .single();
     }
 
     private List<String> kinds(UUID order) {

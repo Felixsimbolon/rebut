@@ -35,7 +35,7 @@ class OutboxTraceparentTests {
     private final JdbcClient.StatementSpec statement = mock(JdbcClient.StatementSpec.class, RETURNS_SELF);
     private final Outbox outbox = new Outbox(jdbc, JsonMapper.builder().build(), tracing.traces);
     private final NotificationJob job = new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", Kind.CONFIRMED,
-            Instant.now());
+            Instant.now(), null, null, null);
 
     @BeforeEach
     void inATransaction() {

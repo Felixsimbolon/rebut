@@ -5,6 +5,8 @@ import io.github.felixsimbolon.rebut.order.stock.StockGate;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.time.Instant;
 import java.util.UUID;
@@ -23,7 +25,11 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 class OrderController {
 
-    record PlaceOrder(@NotNull UUID categoryId, int quantity) {
+    /** Only a loose shape check: the mail server is the judge of whether an address exists. */
+    static final String EMAIL_SHAPE = "[^@\\s]+@[^@\\s]+\\.[^@\\s]+";
+
+    /** {@code email} is optional. The confirmation mail goes there; without it the buyer only gets the log line. */
+    record PlaceOrder(@NotNull UUID categoryId, int quantity, @Size(max = 254) @Pattern(regexp = EMAIL_SHAPE) String email) {
     }
 
     record Accepted(UUID orderId, OrderStatus status) {
@@ -61,7 +67,8 @@ class OrderController {
         }
         Orders.Placed placed;
         try {
-            placed = orders.place(buyerId, idempotencyKey, request.categoryId(), request.quantity(), gate.tookStock());
+            placed = orders.place(buyerId, idempotencyKey, request.categoryId(), request.quantity(), gate.tookStock(),
+                    request.email());
         } catch (IdempotencyKeyReusedException e) {
             giveBackOwnTake(gate, request);
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());

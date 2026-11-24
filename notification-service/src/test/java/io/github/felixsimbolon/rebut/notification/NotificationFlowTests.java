@@ -91,8 +91,8 @@ class NotificationFlowTests {
         publish(first);
         await().atMost(Duration.ofSeconds(30)).until(() -> rows(first.orderId()) == 1);
 
-        publish(new NotificationJob(UUID.randomUUID(), first.orderId(), "alice", Kind.EXPIRED, Instant.now()));
-        publish(new NotificationJob(UUID.randomUUID(), first.orderId(), "alice", Kind.REFUNDED, Instant.now()));
+        publish(new NotificationJob(UUID.randomUUID(), first.orderId(), "alice", Kind.EXPIRED, Instant.now(), null, null, null));
+        publish(new NotificationJob(UUID.randomUUID(), first.orderId(), "alice", Kind.REFUNDED, Instant.now(), null, null, null));
 
         await().atMost(Duration.ofSeconds(30)).until(() -> rows(first.orderId()) == 2);
         assertThat(jdbc.sql("SELECT count(*) FROM notifications WHERE order_id = :id AND kind = 'EXPIRED'")
@@ -137,7 +137,7 @@ class NotificationFlowTests {
     }
 
     private NotificationJob job(Kind kind) {
-        return new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", kind, Instant.now());
+        return new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", kind, Instant.now(), null, null, null);
     }
 
     private void publish(NotificationJob job) {

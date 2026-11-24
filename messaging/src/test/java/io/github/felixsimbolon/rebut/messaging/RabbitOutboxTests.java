@@ -180,7 +180,7 @@ class RabbitOutboxTests {
     private UUID addJob(String queue, Kind kind) {
         UUID order = UUID.randomUUID();
         tx.executeWithoutResult(status -> outbox.addJob(queue,
-                new NotificationJob(UUID.randomUUID(), order, "alice", kind, Instant.now())));
+                new NotificationJob(UUID.randomUUID(), order, "alice", kind, Instant.now(), null, null, null)));
         return order;
     }
 

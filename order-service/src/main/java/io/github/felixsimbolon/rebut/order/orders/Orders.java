@@ -13,6 +13,7 @@ import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Types;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
@@ -49,7 +50,7 @@ public class Orders {
             OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED);
 
     /** What a status change returns about the row it changed. */
-    private record Changed(String buyerId, UUID categoryId, int quantity, boolean tookStock) {
+    private record Changed(String buyerId, UUID categoryId, int quantity, boolean tookStock, String email) {
     }
 
     /** @param created false when the buyer's Idempotency-Key had already created this order */
@@ -88,15 +89,18 @@ public class Orders {
      * {@code tookStock} records that the stock gate took the order's tickets from the counter, so they are added back
      * if the order ends without them.
      *
+     * {@code email} is kept only when this call creates the order; a retry with the same key and another address keeps the first.
+     *
      * @throws IdempotencyKeyReusedException if that earlier order was for something else
      */
-    public Placed place(String buyerId, String idempotencyKey, UUID categoryId, int quantity, boolean tookStock) {
+    public Placed place(String buyerId, String idempotencyKey, UUID categoryId, int quantity, boolean tookStock,
+            String email) {
         return tx.execute(status -> {
             OffsetDateTime now = utc(clock.instant());
             // A concurrent duplicate blocks on the unique index here, then falls through to the first one's row.
             Optional<UUID> created = jdbc.sql("""
-                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, took_stock, created_at, updated_at)
-                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :tookStock, :now, :now)
+                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, took_stock, email, created_at, updated_at)
+                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :tookStock, :email, :now, :now)
                             ON CONFLICT (buyer_id, idempotency_key) DO NOTHING
                             RETURNING id
                             """)
@@ -105,6 +109,7 @@ public class Orders {
                     .param("categoryId", categoryId)
                     .param("quantity", quantity)
                     .param("tookStock", tookStock)
+                    .param("email", email, Types.VARCHAR)
                     .param("now", now)
                     .query(UUID.class)
                     .optional();
@@ -198,7 +203,7 @@ public class Orders {
         Optional<Changed> failed = jdbc.sql("""
                         UPDATE orders SET status = 'FAILED', failure_reason = :reason, updated_at = :now
                         WHERE id = :id AND status = 'PENDING'
-                        RETURNING buyer_id, category_id, quantity, took_stock
+                        RETURNING buyer_id, category_id, quantity, took_stock, email
                         """)
                 .param("reason", reason)
                 .param("now", utc(clock.instant()))
@@ -222,7 +227,7 @@ public class Orders {
         Optional<Changed> row = jdbc.sql("""
                         UPDATE orders SET status = :to, updated_at = :now
                         WHERE id = :id AND status IN (:from)
-                        RETURNING buyer_id, category_id, quantity, took_stock
+                        RETURNING buyer_id, category_id, quantity, took_stock, email
                         """)
                 .param("to", to.name())
                 .param("now", utc(clock.instant()))
@@ -238,7 +243,8 @@ public class Orders {
         NotificationJob.Kind kind = NOTIFIED.get(to);
         if (kind != null) {
             outbox.addJob(Queues.NOTIFICATION_JOBS,
-                    new NotificationJob(UUID.randomUUID(), orderId, row.get().buyerId(), kind, clock.instant()));
+                    new NotificationJob(UUID.randomUUID(), orderId, row.get().buyerId(), kind, clock.instant(),
+                            row.get().categoryId(), row.get().quantity(), row.get().email()));
         }
         return true;
     }
@@ -289,7 +295,7 @@ public class Orders {
 
     private static Changed mapChanged(ResultSet rs, int row) throws SQLException {
         return new Changed(rs.getString("buyer_id"), rs.getObject("category_id", UUID.class), rs.getInt("quantity"),
-                rs.getBoolean("took_stock"));
+                rs.getBoolean("took_stock"), rs.getString("email"));
     }
 
     private static Order mapOrder(ResultSet rs, int row) throws SQLException {
