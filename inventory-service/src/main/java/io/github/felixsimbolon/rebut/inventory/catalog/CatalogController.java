@@ -28,7 +28,7 @@ class CatalogController {
     record CreateCategory(@NotBlank String name, @Positive int total, @Positive long price) {
     }
 
-    record Available(UUID categoryId, int available) {
+    record Available(UUID categoryId, int available, String name) {
     }
 
     private final CatalogRepository catalog;
@@ -70,11 +70,11 @@ class CatalogController {
         return catalog.summaryOf(eventId);
     }
 
-    /** For Order's stock counter. Straight from the database, and under /admin, which the gateway does not route. */
+    /** For Order's stock counter and Notification's mail text. Straight from the database, and under /admin, which the gateway does not route. */
     @GetMapping("/admin/categories/{categoryId}/available")
     Available available(@PathVariable UUID categoryId) {
         return catalog.category(categoryId)
-                .map(category -> new Available(category.id(), category.available()))
+                .map(category -> new Available(category.id(), category.available(), category.name()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category " + categoryId + " not found"));
     }
 
