@@ -70,6 +70,7 @@ h2 { font-size: 1.125rem; margin-bottom: 0.75rem; }
 h3 { font-size: 0.9375rem; margin: 0 0 0.5rem; color: var(--muted); font-weight: 600; }
 p { margin: 0 0 0.75rem; }
 .muted { color: var(--muted); }
+a { color: var(--blue); }
 
 .top, .layout, .foot, .banner { max-width: 1200px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 .top { padding-top: 24px; padding-bottom: 8px; display: grid; gap: 12px; }
@@ -96,7 +97,7 @@ p { margin: 0 0 0.75rem; }
 /* Controls */
 .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
 label { display: grid; gap: 4px; font-size: 0.875rem; color: var(--muted); }
-input[type="number"] {
+input[type="number"], input[type="email"] {
   font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--muted); border-radius: 4px;
   padding: 8px; min-height: 44px; width: 100%;
 }
@@ -170,7 +171,6 @@ input:disabled { cursor: not-allowed; opacity: 0.6; }
 
 /* Buy it yourself */
 .sr-only { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
-.buy .notice { margin-bottom: 12px; }
 .buy-step { margin-top: 4px; }
 .buy-step > h3 { color: var(--ink); font-size: 1rem; margin-bottom: 8px; }
 fieldset { border: 1px solid var(--line); border-radius: 4px; margin: 0 0 12px; padding: 4px 12px 8px; min-width: 0; }

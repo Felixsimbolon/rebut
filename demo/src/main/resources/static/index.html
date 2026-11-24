@@ -116,7 +116,6 @@
     <section class="panel buy" aria-labelledby="buy-h">
       <h2 id="buy-h">Buy it yourself</h2>
       <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the card is a test token for the fake bank.</p>
-      <p id="buy-sim" class="notice" hidden>Simulated data. No backend is running on this page, so the queue, the order and the payment below are made up by the page. Nothing reaches a gateway or a bank.</p>
       <p id="buy-state" class="muted"></p>
       <p id="buy-live" class="sr-only" role="status"></p>
 
@@ -126,6 +125,8 @@
         </fieldset>
         <label>Tickets <input id="buy-qty" type="number" min="1" value="1" inputmode="numeric" required></label>
         <p id="buy-qty-hint" class="muted"></p>
+        <label>Email, optional <input id="buy-email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="buy-email-hint"></label>
+        <p id="buy-email-hint" class="muted">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
         <div class="row">
           <button type="submit" id="buy-go" class="primary">Buy tickets</button>
         </div>

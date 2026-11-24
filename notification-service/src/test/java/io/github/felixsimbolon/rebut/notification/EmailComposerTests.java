@@ -89,6 +89,6 @@ class EmailComposerTests {
     void noMailUsesADash(Kind kind) {
         Email email = composer("North stand").compose(job(kind, CATEGORY, 2));
 
-        assertThat(email.subject() + email.body()).doesNotContain("—").doesNotContain("–");
+        assertThat(email.subject() + email.body()).doesNotContain("\u2014").doesNotContain("\u2013");
     }
 }

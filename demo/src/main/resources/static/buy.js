@@ -32,6 +32,10 @@ const CARDS = [
 
 const STORAGE_KEY = "rebut-demo-visitor";
 
+// The same loose shape and length limit as the demo service and Order, so a typo is caught before the wait in the queue.
+const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const EMAIL_MAX = 254;
+
 function visitorId() {
   try {
     const saved = sessionStorage.getItem(STORAGE_KEY);
@@ -107,9 +111,10 @@ function el(tag, className, value) {
 /**
  * @param api where the calls go; the demo service when left out
  * @param simulated true for ?fixture, where the page says nothing it shows is real
+ * @param followSeconds how long after placing an order the page keeps following it, the demo service's own limit; null for no limit
  * @param onMine called with [{ categoryId, sold, held }] whenever the visitor's own tickets change
  */
-export function mount({ api, simulated, maxTickets, onMine }) {
+export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
   const calls = api || realApi(visitorId());
   const panel = $("buy-h").closest("section");
   const steps = { choose: $("buy-choose"), queue: $("buy-queue"), order: $("buy-order") };
@@ -120,6 +125,7 @@ export function mount({ api, simulated, maxTickets, onMine }) {
   const payButton = $("pay-go");
 
   let max = maxTickets || 4;
+  let followMs = followSeconds ? followSeconds * 1000 : null;
   let stands = [];
   let eventId = null;
   let flow = null;
@@ -127,7 +133,10 @@ export function mount({ api, simulated, maxTickets, onMine }) {
   // Every order of this page session, so the seats stay marked after "Buy again".
   const history = [];
 
-  $("buy-sim").hidden = !simulated;
+  if (simulated) {
+    $("buy-email").disabled = true;
+    $("buy-email-hint").textContent = "No email is sent on this page: nothing here reaches a mail server.";
+  }
   $("buy-state").textContent = "Reading the demo's state.";
 
   /* Small helpers */
@@ -298,7 +307,14 @@ export function mount({ api, simulated, maxTickets, onMine }) {
     badge.className = "state " + (status === "CONFIRMED" ? "pass" : status === "PAYMENT_FAILED" || status === "FAILED" ? "fail" : "pending");
     let explain = EXPLAIN[status] || "The order is " + status + ".";
     if (f.step === "placing") explain = "Placing the order.";
-    if (status === "EXPIRED" && f.paid) explain += " The page keeps checking until the payment is settled.";
+    if (status === "EXPIRED" && f.paid && !f.stopped) {
+      explain += followMs === null ? " The page keeps checking until the payment is settled."
+        : " The page keeps checking for a refund until " + clock(followMs) + " (minutes:seconds) after the order was placed.";
+    }
+    if (f.stopped) {
+      explain += " This page stopped following the order after " + clock(followMs) + " (minutes:seconds), the same limit the demo service uses. "
+        + "The order was still " + status + " then, so a refund, if one was due, is not shown here.";
+    }
     $("o-explain").textContent = explain;
 
     const held = f.step === "order" && status === "HELD" && f.holdEnds;
@@ -349,6 +365,17 @@ export function mount({ api, simulated, maxTickets, onMine }) {
     $("o-limit").textContent = "";
     render();
     say("Order " + status + ". " + (EXPLAIN[status] || ""));
+  }
+
+  // The order is not final but the follow limit has passed, so the page says it stopped instead of going on silently.
+  function stopFollowing(f, status) {
+    stopTimers(f);
+    f.step = "done";
+    f.stopped = true;
+    f.status = status;
+    $("o-limit").textContent = "";
+    render();
+    say("Stopped following the order. It was " + status + ".");
   }
 
   function fail(f, text) {
@@ -411,10 +438,11 @@ export function mount({ api, simulated, maxTickets, onMine }) {
     render();
     while (alive(f)) {
       const res = await calls.order({ categoryId: f.categoryId, quantity: f.quantity, admissionToken: f.token || undefined,
-        idempotencyKey: f.key });
+        idempotencyKey: f.key, email: f.email || undefined });
       if (!alive(f)) return "stop";
       if (res.status === 202 && res.body) {
         f.orderId = res.body.orderId;
+        f.placedAt = Date.now();
         f.step = "order";
         history.push({ id: f.orderId, categoryId: f.categoryId, quantity: f.quantity, status: res.body.status || "PENDING" });
         note(f, res.body.status || "PENDING");
@@ -462,6 +490,10 @@ export function mount({ api, simulated, maxTickets, onMine }) {
         if (view.status !== before) say("Order " + view.status + ".");
         if (FINAL.has(view.status) || (view.status === "EXPIRED" && !f.paid)) {
           finish(f, view.status);
+          return;
+        }
+        if (followMs !== null && Date.now() - f.placedAt > followMs) {
+          stopFollowing(f, view.status);
           return;
         }
         render();
@@ -532,9 +564,13 @@ export function mount({ api, simulated, maxTickets, onMine }) {
     if (!stand) return setMessage("Pick a stand first.", true);
     if (!Number.isInteger(count) || count < 1 || count > max) return setMessage("Pick between 1 and " + max + " tickets.", true);
     if (count > stand.available) return setMessage("Only " + stand.available + " left in " + stand.name + ".", true);
+    const email = $("buy-email").value.trim();
+    if (email && (email.length > EMAIL_MAX || !EMAIL_SHAPE.test(email))) {
+      return setMessage("That does not look like an email address. Use name@example.com or leave it empty.", true);
+    }
     setMessage("", false);
     flow = { step: "queue", key: newKey(), categoryId: stand.id, standName: stand.name, quantity: count, eventId, token: "",
-      paying: false, paid: false, status: null, skew: 0 };
+      email: email || null, paying: false, paid: false, status: null, skew: 0, placedAt: 0, stopped: false };
     $("q-place").textContent = "Joining the line";
     $("q-wait").textContent = "";
     say("Joining the waiting room.");
@@ -569,6 +605,9 @@ export function mount({ api, simulated, maxTickets, onMine }) {
     setMaxTickets(n) {
       max = n;
       refreshChoose();
+    },
+    setFollowSeconds(n) {
+      followMs = n ? n * 1000 : null;
     },
     update(s) {
       eventId = s.rush.eventId;

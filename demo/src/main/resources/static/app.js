@@ -19,6 +19,7 @@ let formFilled = false;
 // The visitor's own tickets as [{ categoryId, sold, held }], from the Buy it yourself panel.
 let mine = [];
 let maxTickets = 4;
+let followSeconds = null;
 let buy = null;
 
 function text(parent, tag, value, className) {
@@ -59,6 +60,10 @@ async function loadConfig() {
   if (config.maxTicketsPerOrder) {
     maxTickets = config.maxTicketsPerOrder;
     if (buy) buy.setMaxTickets(maxTickets);
+  }
+  if (config.followSeconds) {
+    followSeconds = config.followSeconds;
+    if (buy) buy.setFollowSeconds(followSeconds);
   }
   formFilled = true;
   syncAdmit();
@@ -154,7 +159,7 @@ function mineIn(id) {
 
 function startBuy(api, simulated) {
   import("./buy.js").then((module) => {
-    buy = module.mount({ api, simulated, maxTickets, onMine: setMine });
+    buy = module.mount({ api, simulated, maxTickets, followSeconds, onMine: setMine });
     if (lastSnapshot) buy.update(lastSnapshot);
   }).catch(() => {
     $("buy-state").textContent = "The Buy it yourself panel could not load.";
