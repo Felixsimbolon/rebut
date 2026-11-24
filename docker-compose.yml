@@ -178,6 +178,21 @@ services:
       args:
         SERVICE: fake-bank
 
+  # Catches the confirmation mails of Notification and shows them in a web inbox. Nothing is delivered outside this
+  # network. SMTP (1025) is not published; the inbox is on the host at http://localhost:8025, from this machine only.
+  # It keeps the newest 500 mails by default (MP_MAX_MESSAGES).
+  mailpit:
+    image: axllent/mailpit:v1.31.6
+    mem_limit: 128m
+    ports:
+      - "127.0.0.1:8025:8025"
+    healthcheck:
+      test: ["CMD", "/mailpit", "readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      start_period: 10s
+
   # Tells buyers about the outcome of their orders; jobs come from Order through RabbitMQ.
   notification-service:
     <<: *spring-service
@@ -192,11 +207,18 @@ services:
       SPRING_DATASOURCE_USERNAME: notification_user
       SPRING_DATASOURCE_PASSWORD: notification_pw
       SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_MAIL_HOST: mailpit
+      SPRING_MAIL_PORT: "1025"
+      # Only used to put the category's name in the mail; a failed lookup leaves the name out.
+      NOTIFICATION_INVENTORYURL: http://inventory-service:8080
     depends_on:
       postgres:
         condition: service_healthy
       rabbitmq:
         condition: service_healthy
+      # Started is enough: with Mailpit down only the mails fail, and their jobs are retried.
+      mailpit:
+        condition: service_started
 
   # The only service with a published port. Buyers come in here and the rate limit is applied here.
   gateway:
