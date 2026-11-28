@@ -5,6 +5,7 @@
 # Needs the stack up (docker-compose.yml + docker-compose.load.yml, plus prometheus) and the rebut-sampler container
 # started with vm-sampler.sh (see README of this directory in RESULTS.md).
 set -uo pipefail
+# For the docker exec paths of the watchdog; run.sh needs it unset, or the host mvnw cannot find its class path.
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/../../.."
 out=${1:?output dir}; shift
@@ -22,14 +23,14 @@ for label in "$@"; do
   load-tests/experiments/stall-watch/watchdog.sh "$out/$label" 5 > /dev/null 2>&1 &
   wd=$!
   say "$label: warm-up 200:40"
-  BOTS=10 BOT_SECONDS=15 load-tests/run.sh 200 40 10 > "$out/$label.warmup.log" 2>&1
+  env -u MSYS_NO_PATHCONV BOTS=10 BOT_SECONDS=15 load-tests/run.sh 200 40 10 > "$out/$label.warmup.log" 2>&1
   say "$label: warm-up exit $?"
   sleep 20
   say "$label: measured run 700:140 room=$room"
   if [[ $room == 1 ]]; then
-    BOTS=10 BOT_SECONDS=15 WAITING_ROOM=1 ADMIT_RATE=40 STATS_OUT="$out/$label" load-tests/run.sh 700 140 10 > "$out/$label.run.log" 2>&1
+    env -u MSYS_NO_PATHCONV BOTS=10 BOT_SECONDS=15 WAITING_ROOM=1 ADMIT_RATE=40 STATS_OUT="$out/$label" load-tests/run.sh 700 140 10 > "$out/$label.run.log" 2>&1
   else
-    BOTS=10 BOT_SECONDS=15 STATS_OUT="$out/$label" load-tests/run.sh 700 140 10 > "$out/$label.run.log" 2>&1
+    env -u MSYS_NO_PATHCONV BOTS=10 BOT_SECONDS=15 STATS_OUT="$out/$label" load-tests/run.sh 700 140 10 > "$out/$label.run.log" 2>&1
   fi
   say "$label: run exit $?"
   sleep 20
