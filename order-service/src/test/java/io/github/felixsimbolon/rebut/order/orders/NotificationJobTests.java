@@ -205,11 +205,14 @@ class NotificationJobTests extends KafkaTestBase {
                 .exchange();
     }
 
+    /** The field of the order's one job, or null when the job has none; single() would reject a null value. */
     private String payloadField(UUID order, String field) {
-        return jdbc.sql("SELECT payload->>'" + field + "' FROM outbox WHERE destination = 'RABBIT' AND message_key = :key")
+        List<String> values = jdbc.sql("SELECT payload->>'" + field + "' FROM outbox WHERE destination = 'RABBIT' AND message_key = :key")
                 .param("key", order.toString())
                 .query(String.class)
-                .single();
+                .list();
+        assertThat(values).hasSize(1);
+        return values.get(0);
     }
 
     private List<String> kinds(UUID order) {
