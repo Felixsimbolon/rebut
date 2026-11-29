@@ -63,6 +63,14 @@ class HttpInventoryStockTests {
     }
 
     @Test
+    void aFieldAddedLaterToTheReplyIsIgnored() throws Exception {
+        HttpInventoryStock inventory = inventory(200,
+                "{\"categoryId\":\"" + CATEGORY + "\",\"available\":42,\"name\":\"North stand\"}", Duration.ofSeconds(2));
+
+        assertThat(inventory.available(CATEGORY)).hasValue(42);
+    }
+
+    @Test
     void anUnknownCategoryIsEmpty() throws Exception {
         assertThat(inventory(404, "{}", Duration.ofSeconds(2)).available(CATEGORY)).isEmpty();
     }

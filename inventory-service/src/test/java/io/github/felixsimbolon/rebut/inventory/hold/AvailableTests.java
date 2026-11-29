@@ -25,6 +25,7 @@ class AvailableTests extends HoldTestBase {
         assertThat(result).hasStatusOk();
         assertThat(result).bodyJson().extractingPath("$.categoryId").isEqualTo(front.toString());
         assertThat(result).bodyJson().extractingPath("$.available").isEqualTo(7);
+        assertThat(result).bodyJson().extractingPath("$.name").isEqualTo("Front");
         assertThat(mvc.get().uri("/admin/categories/" + back + "/available").exchange())
                 .bodyJson().extractingPath("$.available").isEqualTo(20);
     }

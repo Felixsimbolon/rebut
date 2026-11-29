@@ -27,8 +27,25 @@ function el(tag, className, value) {
   return node;
 }
 
-function countsText(stand) {
-  return stand.sold + " sold, " + stand.held + " held, " + stand.available + " available of " + stand.total;
+function countsText(stand, yours) {
+  const text = stand.sold + " sold, " + stand.held + " held, " + stand.available + " available of " + stand.total;
+  const own = [];
+  if (yours.sold > 0) own.push(yours.sold + " sold");
+  if (yours.held > 0) own.push(yours.held + " held");
+  return own.length ? text + ". Yours: " + own.join(", ") + "." : text;
+}
+
+/** The visitor's tickets in one stand, never more than the stand shows as sold or held. */
+function yoursIn(stand, mine) {
+  let sold = 0;
+  let held = 0;
+  for (const m of mine) {
+    if (m.categoryId === stand.id) {
+      sold += m.sold;
+      held += m.held;
+    }
+  }
+  return { sold: Math.min(sold, stand.sold), held: Math.min(held, stand.held) };
 }
 
 function mergeGeometries(parts) {
@@ -146,7 +163,7 @@ export function mount() {
   const floorMaterial = new THREE.MeshLambertMaterial();
   const stageMaterial = new THREE.MeshLambertMaterial();
   const stageTopMaterial = new THREE.MeshLambertMaterial();
-  const palette = [new THREE.Color(), new THREE.Color(), new THREE.Color()];
+  const palette = [new THREE.Color(), new THREE.Color(), new THREE.Color(), new THREE.Color()];
 
   const floor = new THREE.Mesh(new THREE.CircleGeometry(FLOOR_R + 0.5, 64), floorMaterial);
   floor.rotation.x = -Math.PI / 2;
@@ -200,6 +217,7 @@ export function mount() {
     palette[0].set(get("--seat-available"));
     palette[1].set(get("--seat-held"));
     palette[2].set(get("--seat-sold"));
+    palette[3].set(get("--seat-yours"));
     tierMaterial.color.set(get("--venue-tier"));
     floorMaterial.color.set(get("--venue-floor"));
     stageMaterial.color.set(get("--venue-stage"));
@@ -214,8 +232,10 @@ export function mount() {
     const sold = clamp(stand.data.sold, 0, total);
     const held = clamp(stand.data.held, 0, total - sold);
     let changed = false;
+    // Seats are counts, so the visitor's are the last of the sold seats and the last of the held seats.
+    const yours = stand.yours;
     for (let i = 0; i < total; i++) {
-      const want = i < sold ? 2 : i < sold + held ? 1 : 0;
+      const want = i < sold ? (i >= sold - yours.sold ? 3 : 2) : i < sold + held ? (i >= sold + held - yours.held ? 3 : 1) : 0;
       if (force || stand.states[i] !== want) {
         stand.mesh.setColorAt(i, palette[want]);
         stand.states[i] = want;
@@ -304,7 +324,7 @@ export function mount() {
       list.appendChild(item);
 
       placedStands.push({ layout: l, group, terrace, mesh, tag, tagCounts, anchor, counts, go, data: l.stand,
-        states: new Int8Array(l.stand.total).fill(-1) });
+        yours: { sold: 0, held: 0 }, states: new Int8Array(l.stand.total).fill(-1) });
     });
     built = { stands: placedStands, key: layoutKey(stands) };
     outerRadius = outer;
@@ -508,7 +528,8 @@ export function mount() {
       }
       built.stands.forEach((stand, i) => {
         stand.data = stands[i];
-        stand.counts.textContent = countsText(stands[i]);
+        stand.yours = yoursIn(stands[i], view.mine || []);
+        stand.counts.textContent = countsText(stands[i], stand.yours);
         stand.tagCounts.textContent = stands[i].sold + " sold, " + stands[i].held + " held, " + stands[i].available + " available";
         paint(stand, false);
       });

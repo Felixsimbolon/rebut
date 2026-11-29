@@ -40,11 +40,18 @@ public record Snapshot(long at, RushView rush, Source<List<CategoryView>> invent
     public record BuyersView(Map<String, Integer> phases, int total) {
     }
 
-    public record OrdersView(Map<String, Long> byStatus, int soldOutInQueue, long confirmedTickets, int tracked) {
+    /** The simulated buyers and bots only; the visitor panel's orders are in {@code visitor}. */
+    public record OrdersView(Map<String, Long> byStatus, int soldOutInQueue, long confirmedTickets, int tracked,
+            VisitorOrdersView visitor) {
     }
 
-    /** The driver's own counts of POST /orders answers, buyers and bots apart, and what the gateway's metrics added. */
-    public record GatewayView(Tally.View buyerOrders, Tally.View botOrders, Source<GatewayMetrics> metrics) {
+    /** Orders placed through the Buy it yourself panel, counted apart from the simulated buyers. */
+    public record VisitorOrdersView(Map<String, Long> byStatus, long confirmedTickets, int tracked) {
+    }
+
+    /** The page's own counts of POST /orders answers, buyers, bots and the visitor apart, and what the gateway's metrics added. */
+    public record GatewayView(Tally.View buyerOrders, Tally.View botOrders, Tally.View visitorOrders,
+            Source<GatewayMetrics> metrics) {
     }
 
     /** Counters of the gateway since the rush began, or since it started when the rush's start was not readable. */

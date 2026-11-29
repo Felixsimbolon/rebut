@@ -10,6 +10,18 @@ spring:
     url: jdbc:postgresql://localhost:5432/notification_db
     username: notification_user
     password: notification_pw
+  mail:
+    # Mailpit from docker-compose.yml; with it down a mail fails and its job is retried, then dead-lettered.
+    host: localhost
+    port: 1025
+    properties:
+      mail:
+        smtp:
+          # Settings, not measurements. Without them a mail server that never answers would hold a job and its
+          # database transaction open for good.
+          connectiontimeout: 5000
+          timeout: 5000
+          writetimeout: 5000
   rabbitmq:
     host: localhost
     port: 5672
@@ -27,6 +39,10 @@ spring:
 
 server:
   port: 8084
+
+notification:
+  # A setting. Only used to put the category's name in the mail.
+  inventory-url: http://localhost:8081
 
 management:
   tracing:
@@ -50,6 +66,10 @@ management:
     tags:
       # Tells the services apart in Prometheus.
       application: ${spring.application.name}
+  health:
+    mail:
+      # Mailpit down must not turn this service unhealthy: only mail fails, and its jobs are retried.
+      enabled: false
   endpoint:
     health:
       show-components: always

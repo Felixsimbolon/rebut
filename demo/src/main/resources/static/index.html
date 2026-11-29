@@ -35,7 +35,10 @@
           <li><span class="tile available"></span> Available</li>
           <li><span class="tile held"></span> Held, waiting for payment</li>
           <li><span class="tile sold"></span> Sold</li>
+          <li class="yours-key" hidden><span class="tile yours-held"></span> Yours, held</li>
+          <li class="yours-key" hidden><span class="tile yours-sold"></span> Yours, sold</li>
         </ul>
+        <p class="muted yours-key" hidden>Inventory does not pick seats. Your tickets are shown as the last of the held or sold tiles of the stand, in a round tile.</p>
         <p id="tiles-state" class="muted">No rush yet. Start one to see its tickets.</p>
         <div id="stands"></div>
       </div>
@@ -45,8 +48,10 @@
           <li><span class="seat-swatch available"></span> Available</li>
           <li><span class="seat-swatch held"></span> Held, waiting for payment</li>
           <li><span class="seat-swatch sold"></span> Sold</li>
+          <li class="yours-key" hidden><span class="seat-swatch yours"></span> Yours, held or sold</li>
         </ul>
         <p class="muted">Seats show counts, not which buyer has which seat. In each stand the first seats are the sold ones, then the held ones, then the rest.</p>
+        <p class="muted yours-key" hidden>Your tickets from Buy it yourself are drawn in their own colour, as the last of the sold or held seats of the stand.</p>
         </div>
         <p id="stadium-state" class="muted">No rush yet. Start one to see its stands.</p>
         <div id="stadium-fallback" class="fallback" hidden>
@@ -80,7 +85,7 @@
 
     <section class="panel gateway" aria-labelledby="gateway-h">
       <h2 id="gateway-h">Gateway</h2>
-      <p class="muted">Answers to POST /orders, counted by this page. Bots are counted apart.</p>
+      <p class="muted">Answers to POST /orders, counted by this page. Bots and your own orders from Buy it yourself are counted apart.</p>
       <table>
         <thead><tr><th scope="col">Sender</th><th scope="col" class="n">Accepted</th><th scope="col" class="n">429 limited</th><th scope="col" class="n">403 refused</th><th scope="col" class="n">No answer or 5xx</th></tr></thead>
         <tbody id="gateway-rows"></tbody>
@@ -106,6 +111,57 @@
         <p id="form-message" class="message" role="status"></p>
       </form>
       <p id="run-line" class="muted">No rush yet.</p>
+    </section>
+
+    <section class="panel buy" aria-labelledby="buy-h">
+      <h2 id="buy-h">Buy it yourself</h2>
+      <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the card is a test token for the fake bank.</p>
+      <p id="buy-state" class="muted"></p>
+      <p id="buy-live" class="sr-only" role="status"></p>
+
+      <form id="buy-choose" class="buy-step" hidden>
+        <fieldset id="buy-stands">
+          <legend>Stand</legend>
+        </fieldset>
+        <label>Tickets <input id="buy-qty" type="number" min="1" value="1" inputmode="numeric" required></label>
+        <p id="buy-qty-hint" class="muted"></p>
+        <label>Email, optional <input id="buy-email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="buy-email-hint"></label>
+        <p id="buy-email-hint" class="muted">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
+        <div class="row">
+          <button type="submit" id="buy-go" class="primary">Buy tickets</button>
+        </div>
+        <p id="buy-message" class="message" role="status"></p>
+      </form>
+
+      <div id="buy-queue" class="buy-step" hidden>
+        <h3 id="buy-queue-h" tabindex="-1">In the waiting room</h3>
+        <dl class="numbers">
+          <dt>Your place</dt><dd id="q-place"></dd>
+          <dt>Estimated wait</dt><dd id="q-wait"></dd>
+        </dl>
+        <p id="q-note" class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
+        <p id="q-limit" class="message error" role="status"></p>
+        <button type="button" id="q-stop">Stop waiting</button>
+      </div>
+
+      <div id="buy-order" class="buy-step" hidden>
+        <h3 id="buy-order-h" tabindex="-1">Your order</h3>
+        <p id="o-status-line"><span id="o-status" class="state"></span></p>
+        <p id="o-explain"></p>
+        <p id="o-hold" class="hold-line" hidden>Hold ends in <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
+        <p id="o-details" class="muted"></p>
+        <form id="buy-pay" hidden>
+          <fieldset id="buy-cards">
+            <legend>Test card</legend>
+          </fieldset>
+          <div class="row">
+            <button type="submit" id="pay-go" class="primary">Pay with this card</button>
+          </div>
+        </form>
+        <p id="o-limit" class="message error" role="status"></p>
+        <button type="button" id="buy-again" hidden>Buy again</button>
+        <button type="button" id="buy-cancel" hidden>Stop following</button>
+      </div>
     </section>
 
     <section class="panel promises" aria-labelledby="promises-h">

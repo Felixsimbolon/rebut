@@ -161,7 +161,7 @@ class TraceAcrossRelayTests {
     }
 
     private NotificationJob job() {
-        return new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", Kind.CONFIRMED, Instant.now());
+        return new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", Kind.CONFIRMED, Instant.now(), null, null, null);
     }
 
     private ConsumerRecord<String, String> firstKafkaRecord(String key) {

@@ -41,7 +41,8 @@ class DemoController {
     /** What the form starts with and the largest values it may send. */
     @GetMapping("/api/config")
     Map<String, Object> config() {
-        return Map.of("defaults", props.defaults(), "limits", props.limits(), "services", Containers.ALLOWED);
+        return Map.of("defaults", props.defaults(), "limits", props.limits(), "services", Containers.ALLOWED,
+                "maxTicketsPerOrder", props.maxTicketsPerOrder(), "followSeconds", props.followLimit().toSeconds());
     }
 
     @PostMapping("/api/rush")

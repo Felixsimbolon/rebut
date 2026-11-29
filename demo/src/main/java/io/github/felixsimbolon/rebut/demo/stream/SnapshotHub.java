@@ -225,7 +225,7 @@ public class SnapshotHub {
         Reading<Promises.Charges> bank = charges.latest();
         Duration holdLimit = props.holdDuration().plus(props.holdMargin());
         return watch.promises.check(new Promises.Input(stands.ok() ? stands.value() : null, run.request.tickets(),
-                run.confirmedTickets(), now, run.endedAt(), holdLimit, props.holdDuration(), props.holdMargin(), orders,
+                run.confirmedTickets(), now, run.holdClockStart(), holdLimit, props.holdDuration(), props.holdMargin(), orders,
                 bank.ok() ? bank.value() : null));
     }
 
@@ -264,8 +264,14 @@ public class SnapshotHub {
     }
 
     private Snapshot.OrdersView ordersView(RushRun run) {
-        return run == null ? new Snapshot.OrdersView(Map.of(), 0, 0, 0)
-                : new Snapshot.OrdersView(run.ordersByStatus(), run.soldOutInQueue.get(), run.confirmedTickets(), run.orders.size());
+        if (run == null) {
+            return new Snapshot.OrdersView(Map.of(), 0, 0, 0, new Snapshot.VisitorOrdersView(Map.of(), 0, 0));
+        }
+        Map<String, Long> visitorByStatus = run.visitorOrdersByStatus();
+        int visitorOrders = (int) visitorByStatus.values().stream().mapToLong(Long::longValue).sum();
+        return new Snapshot.OrdersView(run.ordersByStatus(), run.soldOutInQueue.get(), run.simulatedConfirmedTickets(),
+                run.orders.size() - visitorOrders,
+                new Snapshot.VisitorOrdersView(visitorByStatus, run.visitorConfirmedTickets(), visitorOrders));
     }
 
     private Source<Backend.RoomView> roomView(RushRun run) {
@@ -281,7 +287,7 @@ public class SnapshotHub {
 
     private Snapshot.GatewayView gatewayView(RushRun run) {
         if (run == null) {
-            return new Snapshot.GatewayView(null, null, Source.none());
+            return new Snapshot.GatewayView(null, null, null, Source.none());
         }
         Reading<Prometheus> reading = gatewayMetrics.latest();
         Source<Snapshot.GatewayMetrics> metrics;
@@ -297,7 +303,7 @@ public class SnapshotHub {
                     delta(now, start, "gateway_waitingroom_admitted_total"),
                     start != null));
         }
-        return new Snapshot.GatewayView(run.buyerOrders.view(), run.botOrders.view(), metrics);
+        return new Snapshot.GatewayView(run.buyerOrders.view(), run.botOrders.view(), run.visitorOrders.view(), metrics);
     }
 
     private static long delta(Prometheus now, Prometheus start, String name, String... labels) {

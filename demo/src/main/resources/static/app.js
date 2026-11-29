@@ -16,6 +16,11 @@ const ORDER_STATUS_ORDER = ["PENDING", "HELD", "PAYING", "PAYMENT_CHECKING", "CO
 
 let lastSnapshot = null;
 let formFilled = false;
+// The visitor's own tickets as [{ categoryId, sold, held }], from the Buy it yourself panel.
+let mine = [];
+let maxTickets = 4;
+let followSeconds = null;
+let buy = null;
 
 function text(parent, tag, value, className) {
   const node = document.createElement(tag);
@@ -52,6 +57,14 @@ async function loadConfig() {
   $("f-bots").max = limits.bots;
   $("f-admit").max = limits.admitRate;
   rampSeconds = defaults.rampSeconds;
+  if (config.maxTicketsPerOrder) {
+    maxTickets = config.maxTicketsPerOrder;
+    if (buy) buy.setMaxTickets(maxTickets);
+  }
+  if (config.followSeconds) {
+    followSeconds = config.followSeconds;
+    if (buy) buy.setFollowSeconds(followSeconds);
+  }
   formFilled = true;
   syncAdmit();
 }
@@ -127,7 +140,39 @@ let stadium = null;
 let stadiumLoading = false;
 
 function ticketsView(s) {
-  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data };
+  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data, mine };
+}
+
+function mineIn(id) {
+  let sold = 0;
+  let held = 0;
+  for (const m of mine) {
+    if (m.categoryId === id) {
+      sold += m.sold;
+      held += m.held;
+    }
+  }
+  return { sold, held };
+}
+
+/* Buy it yourself */
+
+function startBuy(api, simulated) {
+  import("./buy.js").then((module) => {
+    buy = module.mount({ api, simulated, maxTickets, followSeconds, onMine: setMine });
+    if (lastSnapshot) buy.update(lastSnapshot);
+  }).catch(() => {
+    $("buy-state").textContent = "The Buy it yourself panel could not load.";
+  });
+}
+
+function setMine(list) {
+  mine = list;
+  for (const node of document.querySelectorAll(".yours-key")) node.hidden = mine.length === 0;
+  if (lastSnapshot) {
+    renderStands(lastSnapshot);
+    if (stadium) stadium.update(ticketsView(lastSnapshot));
+  }
 }
 
 async function openStadium() {
@@ -233,11 +278,20 @@ function renderStands(s) {
   }
   for (const stand of stands) {
     const node = standNodes.get(stand.id);
-    node.counts.textContent = stand.sold + " sold, " + stand.held + " held, " + stand.available + " available of " + stand.total;
     const sold = stand.sold;
     const held = stand.held;
+    // Inventory does not pick seats: the visitor's tickets are drawn as the last of the sold or held tiles.
+    const yours = mineIn(stand.id);
+    const yoursSold = Math.min(yours.sold, sold);
+    const yoursHeld = Math.min(yours.held, held);
+    const ofYours = [];
+    if (yoursSold > 0) ofYours.push(yoursSold + " sold");
+    if (yoursHeld > 0) ofYours.push(yoursHeld + " held");
+    node.counts.textContent = stand.sold + " sold, " + stand.held + " held, " + stand.available + " available of " + stand.total
+      + (ofYours.length ? ". Yours: " + ofYours.join(", ") + "." : "");
     node.tiles.forEach((tile, i) => {
-      const wanted = i < sold ? "sold" : i < sold + held ? "held" : "available";
+      const wanted = i < sold ? (i >= sold - yoursSold ? "yours-sold" : "sold")
+        : i < sold + held ? (i >= sold + held - yoursHeld ? "yours-held" : "held") : "available";
       const label = "tile " + wanted;
       if (tile.dataset.state !== wanted) {
         tile.dataset.state = wanted;
@@ -273,8 +327,13 @@ function renderBuyers(s) {
   const pairs = known.concat(others).map((k) => [k, by[k]]);
   if (s.orders.soldOutInQueue > 0) pairs.push(["Told sold out in the queue", s.orders.soldOutInQueue]);
   rows($("order-rows"), pairs, "No orders yet.");
+  const visitor = s.orders.visitor;
+  const apart = visitor && visitor.tracked > 0
+    ? " Orders from Buy it yourself are counted apart: " + visitor.tracked + (visitor.tracked === 1 ? " order, " : " orders, ")
+      + visitor.confirmedTickets + (visitor.confirmedTickets === 1 ? " ticket" : " tickets") + " confirmed to you."
+    : "";
   $("orders-note").textContent = s.rush.state === "idle" ? "" : s.orders.confirmedTickets + " of " + s.rush.tickets
-    + " tickets confirmed to buyers.";
+    + " tickets confirmed to the simulated buyers and bots." + apart;
 }
 
 // Built once and updated in place, so an open "Rule checked" stays open.
@@ -345,7 +404,10 @@ function renderGateway(s) {
     note.textContent = "";
     return;
   }
-  for (const [label, v] of [["Buyers", g.buyerOrders], ["Bots", g.botOrders]]) {
+  const senders = [["Buyers", g.buyerOrders], ["Bots", g.botOrders]];
+  const you = g.visitorOrders;
+  if (you && you.accepted + you.limited + you.forbidden + you.unavailable + you.other > 0) senders.push(["You", you]);
+  for (const [label, v] of senders) {
     const tr = document.createElement("tr");
     text(tr, "th", label).scope = "row";
     for (const value of [v.accepted, v.limited, v.forbidden, v.unavailable + v.other]) text(tr, "td", String(value), "n");
@@ -456,6 +518,7 @@ function render(s) {
   renderControls(s);
   renderStands(s);
   if (stadium) stadium.update(ticketsView(s));
+  if (buy) buy.update(s);
   renderBuyers(s);
   renderPromises(s);
   renderRoom(s);
@@ -479,8 +542,13 @@ function connect() {
 
 // ?fixture feeds canned snapshots for developing the page without the stack; see fixture.js.
 if (new URLSearchParams(location.search).has("fixture")) {
-  import("./fixture.js").then((fixture) => fixture.start(render));
+  document.querySelector(".notice").textContent = "Simulated data. No backend is running behind this page, so every number and every order on it is made up by the page itself.";
+  import("./fixture.js").then((fixture) => {
+    startBuy(fixture.buyApi(), true);
+    fixture.start(render);
+  });
 } else {
   loadConfig().catch(() => message("Could not read the demo's settings.", true));
+  startBuy(null, false);
   connect();
 }

@@ -26,7 +26,7 @@ class JobListenerTraceTests {
     private final JobListener listener = new JobListener(notifications, json, tracing.traces);
     private final AtomicReference<String> traceparentSeenBySend = new AtomicReference<>();
     private final String body = json.writeValueAsString(
-            new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", Kind.CONFIRMED, Instant.now()));
+            new NotificationJob(UUID.randomUUID(), UUID.randomUUID(), "alice", Kind.CONFIRMED, Instant.now(), null, null, null));
 
     private void recordTheTraceOfSend() {
         doAnswer(call -> {
