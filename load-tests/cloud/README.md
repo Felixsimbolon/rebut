@@ -191,13 +191,13 @@ The three promises (never more tickets sold than exist, held tickets always go b
 
 The VM differs from the laptop in more than CPU and disk, and a result should be read with that in mind:
 
-- 8 vCPUs and 32 GB against a Docker VM of 4 CPUs and about 4.9 GB. The compose memory limits add up to more than 4.9 GB (see `RESULTS.md`) and far less than 32 GB, so memory oversubscription is gone too. A clean series would say "not the stack alone" and would not separate CPU from memory. To try separating them, run with the same CPUs and less memory: `MACHINE_TYPE=n2-highcpu-8` (8 vCPUs, 8 GB). I have not run it.
+- 8 vCPUs and 32 GB against a Docker VM of 4 CPUs and about 4.9 GB. The compose memory limits add up to more than 4.9 GB (see `RESULTS.md`) and far less than 32 GB, so memory oversubscription is gone too. A clean series would say "not the stack alone" and would not separate CPU from memory. To try separating them, run with the same CPUs and less memory: `MACHINE_TYPE=n2-highcpu-8` (8 vCPUs, 8 GB). That was run later on 2026-11-29 and was as clean as the 32 GB run, but 7.9 GB is still above the laptop Docker VM's 4.9 GB, so it does not separate memory from CPU and disk (see `RESULTS.md`).
 - No swap is configured on the VM; the laptop's Docker VM had 2 GiB.
 - Docker runs natively on Linux and not inside Docker Desktop's VM, so there is no Windows host between the containers and the hardware, and the sampler reads the real host.
 - The smoke run (step 8.4) means off1 starts after the stack has seen a little traffic; on the laptop on 2026-11-29 it started from the freshly built stack.
 - The gateway hang of 2026-11-23 has not been seen again, so six runs without it prove little either way.
 - Six runs, one of each, were what 2026-11-29 had; the noise between runs there was large.
-- **What the one VM series of 2026-11-29 gave:** no buyer's request failed in six runs, no sampler gap over 5 s, no swap, and the promises held; the hang, the 504s and the Redis timeouts did not occur, so they were not reproduced and their causes are not found. The `n2-highcpu-8` run was not made, so memory and CPU are still not separated. The bots sent about 100,000 requests per run on the VM against 10 to 101 on the laptop, so Gatling's "All Requests" failure rate reads about 98% and its totals cannot be compared with the laptop's; use the buyers' rows. Details are in `RESULTS.md`.
+- **What the one VM series of 2026-11-29 gave:** no buyer's request failed in six runs, no sampler gap over 5 s, no swap, and the promises held; the hang, the 504s and the Redis timeouts did not occur, so they were not reproduced and their causes are not found. The `n2-highcpu-8` run made later that day (7.9 GB) was clean too, so 32 GB was not needed, but memory and CPU are still not separated. The bots sent about 100,000 requests per run on the VM against 10 to 101 on the laptop, so Gatling's "All Requests" failure rate reads about 98% and its totals cannot be compared with the laptop's; use the buyers' rows. Details are in `RESULTS.md`.
 
 ## Troubleshooting
 
@@ -230,4 +230,4 @@ Not checked before the run, each needing a real VM, and what the run of 2026-11-
 - The Gatling container's `chown` step and everything after it, including the promise check on the VM host: it worked, and the check passed in 13 of 13 runs.
 - How long the series takes: 27 min 40 s for the six runs and 157 s for the cold start, plus the smoke run (`timeline.txt`).
 
-Still not checked: the watchdog's `jcmd` sidecar on Linux (its rule never fired, so no capture was taken), and the `n2-highcpu-8` run named above.
+Still not checked: the watchdog's `jcmd` sidecar on Linux (its rule never fired, so no capture was taken).
