@@ -27,7 +27,7 @@ git archive --format=tar.gz --prefix=rebut/ -o "$archive" HEAD
 echo "Archive of ${commit:0:10}: $(du -h "$archive" | cut -f1)"
 
 wait_for_ssh
-gcloud compute scp "$archive" "$VM_NAME:~/rebut-src.tar.gz" --zone "$ZONE"
+gcloud compute scp "$archive" "$VM_NAME:rebut-src.tar.gz" --zone "$ZONE"
 
 # Files committed from Windows lose their execute bit in git, and series.sh runs run.sh directly.
 gcloud compute ssh "$VM_NAME" --zone "$ZONE" --command "set -e; mkdir -p ~/rebut; \

@@ -19,7 +19,7 @@ fi
 
 mkdir -p load-tests/target
 # Relative paths: gcloud on Windows reads a C: path as a host name.
-gcloud compute scp "$VM_NAME:~/rebut-results/$name.tar.gz" "load-tests/target/$name.tar.gz" --zone "$ZONE"
+gcloud compute scp "$VM_NAME:rebut-results/$name.tar.gz" "load-tests/target/$name.tar.gz" --zone "$ZONE"
 tar -xzf "load-tests/target/$name.tar.gz" -C load-tests/target
 
 echo
