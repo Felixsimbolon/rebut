@@ -1,6 +1,6 @@
 # Load test results
 
-Everything below was measured on 2026-11-16 (the section "Through the gateway" on 2026-11-17, in two rounds) on one laptop. These are numbers for this machine and this
+Everything below was measured on 2026-11-16 (the section "Through the gateway" on 2026-11-17, in two rounds) on one laptop (later sections have their own dates; the section "The same series on a Google Cloud VM" is the exception and ran on a rented VM). These are numbers for this machine and this
 setup, not for production hardware. Each cell comes from one run unless it says otherwise; one run is weak
 evidence, and the repeats show how far the same run can differ from itself.
 
@@ -776,6 +776,145 @@ None committed to the stack. Against the candidates in the brief:
 - The series stopped at six runs, the most the brief allowed. The Grafana tries used the stack after the series; no run with the tracing file was made.
 
 Files: `load-tests/target/stall-2026-11-29/` (not committed, `target/`): `s1/` has `driver.log`, `*.run.log`, `vm.tsv`, `stats.txt`, `probes.log`, `analysis.txt` and the captures per run; also `limit-sums.txt`, `grafana-*.log` and `demo-start.log`.
+
+## The same series on a Google Cloud VM (2026-11-29)
+
+The six runs of the section above left failures on the laptop whose causes were not found: place order failing for 3.3% to 27.4% of the buyers, stalls, 504s. The same series (same labels, same procedure as `series.sh`) was run again the same day on a rented Linux VM, to ask whether those failures come with that laptop. **Result in one line: on the VM none of the buyers' requests failed in any of the six runs, the three promises held in all six runs and in all six warm-ups, and the sampler saw no memory pressure, almost no I/O pressure, no swap and no gap over 5 s; that supports "the remaining failures and stalls on the laptop come from the machine, not from a code defect that shows under this load", but it does not say which resource, and the on2 gateway hang, the 504s and the Redis 500 ms timeouts did not occur on the VM, so they were not reproduced and their causes are still not found.** Gatling's "All Requests" failure rate reads about 98% in every run; that is the bots, explained below. One series, one run per label.
+
+### Method
+
+**Machine.** From `host-info.txt` (taken at 06:12 UTC at the start of the series) and the method of the sections above.
+
+| | Laptop (the section above) | Google Cloud VM |
+| --- | --- | --- |
+| CPU | Intel Core i7-4510U, 2 cores, 4 threads; the Docker VM had 4 CPUs | `n2-standard-8` in `asia-southeast2-a`: 8 vCPUs (4 cores, 2 threads each), Intel Xeon at 2.80 GHz (Cascade Lake), KVM |
+| Memory | 10 GB of RAM; the Docker VM had 4,882 MiB and 2 GiB of swap | 32,088 MiB, no swap |
+| Disk | the Docker Desktop VM's disk file on the laptop's C: drive (its type and speed were not recorded) | 100 GB `pd-ssd`, ext4 |
+| OS and Docker | Windows 10, Docker Desktop (engine 29.9.3), kernel 6.18.58.1-microsoft-standard-WSL2 inside the VM | Ubuntu 24.04.5 LTS, kernel 7.0.0-1018-gcp, Docker Engine 29.10.1 on Linux (cgroup v2, systemd driver) |
+
+**Same as the laptop series.** The compose files and so the container limits (gateway 512 MiB, Order 768 MiB, as `docker stats` shows them), images built from the sources, Gatling in a 1 GiB container on the same machine as the stack, the sampler, the docker stats loop and the watchdog, and the sequence of `series.sh`: for every label `up -d --force-recreate --wait order-service gateway`, a 200:40 warm-up with 10 bots for 15 s and no room, a pause, the measured 700:140 run (ramp 10 s, 10 bots for 15 s, the "on" labels with `WAITING_ROOM=1 ADMIT_RATE=40`), a pause, in the order off1, on1, off2, on2, off3, on3. The commit pushed to the VM was `361ecab` (`host-info.txt`). `git log` shows no commit after 2026-11-28 that touches the gateway, Order, Inventory, Payment, Notification, the two compose files or `load-tests/src`, so the services and the simulation are those of the laptop series. I did not check fake-bank or the Dockerfile, and I did not compare the images.
+
+**Different from the laptop series.**
+
+- **A smoke run first.** Before off1, a run of 40 buyers for 8 tickets (88 requests, none failed, `smoke.log`) filled the Maven cache of the Gatling container and showed the promise check works. So off1 started on a stack that had seen a little traffic; on the laptop it started on the freshly built stack.
+- **The promise check ran.** On the laptop the host's Maven step of `run.sh` failed in all twelve calls (see "Deviations from the plan" above). On the VM `series.sh` runs `run.sh` without `MSYS_NO_PATHCONV` (commit `75bf1b2`), and the check, the notification count, the bot-order count and the copy of the Gatling report all ran, for the twelve runs and the smoke run.
+- **Linux fixes to the scripts** (commit `fe10df9`): the cgroup path under systemd and the owner of the Gatling output.
+- **Not started:** Grafana, and the tracing file. Prometheus ran, as on the laptop.
+
+**Timing** (`timeline.txt`, `driver.log`). The stack from nothing (`down -v`, `up --build --wait`, Prometheus) took 157 s; the laptop's took 4 min 41 s. The series took 27 min 40 s, from 06:13:19 to 06:40:59 UTC; the laptop's took about an hour. The warm-ups took 130 or 131 s each, where the laptop's took 93 to 208 s except the first, which took 10 minutes. Gatling's "started" to "finished" lines are 22 or 23 s apart in every measured run.
+
+### The three promises
+
+**Held in all 12 runs of the series (6 measured, 6 warm-ups) and in the smoke run.** `promises.txt` has "PROMISES HELD" for all twelve and ends with "measured runs with the promise check passed: 6 of 6, without a result: 0". Notifications sent equalled notifications expected in every run. No run swapped a page (the `run.sh` line reads 0 in all twelve), no container limit hit was counted before or after any run, and Gatling's exit code was 0 in all twelve. The laptop series of the same day had no check; this is the first series of 2026-11-29 in which it ran.
+
+| Run | Room | Orders in Order's database | Final order statuses (bots included) | Bank (charged / declined) | Notifications sent / expected | Bot orders in Order's database | Settled after |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | no | 770 | 33 confirmed, 50 expired, 687 sold out | 33 / 0 | 83 / 83 | 70 | 98 s |
+| on1 | yes | 200 | 56 confirmed, 4 payment failed, 140 sold out | 56 / 4 | 60 / 60 | 0 | 1 s |
+| off2 | no | 770 | 39 confirmed, 50 expired, 1 payment failed, 680 sold out | 39 / 1 | 90 / 90 | 70 | 98 s |
+| on2 | yes | 206 | 58 confirmed, 4 payment failed, 144 sold out | 58 / 4 | 62 / 62 | 0 | 1 s |
+| off3 | no | 770 | 40 confirmed, 50 expired, 5 payment failed, 675 sold out | 40 / 5 | 95 / 95 | 70 | 99 s |
+| on3 | yes | 204 | 57 confirmed, 5 payment failed, 142 sold out | 57 / 5 | 62 / 62 | 0 | 1 s |
+
+The runs without the room settle after about 98 s, which fits the check waiting for holds nobody paid to expire (50 expired orders in each; the hold is 2 minutes); I did not trace which orders those were. With the room no bot got an order, as on 2026-11-17.
+
+### The buyers
+
+All rows are the measured run (700:140). "Buyers' requests" are all requests except `bot place order`. Percentiles are Gatling's, from `index.html` through `report.sh` (the `[report]` lines of each `<label>.run.log`).
+
+| Run | Buyers' requests | Buyers' failed (429 / 403 / other) | Place order requests | Place order failed | Place order p50 / p95 / p99 (ms) | Arrival to final outcome p50 / p95 / p99 (ms) | Queue wait p50 / p95 / p99 (ms) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 1,532 | 0 (0 / 0 / 0) | 700 | 0% | 21 / 52 / 72 | 37 / 105 / 257 | not applicable |
+| on1 | 1,951 | 0 (0 / 0 / 0) | 200 | 0% | 45 / 107 / 184 | 29 / 256 / 306 | 23 / 116 / 143 |
+| off2 | 1,480 | 0 (0 / 0 / 0) | 700 | 0% | 17 / 47 / 67 | 29 / 117 / 176 | not applicable |
+| on2 | 2,021 | 0 (0 / 0 / 0) | 206 | 0% | 47 / 108 / 138 | 35 / 274 / 367 | 27 / 124 / 148 |
+| off3 | 1,530 | 0 (0 / 0 / 0) | 700 | 0% | 17 / 44 / 67 | 29 / 122 / 189 | not applicable |
+| on3 | 1,932 | 0 (0 / 0 / 0) | 204 | 0% | 44 / 81 / 92 | 21 / 242 / 348 | 19 / 92 / 123 |
+
+Buyers' requests are the "All Requests" total minus the bot requests of the table in the next part. With the room, place order covers only the buyers who were admitted (200, 206 and 204 of 700); "arrival to final outcome" covers all 700. The simulation's assertions (under 1% failed for the buyers' place order, read order and pay requests) passed in all twelve runs. For scale only: on the laptop the same place order request failed 192 of 700, 8 of 242, 24 of 700, 16 of 184, 85 of 700 and 20 of 200 (off1 to on3, 27.4% to 3.3%; the Gatling output in `stall-2026-11-29/s1/*.run.log`), and in the 2026-11-17 laptop series (older code) the buyers' arrival to final outcome p50 was 6.4 to 25.7 s against 21 to 37 ms here. The 2026-11-29 laptop series has no `[report]` lines, so there is no like-for-like table of the buyers' groups for it.
+
+| Run | Order pending connections (max) | Order GC pauses, total (longest 5 s step) | Order heap committed (max) | Gateway GC pauses, total (longest 5 s step) | Gateway heap committed (max) | Order outbox oldest (max) | Rate limit let through without a decision | Room Redis calls that failed |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 0 | 0.05 s (0.02 s) | 45 MiB | 0.38 s (0.11 s) | 53 MiB | 0.06 s | 0 | 0 |
+| on1 | 0 | 0.04 s (0.02 s) | 45 MiB | 0.39 s (0.21 s) | 53 MiB | 0.07 s | 0 | 0 |
+| off2 | 0 | 0.05 s (0.02 s) | 46 MiB | 0.26 s (0.09 s) | 53 MiB | 0.10 s | 0 | 0 |
+| on2 | 0 | 0.03 s (0.02 s) | 45 MiB | 0.52 s (0.17 s) | 53 MiB | 0.03 s | 0 | 0 |
+| off3 | 0 | 0.06 s (0.02 s) | 45 MiB | 0.34 s (0.12 s) | 53 MiB | 0.12 s | 0 | 0 |
+| on3 | 0 | 0.04 s (0.02 s) | 45 MiB | 0.54 s (0.16 s) | 52 MiB | 0.05 s | 0 | 0 |
+
+These are the `[report] prometheus` lines of each run: a window of 23 or 24 s ending at the end of the simulation, samples every 5 s, so a shorter peak can be missed. Order's pool never queued, in the runs without the room too (the laptop's maxima, off1 to on3: 77, 0, 34, 49, 42 and 12). The room counters of the three room runs: joined 362, 368 and 346, admitted 200, 206 and 204, tokens rejected (403) 70 in each. The watchdog's probe every 5 s of the gateway's management and public ports was answered 300 of 300 times, the slowest `docker exec` took 1 s (`probes.log` of the six runs), and no capture was taken. The compose log taken at the end has no WARN or ERROR line from any of the six services (for Order and the gateway it holds only the last container, as they are recreated before each run).
+
+### Why "All Requests" reads about 98% failed
+
+| Run | All requests | Failed, all | Failed % | Bot requests | Bot 429 | Bot 403 | Bot orders accepted | Laptop's bot requests (same label) | Laptop's all requests |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 98,883 | 97,281 | 98.38 | 97,351 | 97,281 | 0 | 70 | 10 | 3,595 |
+| on1 | 98,861 | 96,910 | 98.03 | 96,910 | 96,840 | 70 | 0 | 70 | 3,791 |
+| off2 | 104,244 | 102,694 | 98.51 | 102,764 | 102,694 | 0 | 70 | 33 | 3,497 |
+| on2 | 106,945 | 104,924 | 98.11 | 104,924 | 104,854 | 70 | 0 | 101 | 2,680 |
+| off3 | 107,367 | 105,767 | 98.51 | 105,837 | 105,767 | 0 | 70 | 24 | 3,803 |
+| on3 | 98,355 | 96,423 | 98.04 | 96,423 | 96,353 | 70 | 0 | 75 | 2,370 |
+
+**Do not read the 98% as the stack failing.** The 10 bots send `POST /orders` in a loop for 15 s, one request after the other. On the VM the gateway answered a bot in about 1 ms (`bot place order` p50 1 ms in every run), so each bot sent about ten thousand requests, and nearly all of them got `429` from the rate limit (with the room, 70 got `403` for having no token). Gatling counts a 429 and a 403 as failed, so they are all but a handful of the failed requests (the failures-by-message lines name only `bot order accepted, found 429` and `found 403`), and the buyers' own failures were 0. The simulation's assertions are on the buyers' requests, which is why the exit code was 0. The rate limit's write bucket holds 5 tokens and gives 1 back every 5 s (`gateway/src/main/resources/application.yml`); that fits the same 70 requests (7 per bot) getting through in each run, as accepted orders without the room and as 403 with it. I read the settings and did not test that.
+
+**The request totals are therefore not comparable with the laptop's.** The laptop's 2,370 to 3,803 requests are mostly the buyers' own, because its bots sent only 10 to 101 requests per run (the table; from the Gatling output of `stall-2026-11-29/s1`). The VM's totals of about 98,000 to 107,000 come from bots that could send 96,353 to 105,837 requests each run. The percentiles over "All Requests" (p50 1 ms, p95 5 to 7 ms on the VM) are the bots' refusals, not the buyers'; use the buyers' table above. It also means the VM's gateway answered about 6,000 refusals per second beside the buyers (Gatling's mean of failed requests per second in `off1.run.log`: 6,080), more work for the rate limit than the laptop series gave it, with the buyers unaffected. The load was not the same load answered faster.
+
+### The sampler
+
+The sampler (`vm-sampler.sh`, every 2 s) and `analyze.py` ran as on the laptop; the figures are from `s1/analysis.txt`, except the last column. Every row is one measured run; the warm-ups are in the paragraph after the table.
+
+| Run | Samples over | Samples more than 5 s apart (longest gap) | Memory stall `some` / `full`, max | I/O stall `some` / `full`, max | Pages swapped out / in | Lowest `MemAvailable` (MiB) | Container limit hits, swap in a container | CPU stall `some`, mean over the Gatling window (largest sample) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| off1 | 130 s | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 28,042 | none | 41% (66%) |
+| on1 | 34 s | 0 (2.2 s) | 0% / 0% | 1% / 1% | 0 / 0 | 28,012 | none | 35% (70%) |
+| off2 | 131 s | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 27,959 | none | 36% (67%) |
+| on2 | 35 s | 0 (2.2 s) | 0% / 0% | 1% / 0% | 0 / 0 | 27,995 | none | 32% (68%) |
+| off3 | 132 s | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 27,916 | none | 36% (65%) |
+| on3 | 34 s | 0 (2.2 s) | 0% / 0% | 1% / 0% | 0 / 0 | 27,965 | none | 33% (69%) |
+
+The six warm-ups look the same: no gap over 5 s (the longest 2.2 s), memory stall 0%, I/O stall at most 1% (`some` and `full`), no swap, no container limit hit, the lowest `MemAvailable` 27,981 MiB. Samples came about every 2.0 s (64 samples over 130 s); the laptop's loop took about 2.7 s, so a gap over 5 s means about the same thing in both.
+
+For the laptop, from the section above: pages swapped out 3 to 4,109 per measured run, lowest `MemAvailable` 1,108 to 1,182 MiB, memory stall up to 17% (`full` 11%), I/O stall up to 37% (`full` 16%), up to 10 gaps over 5 s in a measured run (longest 6.6 s) and 31 in off1's warm-up (longest 19.8 s), the gateway container's limit hit 94 to 212 times in five of six runs, and one of 50 gateway health probes unanswered in 10 s.
+
+**The CPU stall column is my own sum, not in `analysis.txt`.** It is the growth of the `cpu_some_us` total in `s1/vm.tsv` between the "gatling started" and "gatling finished" times of each run (9 to 11 intervals of about 2 s), divided by the elapsed time, done with `awk`. It is the same kind of figure as the laptop's "CPU stall `some`, mean about 56% to 66%", but the laptop's mean covers its whole measured-run sampling window, so the two are not like for like. **On the VM the CPU stall was not near zero during the rush:** 32% to 41% on average over the 22 or 23 s, and 65% to 70% in the largest sample of each run. Outside the rush the VM was nearly idle (a mean of 6.3% to 6.6% over the whole measured-run window of the three runs without the room, which includes the wait for the check). `docker stats` (5 s samples, `s1/stats.txt`, whole series) peaked at 478% CPU for the gateway, 392% for Gatling and 338% for Order, on a machine with 800%; these are the peaks of three containers, not a total.
+
+### What this shows
+
+- **On this VM the failures did not happen.** Six runs, three with the room and three without: no buyer's request failed, Order's pool never queued, and the sampler saw no gap, no swap, no limit hit and a machine with 28 GB free. On the laptop the same runs of the same code had 3.3% to 27.4% of place order failing.
+- **The three promises held on the VM** in all twelve runs, with a bot flood of about 100,000 refused requests per run beside the buyers.
+- **What differs between the machines,** all at once: CPU (8 vCPUs against 4 threads, with the Docker VM given 4), memory (32 GB with no swap against about 4.9 GB for the Docker VM with 2 GiB of swap), disk (`pd-ssd` against the Docker Desktop VM's disk file on C:), and OS (Docker Engine on Linux against Docker Desktop in a WSL2 VM). Gatling shared the machine with the stack in both cases; on the VM it used up to about 3.9 cores at its peak by `docker stats`.
+- **So this supports** "the remaining failures and stalls on the laptop come from the machine, not from a code defect that shows under this load". It is one VM, one series and one run per label.
+- **It does not say which resource.** The run that would separate memory from CPU, `n2-highcpu-8` (8 vCPUs, 8 GB), was **not run**. The earlier reading of the laptop series (its stalls line up with CPU saturation, not memory) is neither confirmed nor contradicted here: the VM had more of both, and its CPU stall during the rush was not zero.
+- **It does not show** the code cannot hang or fail under other loads. The bots' request volume was far higher than the laptop's (96,353 to 105,837 per run against 10 to 101), so the two series did not put the same load on the gateway.
+
+### What was not reproduced
+
+- **The on2 gateway hang of 2026-11-23:** not seen on the VM (all 300 probes answered, the three room runs finished, no capture was taken). Three room runs on a much faster machine cannot show the hang is gone. Its cause is still **not found**.
+- **The 504s of B3:** none in the six runs (the buyers' failures were 0, and no WARN or ERROR line in the final logs). Cause **not found**.
+- **Redis commands timing out at 500 ms** (the first e2e run of 2026-11-28): the rate limit let nothing through without a decision in the six runs, and the room had 0 Redis failures in the three room runs. Not reproduced; cause **not found**.
+- **The off2 collapse of 2026-11-23, off1's 60 s timeouts and the 31 gaps of off1's laptop warm-up:** none seen on the VM. Their causes were not found either.
+- **Grafana and the demo start:** not tried on the VM. Grafana was not started.
+
+### What this does not settle
+
+- Which resource on the laptop is the cause (CPU, memory, disk, Docker Desktop's VM). `n2-highcpu-8` was not run, and no run limited the VM's CPUs, memory or disk.
+- Whether the laptop's host (the Windows side) starved the Docker VM: still not measured.
+- Whether anything fails on the VM at a bigger rush; this series is 700 buyers for 140 tickets only.
+- The spread between runs: one run per label. For example on2's arrival to final outcome p95 is 274 ms against 242 and 256 ms in on3 and on1, and I cannot say if that is noise.
+
+### Cost and cleanup
+
+The VM was deleted after the results were fetched, and the instances list and the disks list were empty afterwards (that listing is not saved in `target/`). No cost figure is given here, and none was looked up.
+
+### Deviations from the plan
+
+- The smoke run was added before the series, so off1 did not start on a freshly built stack.
+- The CPU stall column is my own sum from `vm.tsv`, not a figure of the analysis script, and the laptop's equivalent covers a different window.
+- The Prometheus windows are 23 or 24 s because the rushes are short; the laptop series' windows are not in the files I used.
+- The watchdog's rule (a probe that fails or a `docker exec` of 10 s or more) never fired, so no thread dump or capture exists for the VM.
+- The gateway's and Order's compose logs hold only the last container, so the log check above covers on3 for those two services and the whole series for the others.
+
+Files: `load-tests/target/gcp-2026-11-29-0609/` and `load-tests/target/gcp-2026-11-29-0609.tar.gz` (not committed, `target/`): `host-info.txt`, `promises.txt`, `timeline.txt`, `startup.log`, `smoke.log`, `compose-logs.txt`, and in `s1/` `driver.log`, `analysis.txt`, `stats.txt`, `vm.tsv`, `<label>.run.log`, `<label>.warmup.log` and `<label>/` (the Gatling report, `report.txt`, `buyers.csv`, `probes.log`). The laptop's `load-tests/target/stall-2026-11-29/` is the comparison. The scripts and how to run them are in `load-tests/cloud/` (its `README.md`).
 
 ## Old 512 MB default: stepped runs
 

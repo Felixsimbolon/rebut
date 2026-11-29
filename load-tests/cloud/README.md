@@ -2,7 +2,7 @@
 
 The six runs of 2026-11-29 (`load-tests/RESULTS.md`, "Stalls under load") ran on a laptop with 2 cores, where the Docker VM had 4 CPUs that were shared with everything else on the machine. The question these scripts answer is whether the failures that remain (504s, slow starts, 60 second timeouts) come from that laptop's CPU and disk. The same stack, the same `series.sh` and the same labels (`off1 on1 off2 on2 off3 on3`) run on a rented Linux machine with 8 vCPUs and an SSD. If the failures stay, the laptop was not the cause. If they go, the laptop was part of it, but see "What this does and does not tell you" before saying which part.
 
-Nothing here has been run against a real project. The scripts were written and syntax checked without access to a VM, so expect to fix a thing or two on the first try. What was checked and what was not is listed at the end.
+The scripts were run once, on 2026-11-29; the first try needed three fixes (a literal backslash n in the create command, `MSYS_NO_PATHCONV` in the settings, a tilde in the scp paths), which are in. The result is in `load-tests/RESULTS.md`, "The same series on a Google Cloud VM": no buyer's request failed, the three promises held, and the causes of the laptop's hang, 504s and Redis timeouts were not found. What was checked, what that run showed and what is still untested is listed at the end.
 
 ## What the scripts do
 
@@ -118,14 +118,14 @@ What it does, in order:
 
 1. Preflight: Docker answers, the pressure files exist, `./mvnw` starts. This is so a missing piece shows in the first minute and not after an hour.
 2. `host-info.txt`: `nproc`, `free -m`, `lscpu`, the machine type and CPU platform from the metadata server, the disk type and size set by `create-vm.sh`, the block devices, Docker's version and cgroup driver, Java.
-3. The stack from nothing, as on 2026-11-29: `down -v`, then `up --build --wait` with `docker-compose.yml` and `docker-compose.load.yml`, then `up -d prometheus`. The image builds take several minutes. The sampler and the docker stats loop run during the start too.
+3. The stack from nothing, as on 2026-11-29: `down -v`, then `up --build --wait` with `docker-compose.yml` and `docker-compose.load.yml`, then `up -d prometheus`. The whole start took 157 s on 2026-11-29 (`timeline.txt`), images built included. The sampler and the docker stats loop run during the start too.
 4. A **smoke run** of 40 buyers for 8 tickets (not in the 2026-11-29 run). It fills the Maven cache of the Gatling container and proves the promise check works. If it does not pass the check, the script stops here. `SKIP_SMOKE=1` skips it.
 5. `series.sh` with the `rebut-sampler` container (`vm-sampler.sh` every 2 s) and `docker-stats-loop.sh` beside it, labels `off1 on1 off2 on2 off3 on3`. Each label recreates Order and the gateway, runs a 200:40 warm-up, a pause, the measured 700:140 run (the "on" labels with `WAITING_ROOM=1 ADMIT_RATE=40`), and a pause. The watchdog runs beside each. These are the commands and parameters of 2026-11-29.
 6. `analyze.py` on the sampler output (`s1/analysis.txt`).
 7. The three-promise check, written to `promises.txt`. See "The promise check" below.
 8. The compose logs, then `docker compose down -v` (the VM is deleted afterwards, so nothing is kept), then one tarball: `~/rebut-results/gcp-<date and time>.tar.gz`, with `latest.tar.gz` pointing to it.
 
-On the laptop the series took about an hour (00:24 to 01:23 in `RESULTS.md`) plus about 4.7 minutes for the cold start. I do not know how long it takes on the VM.
+On the laptop the series took about an hour (00:24 to 01:23 in `RESULTS.md`) plus about 4.7 minutes for the cold start. On the VM on 2026-11-29 the cold start took 157 s and the series 27 min 40 s (`timeline.txt`), plus the smoke run before it.
 
 Look at progress:
 
@@ -185,7 +185,7 @@ Both should print `Listed 0 items.` (or only things you made yourself). A disk t
 
 ## The promise check
 
-The three promises (never more tickets sold than exist, held tickets always go back on sale, nobody charged without tickets or a refund; see the top of the main `README.md`) are checked by `run.sh` itself after every run: it starts `./mvnw -Pe2e -pl e2e-tests -am verify` with `VerifyLoadRunTest` on the VM host against the stack's published ports. On 2026-11-29 that step failed in all twelve calls because `series.sh` had exported `MSYS_NO_PATHCONV=1`, which stops Git Bash from converting the Maven wrapper's class path. The variable is unset for `run.sh` now, and on Linux it does nothing. The line `[e2e] load run: ...` is printed only after the check has passed, so `promises.txt` marks a run as "PROMISES HELD" when it is in the log and "NO RESULT" when it is not. Gatling's own pass or fail (over 1% of requests failed) is a different thing and is in the "gatling exit code" line.
+The three promises (never more tickets sold than exist, held tickets always go back on sale, nobody charged without tickets or a refund; see the top of the main `README.md`) are checked by `run.sh` itself after every run: it starts `./mvnw -Pe2e -pl e2e-tests -am verify` with `VerifyLoadRunTest` on the VM host against the stack's published ports. On 2026-11-29 that step failed in all twelve calls because `series.sh` had exported `MSYS_NO_PATHCONV=1`, which stops Git Bash from converting the Maven wrapper's class path. The variable is unset for `run.sh` now, and on Linux it does nothing; on the VM the check ran in all 13 runs of 2026-11-29 (the smoke run, six warm-ups and six measured runs) and passed in each. The line `[e2e] load run: ...` is printed only after the check has passed, so `promises.txt` marks a run as "PROMISES HELD" when it is in the log and "NO RESULT" when it is not. Gatling's own pass or fail (over 1% of requests failed) is a different thing and is in the "gatling exit code" line.
 
 ## What this does and does not tell you
 
@@ -194,9 +194,10 @@ The VM differs from the laptop in more than CPU and disk, and a result should be
 - 8 vCPUs and 32 GB against a Docker VM of 4 CPUs and about 4.9 GB. The compose memory limits add up to more than 4.9 GB (see `RESULTS.md`) and far less than 32 GB, so memory oversubscription is gone too. A clean series would say "not the stack alone" and would not separate CPU from memory. To try separating them, run with the same CPUs and less memory: `MACHINE_TYPE=n2-highcpu-8` (8 vCPUs, 8 GB). I have not run it.
 - No swap is configured on the VM; the laptop's Docker VM had 2 GiB.
 - Docker runs natively on Linux and not inside Docker Desktop's VM, so there is no Windows host between the containers and the hardware, and the sampler reads the real host.
-- The smoke run (step 8.4) means off1 starts after the stack has seen a little traffic; on 2026-11-29 it started from the freshly built stack.
+- The smoke run (step 8.4) means off1 starts after the stack has seen a little traffic; on the laptop on 2026-11-29 it started from the freshly built stack.
 - The gateway hang of 2026-11-23 has not been seen again, so six runs without it prove little either way.
 - Six runs, one of each, were what 2026-11-29 had; the noise between runs there was large.
+- **What the one VM series of 2026-11-29 gave:** no buyer's request failed in six runs, no sampler gap over 5 s, no swap, and the promises held; the hang, the 504s and the Redis timeouts did not occur, so they were not reproduced and their causes are not found. The `n2-highcpu-8` run was not made, so memory and CPU are still not separated. The bots sent about 100,000 requests per run on the VM against 10 to 101 on the laptop, so Gatling's "All Requests" failure rate reads about 98% and its totals cannot be compared with the laptop's; use the buyers' rows. Details are in `RESULTS.md`.
 
 ## Troubleshooting
 
@@ -221,11 +222,12 @@ Checked, on the Windows laptop, without any cloud resource:
 - The Docker and Adoptium apt repositories list `docker-ce`, `docker-compose-plugin`, `docker-buildx-plugin` and `temurin-25-jdk` for Ubuntu 24.04 (noble).
 - The `gcloud compute instances create` flags used (`--max-run-duration`, `--instance-termination-action`, `--boot-disk-type`, `--metadata`) exist in the installed gcloud.
 
-Not checked, because each needs a real VM:
+Not checked before the run, each needing a real VM, and what the run of 2026-11-29 showed:
 
-- Any `gcloud` call against a project: create, delete, scp, ssh, the quota commands and the lists.
-- Whether `n2-standard-8` exists in `asia-southeast2-a`, and the free trial's limits.
-- `setup-vm.sh` end to end, and that the Ubuntu 24.04 GCP kernel has `/proc/pressure` on.
-- The sampler container with `--cgroupns=host` on Docker Engine with the systemd cgroup driver, and the watchdog's `jcmd` sidecar on Linux.
-- The Gatling container's `chown` step that `run.sh` now does on Linux, and everything after it, including the promise check on the VM host.
-- How long the series takes there and what it shows.
+- `gcloud` calls against a project: create, ssh, scp and the series worked after the three fixes named at the top. The VM was deleted after the results were fetched and the instances and disks lists were empty afterwards (that listing is not saved in a file). The quota commands and the free trial's limits were not checked.
+- `n2-standard-8` exists in `asia-southeast2-a` (the VM ran there, `host-info.txt`), and the Ubuntu 24.04 GCP kernel (7.0.0-1018-gcp) has `/proc/pressure`. `setup-vm.sh` end to end: the VM ended with Docker Engine 29.10.1 and Temurin 25.0.5.1 and the series ran; its output is not in the saved results, so how long it took and whether it needed a second run are not known.
+- The sampler container with `--cgroupns=host` on Docker Engine with the systemd cgroup driver: it worked (`s1/vm.tsv` has the per-container cgroup columns and `analysis.txt` reports limit hits per container).
+- The Gatling container's `chown` step and everything after it, including the promise check on the VM host: it worked, and the check passed in 13 of 13 runs.
+- How long the series takes: 27 min 40 s for the six runs and 157 s for the cold start, plus the smoke run (`timeline.txt`).
+
+Still not checked: the watchdog's `jcmd` sidecar on Linux (its rule never fired, so no capture was taken), and the `n2-highcpu-8` run named above.
