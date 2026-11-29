@@ -17,11 +17,14 @@ ord=rebut-order-service-1
 # jcmd is not in the service images (JRE). A privileged JDK container in the target's PID namespace binds the target's
 # /tmp over its own (the attach socket lives there) and runs jcmd as the target's user, against PID 1 (the JVM).
 jdump() { # container outfile-prefix
-  local c=$1 prefix=$2 uid
+  local c=$1 prefix=$2 uid dest
   uid=$(timeout 10 docker exec "$c" id -u 2>/dev/null) || uid=999
   # The classic dump comes back on stdout; the JSON dump is written by the target into its own /tmp and copied out.
   timeout 90 docker run --rm --privileged --pid=container:"$c" --network none --memory 256m eclipse-temurin:25-jdk sh -c     "mount --bind /proc/1/root/tmp /tmp && setpriv --reuid=$uid --regid=$uid --clear-groups sh -c 'jcmd 1 Thread.print -e; echo =====JSON-DUMP; jcmd 1 Thread.dump_to_file -format=json /tmp/threads.json'"     > "$prefix-jcmd-run.txt" 2>&1
-  timeout 30 docker cp "$c:/tmp/threads.json" "$(cygpath -w "$prefix-threads.json")" > /dev/null 2>&1
+  # docker.exe under Git Bash needs a Windows path; on Linux there is no cygpath and the path is used as it is.
+  dest="$prefix-threads.json"
+  if command -v cygpath > /dev/null; then dest=$(cygpath -w "$dest"); fi
+  timeout 30 docker cp "$c:/tmp/threads.json" "$dest" > /dev/null 2>&1
   timeout 10 docker exec "$c" rm -f /tmp/threads.json > /dev/null 2>&1
 }
 

@@ -16,9 +16,11 @@ while :; do
   vm=$(awk '$1=="pswpin"||$1=="pswpout"||$1=="pgmajfault"{printf "%s ", $2}' /proc/vmstat)
   mi=$(awk '$1=="MemAvailable:"||$1=="SwapFree:"||$1=="Dirty:"||$1=="Writeback:"{a[$1]=$2} END{printf "%s %s %s %s", a["MemAvailable:"], a["SwapFree:"], a["Dirty:"], a["Writeback:"]}' /proc/meminfo)
   cg=""
-  for d in /sys/fs/cgroup/docker/*/; do
+  # Docker Desktop's VM uses the cgroupfs driver (docker/<id>); Docker Engine on a systemd host (Ubuntu) uses
+  # system.slice/docker-<id>.scope. A glob that matches nothing is skipped by the memory.events test.
+  for d in /sys/fs/cgroup/docker/*/ /sys/fs/cgroup/system.slice/docker-*.scope/; do
     [ -f "$d/memory.events" ] || continue
-    id=$(basename "$d" | cut -c1-12)
+    id=$(basename "$d" | sed 's/^docker-//; s/\.scope$//' | cut -c1-12)
     cur=$(cat "$d/memory.current")
     ev=$(awk '$1=="high"||$1=="max"||$1=="oom"||$1=="oom_kill"{printf "%s:", $2}' "$d/memory.events")
     sw=$(cat "$d/memory.swap.current" 2>/dev/null)

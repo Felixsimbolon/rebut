@@ -104,6 +104,11 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
 gatling_end=$(date +%s)
 echo "[load] gatling finished at $gatling_end"
+# On Linux the container runs as root and leaves root-owned files in load-tests/target, which this script's own rm cannot
+# remove at the next run. Docker Desktop maps ownership, so Git Bash does not need this.
+if [[ "$(uname -s)" == Linux ]]; then
+  docker run --rm -v "$repo/load-tests/target:/t" alpine chown -R "$(id -u):$(id -g)" /t
+fi
 wait
 
 category=$(grep '^category=' "$run_file" | cut -d= -f2)
