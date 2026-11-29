@@ -31,7 +31,7 @@ gcloud compute instances create "$VM_NAME" \
   --image-family "$IMAGE_FAMILY" --image-project "$IMAGE_PROJECT" \
   --boot-disk-size "${DISK_GB}GB" --boot-disk-type "$DISK_TYPE" --boot-disk-auto-delete \
   --max-run-duration "${MAX_RUN_HOURS}h" --instance-termination-action DELETE \
-  --labels purpose=rebut-load
+  --labels purpose=rebut-load \n  --metadata "rebut-disk-type=$DISK_TYPE,rebut-disk-gb=$DISK_GB"
 
 echo
 echo "Created. Next: load-tests/cloud/push-code.sh"
