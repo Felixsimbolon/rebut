@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rebut manage events</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="app.css">
+  <script src="nav.js" defer></script>
+  <script type="module" src="admin.js"></script>
+</head>
+<body>
+  <header class="site">
+    <nav class="site-nav" aria-label="Pages">
+      <a class="brand" href="./">Rebut</a>
+      <ul>
+        <li><a href="./">Buy tickets</a></li>
+        <li><a href="admin.html" aria-current="page">Manage events</a></li>
+        <li><a href="rush.html">Load test</a></li>
+      </ul>
+    </nav>
+  </header>
+
+  <main class="page wide">
+    <h1>Manage events</h1>
+    <p class="lede">Create events and their ticket categories, change them, and turn an event's waiting room on or off. There is no login: anyone who can open this page can change the events.</p>
+    <p id="sim-note" class="notice" hidden>Simulated data. No backend is running behind this page, so the events and counts on it are made up by the page itself and kept only in this browser tab.</p>
+    <p id="live" class="sr-only" role="status"></p>
+
+    <div class="admin-layout">
+      <section aria-labelledby="events-h" class="admin-events">
+        <div class="head-row">
+          <h2 id="events-h">Events</h2>
+          <button type="button" id="events-refresh">Refresh</button>
+        </div>
+        <form id="create-event" class="inline-form">
+          <label>New event name <input id="new-event" type="text" maxlength="200" autocomplete="off" required></label>
+          <button type="submit" class="primary">Create event</button>
+        </form>
+        <p id="create-message" class="message" role="status"></p>
+        <p id="events-state" class="muted" role="status">Loading the events.</p>
+        <ul id="event-list" class="cards scroll"></ul>
+      </section>
+
+      <section id="detail" aria-labelledby="detail-h" hidden>
+        <h2 id="detail-h" tabindex="-1"></h2>
+        <p id="detail-state" class="muted" role="status"></p>
+
+        <div class="sub-panel">
+          <h3>Event name</h3>
+          <form id="rename-form" class="inline-form">
+            <label>Name <input id="rename-input" type="text" maxlength="200" autocomplete="off" required></label>
+            <button type="submit">Save name</button>
+          </form>
+          <p id="rename-message" class="message" role="status"></p>
+          <div class="danger-zone">
+            <button type="button" id="delete-event" class="danger">Delete event</button>
+            <div id="delete-confirm" class="confirm-row" hidden>
+              <p>Delete this event? This cannot be undone. Inventory refuses while any of its categories has tickets held or sold.</p>
+              <div class="row">
+                <button type="button" id="delete-yes" class="danger">Yes, delete it</button>
+                <button type="button" id="delete-no">Keep it</button>
+              </div>
+            </div>
+            <p id="delete-message" class="message" role="status"></p>
+          </div>
+        </div>
+
+        <div class="sub-panel">
+          <h3>Waiting room</h3>
+          <p id="room-state" role="status"></p>
+          <form id="room-form" class="inline-form">
+            <label>Admit rate per second <input id="room-rate" type="number" min="1" inputmode="numeric" required></label>
+            <button type="submit" id="room-on" class="primary">Turn on</button>
+            <button type="button" id="room-off" hidden>Turn off</button>
+          </form>
+          <p class="muted">The room is set up with the categories the event has at that moment. After you add or delete a category, press Change rate so the room uses the current list.</p>
+          <p id="room-message" class="message" role="status"></p>
+        </div>
+
+        <h3>Categories</h3>
+        <p id="categories-state" class="muted" role="status"></p>
+        <div id="categories"></div>
+
+        <div class="sub-panel">
+          <h3>Add a category</h3>
+          <form id="add-category">
+            <div class="category-fields">
+              <label>Name <input id="add-name" type="text" maxlength="200" autocomplete="off" required></label>
+              <label>Price, whole rupiah <input id="add-price" type="number" min="1" inputmode="numeric" required></label>
+              <label>Total tickets <input id="add-total" type="number" min="1" inputmode="numeric" required></label>
+            </div>
+            <div class="row">
+              <button type="submit" class="primary">Add category</button>
+            </div>
+            <p id="add-message" class="message" role="status"></p>
+          </form>
+        </div>
+      </section>
+    </div>
+  </main>
+
+  <footer class="foot">
+    <p>Demo service for Rebut. It controls Docker containers on this machine, so it listens on localhost only.</p>
+  </footer>
+</body>
+</html>

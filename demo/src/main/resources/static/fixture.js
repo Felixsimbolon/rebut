@@ -1,18 +1,18 @@
 // Development only: fake snapshots so the page can be checked without the stack. None of these numbers are real.
-// ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
+// On rush.html, ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
 // first call of the Buy it yourself panel answer 429.
 const SIZES = [["north", "North stand", 105], ["east", "East stand", 75], ["south", "South stand", 75], ["west", "West stand", 45]];
 const RUSH_SECONDS = 20;
 // How long the pretend hold lasts and how long each pretend step of an order takes. Made up for the page.
-const HOLD_MS = 120000;
-const PENDING_MS = 1000;
+export const HOLD_MS = 120000;
+export const PENDING_MS = 1000;
 const LATENCY_MS = 250;
 
 const params = new URLSearchParams(location.search);
 const orders = new Map();
 
 /** What the pretend gateway would say about an order now, from the time since it was placed or paid. */
-function statusOf(order, now) {
+export function statusOf(order, now) {
   if (now - order.at < PENDING_MS) return "PENDING";
   if (!order.paid) return now - order.at < PENDING_MS + HOLD_MS ? "HELD" : "EXPIRED";
   const since = now - order.paid.at;

@@ -199,7 +199,7 @@ Grafana at http://localhost:3000 gets Tempo as a second data source, and Tempo's
 docker compose --profile demo up --build
 ```
 
-Then open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
+Then open http://localhost:8085 for the store; the page that runs a rush is http://localhost:8085/rush.html (see [Live demo](#live-demo)). Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
 
 ### Tests and load tests
 
@@ -641,11 +641,21 @@ The full tables, the method, the four gateway runs and what changed between them
 
 ## Live demo
 
+The demo service serves three pages with one top nav, and the page talks only to the demo service, never to the gateway or Inventory itself:
+
+| Page | Path | What it is |
+| --- | --- | --- |
+| Buy tickets | `/` | The store. A list of events, an event's categories with name, price and available count, a quantity (up to `demo.max-tickets-per-order`) and an optional email, then the waiting room when the event has one, the order, the hold countdown, payment with a test card and the follow to the final status, as in the Buy it yourself panel below. My orders lists the orders of this browser tab with their status and a Cancel button while an order is `HELD`. Rush events from the load test show up here too. |
+| Manage events | `/admin.html` | Create, rename and delete events; for each event create, rename and delete categories and change a category's price or total; turn the event's waiting room on or off with an admit rate; see available, held and sold per category from Inventory's summary. A refusal from Inventory (409) is shown in the words it sent. There is no login, like the rest of the demo. |
+| Load test | `/rush.html` | The rush page described in the rest of this section. It used to be the page at `/`. |
+
+The demo service reaches Inventory's admin endpoints and the gateway's management port on the compose network (`/api/admin/...`), and the gateway's public and buyer endpoints (`/api/buy/...`). Opening any of the three pages with `?fixture` runs it on a simulation in the browser, with no backend: `fixture-store.js` answers the store and the admin page (its state lives in the tab's `sessionStorage`, so an event made on the admin page shows in the store of the same tab) and `fixture.js` answers the load test page. Each page says on it that the data is simulated. The top nav keeps `?fixture` on its links. For static hosting such as Vercel, serve the folder `demo/src/main/resources/static` and open `/?fixture` for the store, `/admin.html?fixture` and `/rush.html?fixture`; the pages without `?fixture` need the demo service behind them.
+
 [A recording of one demo run](docs/demo.webm) (webm, 37 seconds: the Stadium tab filling, `order-service` killed and started, the three promises passing). It is a recording of a demo run, not a measurement, and the minutes spent waiting for Order to come back are cut to a few sampled frames.
 
 A browser page that runs a ticket rush through the real gateway and shows it as it happens: tickets going from available to held to sold, buyers waiting in the room, bots being refused, and a service killed in the middle of the rush while the three promises are checked again and again.
 
-Start it with the command under [Run it](#start-the-live-demo) and open http://localhost:8085. Without `--profile demo` nothing changes: the demo service is not started.
+Start it with the command under [Run it](#start-the-live-demo) and open http://localhost:8085/rush.html. Without `--profile demo` nothing changes: the demo service is not started.
 
 > **Warning: the demo container mounts the Docker socket**, so it can start and kill containers and control the Docker host. Never expose its port or run the profile on a shared machine. The full warning is under [Run it](#start-the-live-demo).
 
@@ -666,7 +676,7 @@ What the page shows:
 | Services | Docker's state of each service, whether it answers, a few of its own counters, and Kill (SIGKILL) and Start buttons. |
 | Recent events | Rush started, room opened, service killed or started, sold out, promises that changed, errors. |
 
-The Stadium tab uses Three.js 0.187.0, copied into `demo/src/main/resources/static/vendor/three/0.187.0/` with its licence and loaded through an import map, so the page needs no CDN and no build step. The page loads it only when the Stadium tab is first opened. Opening the page with `?fixture` feeds it canned snapshots from `fixture.js` instead of the stream, to work on the page without the stack; the numbers in it are not real.
+The Stadium tab uses Three.js 0.187.0, copied into `demo/src/main/resources/static/vendor/three/0.187.0/` with its licence and loaded through an import map, so the page needs no CDN and no build step. The page loads it only when the Stadium tab is first opened. Opening `rush.html` with `?fixture` feeds it canned snapshots from `fixture.js` instead of the stream, to work on the page without the stack; the numbers in it are not real.
 
 **Buy it yourself: unit-tested, and run against the real stack on 2026-11-28 for a paid order, a declined one and the email (see [What is proven](#what-is-proven-and-what-is-not-yet)).** The visitor's orders are real orders in the rush's event, so the three promises check them like any other. They are counted apart from the simulated buyers and bots (orders by status, confirmed tickets, and a "You" row in the Gateway panel), so the buyers' numbers stay about the buyers. A visitor order placed after the rush has ended starts the hold clock of promise 2 from that order, because its tickets are held for a full hold time from then. The visitor's tickets are drawn in a teal, round tile in the Stands tab and in a teal seat in the Stadium tab, as the last of the sold or held ones of the stand, because Inventory does not pick seats. With `?fixture` the panel simulates the queue, the order and the payment in `fixture.js`; the page-level notice says the data is simulated and no backend is running, and the email field is disabled with a note that no email is sent there. The page follows an order until its final status; for a paid order that is `EXPIRED` it keeps checking for the refund up to the demo service's own limit (the hold time, the margin and two minutes, sent to the page as `followSeconds` in `/api/config`), then says plainly that it stopped following and what the order was at that point. The demo module has no browser tests: the proxy, the visitor order tracking and the promise interaction have unit tests, the page was clicked through in `?fixture` mode in headless Chrome, and on 2026-11-28 a script drove the real panel once in headless Chromium (email, stand, approved card, `CONFIRMED`) without console errors. The waiting room path of the panel and the slow card cases have not been run.
 

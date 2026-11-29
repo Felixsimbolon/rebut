@@ -3,155 +3,88 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Rebut live rush</title>
+  <title>Rebut tickets</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="app.css">
-  <script type="importmap">
-  { "imports": { "three": "./vendor/three/0.187.0/three.module.js", "three/addons/": "./vendor/three/0.187.0/" } }
-  </script>
-  <script src="app.js" defer></script>
+  <script src="nav.js" defer></script>
+  <script type="module" src="store.js"></script>
 </head>
 <body>
-  <header class="top">
-    <div>
-      <h1>Rebut: a ticket rush, live</h1>
-      <p class="lede">Buyers rush a small event through the real gateway. Watch tickets go from available to held to sold, and kill a service mid-rush.</p>
-    </div>
-    <p class="notice">This page is a demo. Its numbers are not measurements. Measured results are in the README.</p>
+  <header class="site">
+    <nav class="site-nav" aria-label="Pages">
+      <a class="brand" href="./">Rebut</a>
+      <ul>
+        <li><a href="./" aria-current="page">Buy tickets</a></li>
+        <li><a href="admin.html">Manage events</a></li>
+        <li><a href="rush.html">Load test</a></li>
+      </ul>
+    </nav>
   </header>
 
-  <div id="connection" class="banner" role="status" hidden>Stream lost. Trying again.</div>
+  <main class="page">
+    <h1>Buy tickets</h1>
+    <p class="lede">Pick an event, choose your tickets and pay with a test card. No real money moves: the card is a token for the fake bank.</p>
+    <p id="sim-note" class="notice" hidden>Simulated data. No backend is running behind this page, so the events, orders and payments on it are made up by the page itself and kept only in this browser tab.</p>
 
-  <main class="layout">
-    <div class="col">
-    <section class="panel tickets" aria-labelledby="tickets-h">
-      <h2 id="tickets-h">Tickets</h2>
-      <div class="tabs" role="tablist" aria-label="Ticket views">
-        <button role="tab" id="tab-tiles" aria-selected="true" aria-controls="view-tiles">Stands</button>
-        <button role="tab" id="tab-stadium" aria-selected="false" aria-controls="view-stadium" tabindex="-1">Stadium</button>
+    <nav class="subnav" aria-label="Store">
+      <a href="#events" id="nav-events">Events</a>
+      <a href="#orders" id="nav-orders">My orders</a>
+      <a href="#checkout" id="nav-checkout" hidden>Checkout</a>
+    </nav>
+    <p id="live" class="sr-only" role="status"></p>
+
+    <section id="view-events" class="view" aria-labelledby="events-h">
+      <div class="head-row">
+        <h2 id="events-h" tabindex="-1">Events</h2>
+        <button type="button" id="events-refresh">Refresh</button>
       </div>
-      <div id="view-tiles" role="tabpanel" aria-labelledby="tab-tiles">
-        <ul class="legend" aria-label="Tile key">
-          <li><span class="tile available"></span> Available</li>
-          <li><span class="tile held"></span> Held, waiting for payment</li>
-          <li><span class="tile sold"></span> Sold</li>
-          <li class="yours-key" hidden><span class="tile yours-held"></span> Yours, held</li>
-          <li class="yours-key" hidden><span class="tile yours-sold"></span> Yours, sold</li>
-        </ul>
-        <p class="muted yours-key" hidden>Inventory does not pick seats. Your tickets are shown as the last of the held or sold tiles of the stand, in a round tile.</p>
-        <p id="tiles-state" class="muted">No rush yet. Start one to see its tickets.</p>
-        <div id="stands"></div>
-      </div>
-      <div id="view-stadium" role="tabpanel" aria-labelledby="tab-stadium" hidden>
-        <div id="stadium-key">
-        <ul class="legend" aria-label="Seat key">
-          <li><span class="seat-swatch available"></span> Available</li>
-          <li><span class="seat-swatch held"></span> Held, waiting for payment</li>
-          <li><span class="seat-swatch sold"></span> Sold</li>
-          <li class="yours-key" hidden><span class="seat-swatch yours"></span> Yours, held or sold</li>
-        </ul>
-        <p class="muted">Seats show counts, not which buyer has which seat. In each stand the first seats are the sold ones, then the held ones, then the rest.</p>
-        <p class="muted yours-key" hidden>Your tickets from Buy it yourself are drawn in their own colour, as the last of the sold or held seats of the stand.</p>
-        </div>
-        <p id="stadium-state" class="muted">No rush yet. Start one to see its stands.</p>
-        <div id="stadium-fallback" class="fallback" hidden>
-          <p>This browser cannot draw the 3D stadium. WebGL is off or missing, or the 3D code did not load. The Stands tab shows the same tickets.</p>
-          <button type="button" id="stadium-to-stands">Show the Stands tab</button>
-        </div>
-        <div id="stadium-box" class="stadium-box" hidden>
-          <div id="stadium-viewport" class="stadium-viewport"></div>
-          <div id="stadium-tags" class="stadium-tags" aria-hidden="true"></div>
-          <button type="button" id="stadium-back" class="stadium-back" hidden>Back to overview</button>
-        </div>
-        <p id="stadium-view" class="muted" role="status"></p>
-        <ul id="stadium-list" class="stand-list" aria-label="Stands" hidden></ul>
-      </div>
+      <p id="events-state" class="muted" role="status">Loading the events.</p>
+      <ul id="event-list" class="cards"></ul>
     </section>
 
-    <section class="panel buyers" aria-labelledby="buyers-h">
-      <h2 id="buyers-h">Buyers and orders</h2>
-      <div class="two">
-        <div>
-          <h3>Buyers by step</h3>
-          <table><tbody id="phase-rows"></tbody></table>
-        </div>
-        <div>
-          <h3>Orders by status</h3>
-          <table><tbody id="order-rows"></tbody></table>
-        </div>
-      </div>
-      <p id="orders-note" class="muted"></p>
-    </section>
-
-    <section class="panel gateway" aria-labelledby="gateway-h">
-      <h2 id="gateway-h">Gateway</h2>
-      <p class="muted">Answers to POST /orders, counted by this page. Bots and your own orders from Buy it yourself are counted apart.</p>
-      <table>
-        <thead><tr><th scope="col">Sender</th><th scope="col" class="n">Accepted</th><th scope="col" class="n">429 limited</th><th scope="col" class="n">403 refused</th><th scope="col" class="n">No answer or 5xx</th></tr></thead>
-        <tbody id="gateway-rows"></tbody>
-      </table>
-      <p id="gateway-metrics" class="muted"></p>
-    </section>
-    </div>
-    <div class="col">
-    <section class="panel controls" aria-labelledby="controls-h">
-      <h2 id="controls-h">Rush</h2>
-      <form id="rush-form">
-        <div class="fields">
-          <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
-          <label>Tickets <input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
-          <label>Bots <input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
-          <label>Admit rate per second <input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
-        </div>
-        <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
-        <div class="row">
-          <button type="submit" id="start" class="primary">Start rush</button>
-          <button type="button" id="stop">Stop rush</button>
-        </div>
-        <p id="form-message" class="message" role="status"></p>
-      </form>
-      <p id="run-line" class="muted">No rush yet.</p>
-    </section>
-
-    <section class="panel buy" aria-labelledby="buy-h">
-      <h2 id="buy-h">Buy it yourself</h2>
-      <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the card is a test token for the fake bank.</p>
-      <p id="buy-state" class="muted"></p>
-      <p id="buy-live" class="sr-only" role="status"></p>
-
-      <form id="buy-choose" class="buy-step" hidden>
-        <fieldset id="buy-stands">
-          <legend>Stand</legend>
+    <section id="view-event" class="view" aria-labelledby="event-h" hidden>
+      <a class="back" href="#events">All events</a>
+      <h2 id="event-h" tabindex="-1"></h2>
+      <p id="event-state" class="muted" role="status"></p>
+      <form id="choose" hidden>
+        <fieldset id="categories-box">
+          <legend>Category</legend>
         </fieldset>
-        <label>Tickets <input id="buy-qty" type="number" min="1" value="1" inputmode="numeric" required></label>
-        <p id="buy-qty-hint" class="muted"></p>
-        <label>Email, optional <input id="buy-email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="buy-email-hint"></label>
-        <p id="buy-email-hint" class="muted">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
+        <label>Tickets <input id="qty" type="number" min="1" value="1" inputmode="numeric" required aria-describedby="qty-hint"></label>
+        <p id="qty-hint" class="muted"></p>
+        <p id="total-line" class="total-line"></p>
+        <label>Email, optional <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="email-hint"></label>
+        <p id="email-hint" class="muted">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
+        <p class="muted">If this event has a waiting room, you join the line first and the page shows your place.</p>
         <div class="row">
-          <button type="submit" id="buy-go" class="primary">Buy tickets</button>
+          <button type="submit" id="go" class="primary">Buy tickets</button>
         </div>
-        <p id="buy-message" class="message" role="status"></p>
+        <p id="choose-message" class="message" role="status"></p>
       </form>
+    </section>
 
-      <div id="buy-queue" class="buy-step" hidden>
-        <h3 id="buy-queue-h" tabindex="-1">In the waiting room</h3>
+    <section id="view-checkout" class="view" aria-labelledby="checkout-h" hidden>
+      <h2 id="checkout-h" tabindex="-1">Checkout</h2>
+      <p id="checkout-what" class="muted"></p>
+
+      <div id="step-queue" hidden>
+        <h3>In the waiting room</h3>
         <dl class="numbers">
           <dt>Your place</dt><dd id="q-place"></dd>
           <dt>Estimated wait</dt><dd id="q-wait"></dd>
         </dl>
-        <p id="q-note" class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
+        <p class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
         <p id="q-limit" class="message error" role="status"></p>
         <button type="button" id="q-stop">Stop waiting</button>
       </div>
 
-      <div id="buy-order" class="buy-step" hidden>
-        <h3 id="buy-order-h" tabindex="-1">Your order</h3>
+      <div id="step-order" hidden>
         <p id="o-status-line"><span id="o-status" class="state"></span></p>
         <p id="o-explain"></p>
         <p id="o-hold" class="hold-line" hidden>Hold ends in <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
         <p id="o-details" class="muted"></p>
-        <form id="buy-pay" hidden>
-          <fieldset id="buy-cards">
+        <form id="pay-form" hidden>
+          <fieldset id="cards-box">
             <legend>Test card</legend>
           </fieldset>
           <div class="row">
@@ -159,34 +92,22 @@
           </div>
         </form>
         <p id="o-limit" class="message error" role="status"></p>
-        <button type="button" id="buy-again" hidden>Buy again</button>
-        <button type="button" id="buy-cancel" hidden>Stop following</button>
+        <div class="row">
+          <button type="button" id="o-cancel" class="danger" hidden>Cancel this order</button>
+          <button type="button" id="o-again" hidden>Buy again</button>
+          <button type="button" id="o-leave" hidden>Stop following</button>
+        </div>
       </div>
     </section>
 
-    <section class="panel promises" aria-labelledby="promises-h">
-      <h2 id="promises-h">The three promises</h2>
-      <p id="promises-state" class="muted">Checked live once a rush starts.</p>
-      <ol id="promise-list" class="promise-list"></ol>
-    </section>
-
-    <section class="panel room" aria-labelledby="room-h">
-      <h2 id="room-h">Waiting room</h2>
-      <p id="room-state" class="muted">Off for this rush.</p>
-      <dl id="room-numbers" class="numbers" hidden></dl>
-    </section>
-
-    <section class="panel services" aria-labelledby="services-h">
-      <h2 id="services-h">Services</h2>
-      <p class="muted">Kill sends SIGKILL to the container. The rush keeps going.</p>
-      <p id="services-state" class="muted">Waiting for Docker.</p>
-      <ul id="service-list" class="service-list"></ul>
-    </section>
-    </div>
-    <section class="panel events" aria-labelledby="events-h">
-      <h2 id="events-h">Recent events</h2>
-      <p id="events-state" class="muted">Nothing has happened yet.</p>
-      <ol id="event-list" class="event-list"></ol>
+    <section id="view-orders" class="view" aria-labelledby="orders-h" hidden>
+      <div class="head-row">
+        <h2 id="orders-h" tabindex="-1">My orders</h2>
+        <button type="button" id="orders-refresh">Refresh</button>
+      </div>
+      <p class="muted">The orders made from this browser tab. A new tab is a new buyer.</p>
+      <p id="orders-state" class="muted" role="status">Loading your orders.</p>
+      <ul id="order-list" class="order-list"></ul>
     </section>
   </main>
 

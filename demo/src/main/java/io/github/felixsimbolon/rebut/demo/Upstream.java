@@ -40,6 +40,10 @@ public class Upstream {
         return send("POST", url, json, headers, DEFAULT_TIMEOUT);
     }
 
+    public Reply patch(String url, String json, Map<String, String> headers) throws IOException, InterruptedException {
+        return send("PATCH", url, json, headers, DEFAULT_TIMEOUT);
+    }
+
     public Reply delete(String url) throws IOException, InterruptedException {
         return send("DELETE", url, null, Map.of(), DEFAULT_TIMEOUT);
     }

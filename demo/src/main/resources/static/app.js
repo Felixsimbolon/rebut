@@ -540,7 +540,7 @@ function connect() {
   };
 }
 
-// ?fixture feeds canned snapshots for developing the page without the stack; see fixture.js.
+// ?fixture feeds canned snapshots for developing the page without the stack; see fixture.js. The store and the admin page have their own, fixture-store.js.
 if (new URLSearchParams(location.search).has("fixture")) {
   document.querySelector(".notice").textContent = "Simulated data. No backend is running behind this page, so every number and every order on it is made up by the page itself.";
   import("./fixture.js").then((fixture) => {
