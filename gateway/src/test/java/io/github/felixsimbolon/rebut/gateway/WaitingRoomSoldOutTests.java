@@ -53,7 +53,7 @@ class WaitingRoomSoldOutTests {
     StringRedisTemplate redis;
 
     @Test
-    void whenEveryCategoryShowsZeroWaitingBuyersAreToldSoldOutAndAdmissionStopsUntilTicketsReturn() {
+    void whenEveryCategoryShowsZeroWaitingBuyersAreToldSoldOutAndAdmissionStopsUntilTicketsReturnForNewcomers() {
         RoomClient client = new RoomClient(port, managementPort, INVENTORY, redis);
         String[] ids = client.newEvent(0);
         String eventId = ids[0];
@@ -91,10 +91,14 @@ class WaitingRoomSoldOutTests {
             assertThat(checks).as("reads of Inventory's list over %.1f seconds", seconds)
                     .isLessThanOrEqualTo((long) Math.ceil(seconds) + 2);
 
-            // Tickets come back, for instance holds that ran out; the list shows them and admission resumes.
+            // Tickets come back, for instance holds that ran out. Those told SOLD_OUT left the queue, so a buyer
+            // who joins now is the one who gets the next token.
             INVENTORY.respondTo("/events/" + eventId + "/categories", 200, RoomClient.categoryList(categoryId, 4));
+            String returning = "returning-" + UUID.randomUUID();
             await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(500)).untilAsserted(() ->
-                    assertThat(redis.keys("wr:token:" + eventId + ":*").size()).isGreaterThan((int) admittedSoFar));
+                    assertThat(RoomClient.status(client.join(eventId, returning))).isIn("WAITING", "ADMITTED"));
+            await().atMost(Duration.ofSeconds(30)).pollInterval(Duration.ofMillis(500)).untilAsserted(() ->
+                    assertThat(RoomClient.status(client.me(eventId, returning))).isEqualTo("ADMITTED"));
             assertThat(management(eventId)).contains("\"soldOut\":false");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();

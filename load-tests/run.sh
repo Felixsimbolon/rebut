@@ -16,6 +16,9 @@
 #                  experiment, recreate the service with it yourself first.
 #   BOTS           how many bots send POST /orders in a loop during the rush, each with its own buyer id (default 0)
 #   BOT_SECONDS    how long the bots keep sending (default 20)
+#   KILL_AFTER_ORDERS  orders of the run's category that must exist before the kill (default a quarter of the buyers).
+#                  With Pattern B the stock gate keeps most buyers from writing a row, and one run had only 151 orders for
+#                  700 buyers, so the default of 175 was never reached and the run waited for the kill indefinitely.
 #   WAITING_ROOM   1 opens a waiting room for the run's event; buyers then queue, and bots (no token) must get no order
 #   ADMIT_RATE     buyers let in per second, needed with WAITING_ROOM=1
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and
@@ -70,7 +73,7 @@ if [[ -n "$kill_service" ]]; then
     if [[ "$kill_service" == payment-service ]]; then
       until [[ $(order_count "status not in ('PENDING','HELD','SOLD_OUT','FAILED','EXPIRED')") -ge 10 ]]; do sleep 0.5; done
     else
-      until [[ $(order_count true) -ge $((buyers / 4)) ]]; do sleep 0.5; done
+      until [[ $(order_count true) -ge ${KILL_AFTER_ORDERS:-$((buyers / 4))} ]]; do sleep 0.5; done
     fi
     echo "[load] orders by status when $kill_service is killed: $(docker exec rebut-postgres-1 psql -U postgres -d order_db -tAc       "select string_agg(status || '=' || n, ' ' order by status) from (select status, count(*) n from orders where category_id = '$category' group by status) s")"
     echo "[load] killing $kill_service at $(date +%s)"

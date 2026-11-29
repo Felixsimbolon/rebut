@@ -9,20 +9,27 @@ if cfg[1] ~= '1' then
   return {'CLOSED'}
 end
 
-local token = redis.call('HMGET', tokenPrefix .. buyer, 'token', 'expiresAt')
+local tokenKey = tokenPrefix .. buyer
+local token = redis.call('HMGET', tokenKey, 'token', 'expiresAt')
 if token[1] then
-  return {'ADMITTED', token[1], token[2]}
+  -- 1 only on the first read of this token, so the gateway can count buyers who saw ADMITTED.
+  return {'ADMITTED', token[1], token[2], redis.call('HSETNX', tokenKey, 'read', '1')}
 end
 
 local t = redis.call('TIME')
 local nowMs = string.format('%.0f', t[1] * 1000 + math.floor(t[2] / 1000))
 
 local rank = redis.call('ZRANK', queue, buyer)
+-- A buyer told SOLD_OUT stops polling, so leaving them queued would hand them a token if tickets come back.
+if redis.call('EXISTS', soldout) == 1 then
+  if rank then
+    redis.call('ZREM', queue, buyer)
+    redis.call('ZREM', seen, buyer)
+  end
+  return {'SOLD_OUT', rank and 1 or 0}
+end
 if rank then
   redis.call('ZADD', seen, nowMs, buyer)
-end
-if redis.call('EXISTS', soldout) == 1 then
-  return {'SOLD_OUT'}
 end
 
 local joined = 0

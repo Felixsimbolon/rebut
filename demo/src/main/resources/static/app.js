@@ -1,0 +1,486 @@
+"use strict";
+
+const $ = (id) => document.getElementById(id);
+
+const PHASES = [
+  ["scheduled", "Not arrived yet"],
+  ["queued", "In the waiting room"],
+  ["ordering", "Ordering"],
+  ["paying", "Paying"],
+  ["done", "Done"],
+  ["left", "Gave up or stopped"],
+];
+const KINDS = { rush: "Rush", room: "Room", service: "Service", "sold-out": "Sold out", promise: "Promise", error: "Error" };
+const ORDER_STATUS_ORDER = ["PENDING", "HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING", "CONFIRMED", "PAYMENT_FAILED",
+  "REFUND_PENDING", "REFUNDED", "EXPIRED", "SOLD_OUT", "FAILED"];
+
+let lastSnapshot = null;
+let formFilled = false;
+
+function text(parent, tag, value, className) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  if (className) node.className = className;
+  parent.appendChild(node);
+  return node;
+}
+
+function clear(node) {
+  while (node.firstChild) node.removeChild(node.firstChild);
+}
+
+function time(ms) {
+  return new Date(ms).toTimeString().slice(0, 8);
+}
+
+function seconds(ms) {
+  return Math.max(0, Math.round(ms / 1000));
+}
+
+/* Form */
+
+async function loadConfig() {
+  const config = await (await fetch("/api/config")).json();
+  const { defaults, limits } = config;
+  $("f-buyers").value = defaults.buyers;
+  $("f-tickets").value = defaults.tickets;
+  $("f-bots").value = defaults.bots;
+  $("f-admit").value = defaults.admitRate;
+  $("f-room").checked = defaults.waitingRoom;
+  $("f-buyers").max = limits.buyers;
+  $("f-tickets").max = limits.tickets;
+  $("f-bots").max = limits.bots;
+  $("f-admit").max = limits.admitRate;
+  rampSeconds = defaults.rampSeconds;
+  formFilled = true;
+  syncAdmit();
+}
+
+let rampSeconds = 10;
+
+function syncAdmit() {
+  $("f-admit").disabled = !$("f-room").checked;
+}
+
+function message(value, isError) {
+  const node = $("form-message");
+  node.textContent = value;
+  node.className = isError ? "message error" : "message";
+}
+
+async function post(url, body) {
+  const response = await fetch(url, {
+    method: "POST",
+    headers: body ? { "Content-Type": "application/json" } : {},
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  let detail = "";
+  if (!response.ok) {
+    try {
+      const problem = await response.json();
+      detail = problem.detail || problem.message || "";
+    } catch (e) {
+      detail = "";
+    }
+    throw new Error(detail || "The demo answered " + response.status + ".");
+  }
+  return response.json();
+}
+
+$("rush-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!formFilled) return;
+  message("Starting.", false);
+  $("start").disabled = true;
+  try {
+    await post("/api/rush", {
+      buyers: Number($("f-buyers").value),
+      tickets: Number($("f-tickets").value),
+      bots: Number($("f-bots").value),
+      waitingRoom: $("f-room").checked,
+      admitRate: Number($("f-admit").value),
+      rampSeconds,
+    });
+    message("Rush started.", false);
+  } catch (error) {
+    message(error.message, true);
+  }
+  if (lastSnapshot) renderControls(lastSnapshot);
+});
+
+$("stop").addEventListener("click", async () => {
+  try {
+    const result = await post("/api/rush/stop");
+    message(result.stopped ? "Rush stopped." : "No rush is running.", false);
+  } catch (error) {
+    message(error.message, true);
+  }
+});
+
+$("f-room").addEventListener("change", syncAdmit);
+
+/* Tabs */
+
+const tabs = [$("tab-tiles"), $("tab-stadium")];
+// The 3D code and Three.js load the first time the Stadium tab opens, so the page stays light until then.
+let stadium = null;
+let stadiumLoading = false;
+
+function ticketsView(s) {
+  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data };
+}
+
+async function openStadium() {
+  if (stadium) {
+    stadium.setActive(true);
+    return;
+  }
+  if (stadiumLoading) return;
+  stadiumLoading = true;
+  try {
+    const module = await import("./stadium.js");
+    stadium = module.mount();
+    if (lastSnapshot) stadium.update(ticketsView(lastSnapshot));
+    stadium.setActive(tabs[1].getAttribute("aria-selected") === "true");
+  } catch (error) {
+    $("stadium-fallback").hidden = false;
+    $("stadium-state").hidden = true;
+    $("stadium-key").hidden = true;
+  }
+  stadiumLoading = false;
+}
+
+function selectTab(selected) {
+  for (const tab of tabs) {
+    const on = tab === selected;
+    tab.setAttribute("aria-selected", String(on));
+    tab.tabIndex = on ? 0 : -1;
+    $(tab.getAttribute("aria-controls")).hidden = !on;
+  }
+  if (selected === tabs[1]) openStadium();
+  else if (stadium) stadium.setActive(false);
+}
+tabs.forEach((tab, index) => {
+  tab.addEventListener("click", () => selectTab(tab));
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
+    selectTab(next);
+    next.focus();
+  });
+});
+
+/* Rendering */
+
+function renderControls(s) {
+  const running = s.rush.state === "running";
+  $("start").disabled = running;
+  $("stop").disabled = !running;
+  const line = $("run-line");
+  if (s.rush.state === "idle") {
+    line.textContent = "No rush yet.";
+    return;
+  }
+  const end = s.rush.endedAt || s.at;
+  const how = running ? "Running for " : s.rush.state === "stopped" ? "Stopped after " : "Finished after ";
+  line.textContent = how + seconds(end - s.rush.startedAt) + " s. " + s.rush.buyers + " buyers, " + s.rush.tickets
+    + " tickets, " + s.rush.bots + " bots, waiting room " + (s.rush.waitingRoom ? "on at " + s.rush.admitRate + " per second" : "off") + ".";
+}
+
+const standNodes = new Map();
+
+function renderStands(s) {
+  const state = $("tiles-state");
+  const holder = $("stands");
+  if (s.inventory.status === "none") {
+    state.hidden = false;
+    state.textContent = s.rush.state === "idle" ? "No rush yet. Start one to see its tickets." : "Reading the tickets from Inventory.";
+    clear(holder);
+    standNodes.clear();
+    return;
+  }
+  if (s.inventory.status === "unavailable") {
+    state.hidden = false;
+    state.textContent = "Inventory is not answering (" + s.inventory.reason + "). The tiles show the last counts until it does.";
+    return;
+  }
+  state.hidden = true;
+  const stands = s.inventory.data;
+  const key = stands.map((x) => x.id).join(",");
+  if (holder.dataset.key !== key) {
+    clear(holder);
+    standNodes.clear();
+    holder.dataset.key = key;
+    for (const stand of stands) {
+      const section = document.createElement("section");
+      section.className = "stand";
+      const heading = document.createElement("h3");
+      text(heading, "strong", stand.name);
+      const counts = text(heading, "span", "");
+      const grid = document.createElement("div");
+      grid.className = "stand-tiles";
+      const tiles = [];
+      for (let i = 0; i < stand.total; i++) {
+        const tile = document.createElement("span");
+        tile.className = "tile available";
+        grid.appendChild(tile);
+        tiles.push(tile);
+      }
+      section.append(heading, grid);
+      holder.appendChild(section);
+      standNodes.set(stand.id, { counts, tiles });
+    }
+  }
+  for (const stand of stands) {
+    const node = standNodes.get(stand.id);
+    node.counts.textContent = stand.sold + " sold, " + stand.held + " held, " + stand.available + " available of " + stand.total;
+    const sold = stand.sold;
+    const held = stand.held;
+    node.tiles.forEach((tile, i) => {
+      const wanted = i < sold ? "sold" : i < sold + held ? "held" : "available";
+      const label = "tile " + wanted;
+      if (tile.dataset.state !== wanted) {
+        tile.dataset.state = wanted;
+        tile.className = label;
+      }
+    });
+  }
+}
+
+function rows(body, pairs, emptyText) {
+  clear(body);
+  if (pairs.length === 0) {
+    const tr = document.createElement("tr");
+    const td = text(tr, "td", emptyText, "muted");
+    td.colSpan = 2;
+    body.appendChild(tr);
+    return;
+  }
+  for (const [label, value] of pairs) {
+    const tr = document.createElement("tr");
+    text(tr, "td", label);
+    text(tr, "td", String(value), "n");
+    body.appendChild(tr);
+  }
+}
+
+function renderBuyers(s) {
+  const phases = s.buyers.phases;
+  rows($("phase-rows"), PHASES.filter(([key]) => key in phases).map(([key, label]) => [label, phases[key]]), "No rush yet.");
+  const by = s.orders.byStatus;
+  const known = ORDER_STATUS_ORDER.filter((k) => k in by);
+  const others = Object.keys(by).filter((k) => !ORDER_STATUS_ORDER.includes(k));
+  const pairs = known.concat(others).map((k) => [k, by[k]]);
+  if (s.orders.soldOutInQueue > 0) pairs.push(["Told sold out in the queue", s.orders.soldOutInQueue]);
+  rows($("order-rows"), pairs, "No orders yet.");
+  $("orders-note").textContent = s.rush.state === "idle" ? "" : s.orders.confirmedTickets + " of " + s.rush.tickets
+    + " tickets confirmed to buyers.";
+}
+
+// Built once and updated in place, so an open "Rule checked" stays open.
+const promiseNodes = new Map();
+
+function renderPromises(s) {
+  const list = $("promise-list");
+  $("promises-state").hidden = s.promises.length > 0;
+  for (const promise of s.promises) {
+    let node = promiseNodes.get(promise.number);
+    if (!node) {
+      const item = document.createElement("li");
+      item.className = "promise";
+      const head = document.createElement("div");
+      head.className = "promise-head";
+      const title = text(head, "strong", promise.number + ". " + promise.title);
+      const state = text(head, "span", "", "state");
+      const detail = text(item, "p", "", "promise-detail");
+      const details = document.createElement("details");
+      text(details, "summary", "Rule checked");
+      const rule = text(details, "p", "");
+      item.append(head, detail, details);
+      list.appendChild(item);
+      node = { title, state, detail, rule };
+      promiseNodes.set(promise.number, node);
+    }
+    node.state.textContent = promise.status.toUpperCase();
+    node.state.className = "state " + promise.status;
+    node.detail.textContent = promise.detail;
+    node.rule.textContent = promise.rule;
+  }
+}
+
+function renderRoom(s) {
+  const state = $("room-state");
+  const numbers = $("room-numbers");
+  const room = s.room;
+  if (room.status !== "ok") {
+    numbers.hidden = true;
+    state.hidden = false;
+    if (room.status === "unavailable") state.textContent = "The gateway's room status is not answering (" + room.reason + ").";
+    else if (s.rush.state === "idle") state.textContent = "Off until a rush with the waiting room starts.";
+    else if (!s.rush.waitingRoom) state.textContent = "Off for this rush.";
+    else state.textContent = "Closed. The rush is over.";
+    return;
+  }
+  state.hidden = true;
+  numbers.hidden = false;
+  clear(numbers);
+  const data = [["Letting in per second", room.data.rate], ["Waiting in line", room.data.queued],
+    ["Let in, token still valid", room.data.admitted], ["Sold out", room.data.soldOut ? "yes" : "no"]];
+  for (const [label, value] of data) {
+    text(numbers, "dt", label);
+    text(numbers, "dd", String(value));
+  }
+}
+
+function renderGateway(s) {
+  const body = $("gateway-rows");
+  clear(body);
+  const g = s.gateway;
+  const note = $("gateway-metrics");
+  if (!g.buyerOrders) {
+    const tr = document.createElement("tr");
+    const td = text(tr, "td", "No rush yet.", "muted");
+    td.colSpan = 5;
+    body.appendChild(tr);
+    note.textContent = "";
+    return;
+  }
+  for (const [label, v] of [["Buyers", g.buyerOrders], ["Bots", g.botOrders]]) {
+    const tr = document.createElement("tr");
+    text(tr, "th", label).scope = "row";
+    for (const value of [v.accepted, v.limited, v.forbidden, v.unavailable + v.other]) text(tr, "td", String(value), "n");
+    body.appendChild(tr);
+  }
+  if (g.metrics.status === "ok") {
+    const m = g.metrics.data;
+    note.textContent = "Gateway's own counters " + (m.sinceRushStart ? "since the rush began" : "since the gateway started") + ": "
+      + m.rateLimited + " limited, " + m.tokenRefused + " refused for a missing or bad token, " + m.joined + " joined the room, "
+      + m.admitted + " let in.";
+  } else {
+    note.textContent = "The gateway's own counters are not answering (" + g.metrics.reason + ").";
+  }
+}
+
+async function serviceAction(name, action, button) {
+  button.disabled = true;
+  try {
+    await post("/api/services/" + name + "/" + action);
+  } catch (error) {
+    message(name + ": " + error.message, true);
+  }
+}
+
+// Built once per service and updated in place, so a button keeps focus while the numbers change.
+const serviceNodes = new Map();
+
+function buildService(service) {
+  const item = document.createElement("li");
+  item.className = "service";
+  const name = document.createElement("span");
+  name.className = "name";
+  const dot = document.createElement("span");
+  name.append(dot, service.name);
+  item.appendChild(name);
+  const node = { item, dot, info: document.createElement("span") };
+  if (service.controllable) {
+    const buttons = document.createElement("span");
+    buttons.className = "buttons";
+    node.kill = text(buttons, "button", "Kill", "danger");
+    node.kill.type = "button";
+    node.kill.setAttribute("aria-label", "Kill " + service.name);
+    node.kill.addEventListener("click", () => serviceAction(service.name, "kill", node.kill));
+    node.start = text(buttons, "button", "Start");
+    node.start.type = "button";
+    node.start.setAttribute("aria-label", "Start " + service.name);
+    node.start.addEventListener("click", () => serviceAction(service.name, "start", node.start));
+    item.appendChild(buttons);
+  }
+  node.info.className = "info";
+  item.appendChild(node.info);
+  return node;
+}
+
+function renderServices(s) {
+  const list = $("service-list");
+  const state = $("services-state");
+  if (s.services.status !== "ok") {
+    state.hidden = false;
+    state.textContent = "Docker and the metrics are not answering (" + s.services.reason + ").";
+    return;
+  }
+  state.hidden = true;
+  for (const service of s.services.data) {
+    let node = serviceNodes.get(service.name);
+    if (!node) {
+      node = buildService(service);
+      serviceNodes.set(service.name, node);
+      list.appendChild(node.item);
+    }
+    const running = service.state === "running";
+    node.dot.className = "dot " + (running ? "running" : service.state ? "down" : "");
+    if (node.kill) {
+      node.kill.disabled = !running;
+      node.start.disabled = running || service.state === "missing";
+    }
+    const bits = [];
+    if (service.state) bits.push("container " + service.state);
+    if (service.responding === true) bits.push("answering");
+    if (service.responding === false) bits.push("not answering");
+    for (const [label, value] of Object.entries(service.numbers)) bits.push(label + " " + value);
+    node.info.textContent = bits.join(", ");
+    node.info.hidden = bits.length === 0;
+  }
+}
+
+let eventsKey = "";
+
+function renderEvents(s) {
+  const list = $("event-list");
+  const key = JSON.stringify(s.events);
+  if (key === eventsKey) return;
+  eventsKey = key;
+  clear(list);
+  $("events-state").hidden = s.events.length > 0;
+  for (const event of s.events) {
+    const item = document.createElement("li");
+    text(item, "span", time(event.at));
+    const failed = event.kind === "promise" && event.text.includes("FAIL");
+    text(item, "span", KINDS[event.kind] || event.kind, "kind " + (event.kind === "error" ? "error" : failed ? "promise-fail" : ""));
+    text(item, "span", event.text);
+    list.appendChild(item);
+  }
+}
+
+function render(s) {
+  lastSnapshot = s;
+  renderControls(s);
+  renderStands(s);
+  if (stadium) stadium.update(ticketsView(s));
+  renderBuyers(s);
+  renderPromises(s);
+  renderRoom(s);
+  renderGateway(s);
+  renderServices(s);
+  renderEvents(s);
+}
+
+/* Stream */
+
+function connect() {
+  const source = new EventSource("/api/stream");
+  source.onmessage = (event) => {
+    $("connection").hidden = true;
+    render(JSON.parse(event.data));
+  };
+  source.onerror = () => {
+    $("connection").hidden = false;
+  };
+}
+
+// ?fixture feeds canned snapshots for developing the page without the stack; see fixture.js.
+if (new URLSearchParams(location.search).has("fixture")) {
+  import("./fixture.js").then((fixture) => fixture.start(render));
+} else {
+  loadConfig().catch(() => message("Could not read the demo's settings.", true));
+  connect();
+}

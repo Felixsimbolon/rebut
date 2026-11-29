@@ -3,20 +3,24 @@ package io.github.felixsimbolon.rebut.order.orders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.ConfirmTooLate;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldConfirmed;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed.Reason;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentRefunded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -71,6 +75,20 @@ class PaymentFlowTests extends KafkaTestBase {
 
         publish(new HoldConfirmed(UUID.randomUUID(), order));
         awaitStatus(order, OrderStatus.CONFIRMED);
+    }
+
+    /** The relay sends a traceparent header, which an event sent without one never exercises. */
+    @Test
+    void aPaymentEventWithATraceparentHeaderIsHandled() {
+        UUID order = payingOrder();
+        var record = new ProducerRecord<>(Topics.PAYMENT_EVENTS, order.toString(), json.writerFor(PaymentEvent.class)
+                .writeValueAsString(new PaymentSucceeded(UUID.randomUUID(), order)));
+        record.headers().add("traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".getBytes(StandardCharsets.UTF_8));
+
+        kafkaTemplate.send(record).join();
+
+        awaitStatus(order, OrderStatus.CONFIRMING);
     }
 
     @Test

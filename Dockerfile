@@ -21,4 +21,6 @@ RUN groupadd --system app && useradd --system --gid app app
 USER app
 ARG SERVICE
 COPY --from=build /src/${SERVICE}/target/${SERVICE}.jar /app/app.jar
-ENTRYPOINT ["java", "-XX:MaxRAMPercentage=75", "-jar", "/app/app.jar"]
+# A variable, because a flag in JAVA_TOOL_OPTIONS would lose to the one on this command line.
+ENV MAX_RAM_PERCENTAGE=75
+ENTRYPOINT ["sh", "-c", "exec java -XX:MaxRAMPercentage=${MAX_RAM_PERCENTAGE} -jar /app/app.jar"]

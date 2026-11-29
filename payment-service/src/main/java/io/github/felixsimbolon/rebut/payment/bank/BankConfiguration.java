@@ -10,9 +10,12 @@ import io.github.resilience4j.micrometer.tagged.TaggedCircuitBreakerMetrics;
 import io.github.resilience4j.retry.RetryConfig;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.binder.MeterBinder;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import java.net.http.HttpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import tools.jackson.databind.json.JsonMapper;
@@ -62,12 +65,13 @@ class BankConfiguration {
 
     @Bean
     BankClient bankClient(PaymentProperties properties, CircuitBreaker bankCircuitBreaker, Retry bankRetry, JsonMapper json,
-            MeterRegistry metrics) {
+            MeterRegistry metrics, Tracer tracer, ObjectProvider<Propagator> propagator) {
         PaymentProperties.Bank bank = properties.bank();
         HttpClient http = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(bank.callTimeout())
                 .build();
-        return new BankClient(http, bank.url(), bank.callTimeout(), bankCircuitBreaker, bankRetry, json, metrics);
+        return new BankClient(http, bank.url(), bank.callTimeout(), bankCircuitBreaker, bankRetry, json, metrics, tracer,
+                propagator.getIfAvailable(() -> Propagator.NOOP));
     }
 }

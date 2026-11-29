@@ -15,12 +15,14 @@ import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpi
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -68,6 +70,22 @@ class CommandListenerTests extends HoldTestBase {
         TicketsHeld held = (TicketsHeld) awaitEventFor(order);
         assertThat(held.expiresAt()).isEqualTo(holds.find(order).orElseThrow().expiresAt());
         assertThat(held.amount()).isEqualTo(2 * 150_000L);
+        assertThat(available(category)).isEqualTo(8);
+    }
+
+    /** The relay sends a traceparent header, which a record made without one never exercises. */
+    @Test
+    void aCommandWithATraceparentHeaderIsHandled() {
+        UUID category = category(10);
+        UUID order = UUID.randomUUID();
+        var record = new ProducerRecord<>(Topics.INVENTORY_COMMANDS, order.toString(), json.writerFor(InventoryCommand.class)
+                .writeValueAsString(new HoldTickets(UUID.randomUUID(), order, category, 2)));
+        record.headers().add("traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".getBytes(StandardCharsets.UTF_8));
+
+        kafka.send(record);
+
+        assertThat(awaitEventFor(order)).isInstanceOf(TicketsHeld.class);
         assertThat(available(category)).isEqualTo(8);
     }
 

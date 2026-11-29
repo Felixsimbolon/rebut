@@ -28,6 +28,9 @@ class CatalogController {
     record CreateCategory(@NotBlank String name, @Positive int total, @Positive long price) {
     }
 
+    record Available(UUID categoryId, int available) {
+    }
+
     private final CatalogRepository catalog;
     private final CategoryCache cache;
 
@@ -56,6 +59,23 @@ class CatalogController {
         } catch (DataIntegrityViolationException e) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event " + eventId + " not found");
         }
+    }
+
+    /** Straight from the database, never the cache. Under /admin, which the gateway does not route. */
+    @GetMapping("/admin/events/{eventId}/summary")
+    List<CatalogRepository.Summary> summary(@PathVariable UUID eventId) {
+        if (!catalog.eventExists(eventId)) {
+            throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Event " + eventId + " not found");
+        }
+        return catalog.summaryOf(eventId);
+    }
+
+    /** For Order's stock counter. Straight from the database, and under /admin, which the gateway does not route. */
+    @GetMapping("/admin/categories/{categoryId}/available")
+    Available available(@PathVariable UUID categoryId) {
+        return catalog.category(categoryId)
+                .map(category -> new Available(category.id(), category.available()))
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category " + categoryId + " not found"));
     }
 
     @GetMapping("/events/{eventId}/categories")

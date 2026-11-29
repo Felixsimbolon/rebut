@@ -4,7 +4,9 @@ import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.RefundPayment;
+import io.github.felixsimbolon.rebut.messaging.Traces;
 import org.springframework.kafka.annotation.KafkaListener;
+import org.springframework.messaging.handler.annotation.Header;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -18,18 +20,23 @@ class PaymentCommandListener {
     private final JsonMapper json;
     private final ChargeService charges;
     private final RefundService refunds;
+    private final Traces traces;
 
-    PaymentCommandListener(JsonMapper json, ChargeService charges, RefundService refunds) {
+    PaymentCommandListener(JsonMapper json, ChargeService charges, RefundService refunds, Traces traces) {
         this.json = json;
         this.charges = charges;
         this.refunds = refunds;
+        this.traces = traces;
     }
 
     @KafkaListener(topics = Topics.PAYMENT_COMMANDS, groupId = "payment-service")
-    void on(String payload) {
-        switch (json.readValue(payload, PaymentCommand.class)) {
-            case ChargePayment charge -> charges.charge(charge);
-            case RefundPayment refund -> refunds.refund(refund);
-        }
+    void on(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
+        PaymentCommand command = json.readValue(payload, PaymentCommand.class);
+        traces.continueFrom(Topics.PAYMENT_COMMANDS + " process", traceparent, () -> {
+            switch (command) {
+                case ChargePayment charge -> charges.charge(charge);
+                case RefundPayment refund -> refunds.refund(refund);
+            }
+        });
     }
 }

@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
+import io.lettuce.core.RedisCommandTimeoutException;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,6 +13,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.QueryTimeoutException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
 import org.springframework.stereotype.Component;
@@ -29,9 +31,12 @@ class RoomStore {
         WAITING, ADMITTED, SOLD_OUT, NOT_IN_QUEUE, CLOSED
     }
 
-    /** @param position 1 for the next buyer to be admitted; only set when waiting */
+    /**
+     * @param position 1 for the next buyer to be admitted; only set when waiting
+     * @param first    ADMITTED: the first time this token was read; SOLD_OUT: the buyer was queued and is now removed
+     */
     record Entry(State state, long position, long rate, long abandonMs, boolean joined, String token,
-            long expiresAtMs) {
+            long expiresAtMs, boolean first) {
     }
 
     enum TokenCheck {
@@ -73,9 +78,11 @@ class RoomStore {
         State state = State.valueOf(text(reply, 0));
         return switch (state) {
             case WAITING -> new Entry(state, number(reply, 1), number(reply, 3), number(reply, 4),
-                    number(reply, 5) == 1, null, 0);
-            case ADMITTED -> new Entry(state, 0, 0, 0, false, text(reply, 1), Long.parseLong(text(reply, 2)));
-            default -> new Entry(state, 0, 0, 0, false, null, 0);
+                    number(reply, 5) == 1, null, 0, false);
+            case ADMITTED -> new Entry(state, 0, 0, 0, false, text(reply, 1), Long.parseLong(text(reply, 2)),
+                    number(reply, 3) == 1);
+            case SOLD_OUT -> new Entry(state, 0, 0, 0, false, null, 0, number(reply, 1) == 1);
+            default -> new Entry(state, 0, 0, 0, false, null, 0, false);
         };
     }
 
@@ -159,6 +166,9 @@ class RoomStore {
             return call.get();
         } catch (RuntimeException e) {
             metrics.redisFailure();
+            if (isCommandTimeout(e)) {
+                metrics.redisTimeout();
+            }
             long now = System.nanoTime();
             long next = nextWarnNanos.get();
             if (now - next >= 0 && nextWarnNanos.compareAndSet(next, now + warnIntervalNanos)) {
@@ -166,6 +176,16 @@ class RoomStore {
             }
             throw new RoomUnavailable(e);
         }
+    }
+
+    /** A command that sat past the timeout, as opposed to a refused or lost connection. */
+    private static boolean isCommandTimeout(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof QueryTimeoutException || t instanceof RedisCommandTimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static final String ROOMS = "wr:rooms";

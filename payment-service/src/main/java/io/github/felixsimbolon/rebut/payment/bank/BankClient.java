@@ -6,6 +6,9 @@ import io.github.resilience4j.circuitbreaker.CircuitBreaker;
 import io.github.resilience4j.retry.Retry;
 import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.Timer;
+import io.micrometer.tracing.Span;
+import io.micrometer.tracing.Tracer;
+import io.micrometer.tracing.propagation.Propagator;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -81,9 +84,11 @@ public class BankClient {
     private final Retry retry;
     private final JsonMapper json;
     private final MeterRegistry metrics;
+    private final Tracer tracer;
+    private final Propagator propagator;
 
     BankClient(HttpClient http, URI baseUrl, Duration callTimeout, CircuitBreaker circuitBreaker, Retry retry,
-            JsonMapper json, MeterRegistry metrics) {
+            JsonMapper json, MeterRegistry metrics, Tracer tracer, Propagator propagator) {
         this.http = http;
         this.baseUrl = baseUrl;
         this.callTimeout = callTimeout;
@@ -91,6 +96,8 @@ public class BankClient {
         this.retry = retry;
         this.json = json;
         this.metrics = metrics;
+        this.tracer = tracer;
+        this.propagator = propagator;
     }
 
     public ChargeResult charge(UUID orderId, long amount, String paymentMethod) {
@@ -109,7 +116,7 @@ public class BankClient {
         AtomicBoolean sent = new AtomicBoolean();
         try {
             String body = json.writeValueAsString(new ChargeRequest(orderId.toString(), amount, paymentMethod));
-            Reply reply = call(sent, request("/charges").header("Content-Type", "application/json")
+            Reply reply = call(sent, "charge", request("/charges").header("Content-Type", "application/json")
                     .POST(BodyPublishers.ofString(body)).build());
             return switch (reply.status()) {
                 case 201 -> ChargeResult.CHARGED;
@@ -136,7 +143,7 @@ public class BankClient {
 
     private LookupResult lookupOnce(UUID orderId) {
         try {
-            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId).GET().build());
+            Reply reply = call(new AtomicBoolean(), "lookup", request("/charges/" + orderId).GET().build());
             return switch (reply.status()) {
                 case 404 -> LookupResult.NEVER_RECEIVED;
                 case 200 -> switch (statusOf(reply)) {
@@ -154,7 +161,7 @@ public class BankClient {
 
     private RefundResult refundOnce(UUID orderId) {
         try {
-            Reply reply = call(new AtomicBoolean(), request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
+            Reply reply = call(new AtomicBoolean(), "refund", request("/charges/" + orderId + "/refund").POST(BodyPublishers.noBody()).build());
             if (reply.status() == 200 && "REFUNDED".equals(statusOf(reply))) {
                 return RefundResult.REFUNDED;
             }
@@ -183,26 +190,38 @@ public class BankClient {
     }
 
     /** Retry on the outside, so every attempt goes through the circuit breaker and is counted by it. */
-    private Reply call(AtomicBoolean sent, HttpRequest request) {
+    private Reply call(AtomicBoolean sent, String operation, HttpRequest request) {
         Supplier<Reply> guarded = CircuitBreaker.decorateSupplier(circuitBreaker, () -> {
             sent.set(true);
-            return send(request);
+            return send(operation, request);
         });
         return Retry.decorateSupplier(retry, guarded).get();
     }
 
-    private Reply send(HttpRequest request) {
-        try {
-            HttpResponse<String> response = http.send(request, BodyHandlers.ofString());
+    /** One span per attempt, so a retried charge shows each try; the span's id goes to the bank as the traceparent. */
+    private Reply send(String operation, HttpRequest request) {
+        Span span = tracer.spanBuilder().name("bank " + operation).kind(Span.Kind.CLIENT).remoteServiceName("bank").start();
+        try (Tracer.SpanInScope ignored = tracer.withSpan(span)) {
+            HttpRequest.Builder traced = HttpRequest.newBuilder(request, (name, value) -> true);
+            propagator.inject(span.context(), traced, HttpRequest.Builder::header);
+            HttpResponse<String> response = http.send(traced.build(), BodyHandlers.ofString());
+            span.tag("http.response.status_code", Integer.toString(response.statusCode()));
             if (response.statusCode() >= 500) {
                 throw new BankCallFailed("the bank answered " + response.statusCode(), null);
             }
             return new Reply(response.statusCode(), response.body());
         } catch (IOException e) {
+            span.error(e);
             throw new BankCallFailed(e.getClass().getSimpleName() + ": " + e.getMessage(), e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            span.error(e);
             throw new BankCallFailed("interrupted", e);
+        } catch (BankCallFailed e) {
+            span.error(e);
+            throw e;
+        } finally {
+            span.end();
         }
     }
 

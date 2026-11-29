@@ -3,14 +3,18 @@ package io.github.felixsimbolon.rebut.order.orders;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.github.felixsimbolon.rebut.contracts.Topics;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldExpired;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.TicketsHeld;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.UUID;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 
 class EventHandlingTests extends KafkaTestBase {
@@ -33,6 +37,20 @@ class EventHandlingTests extends KafkaTestBase {
 
         awaitStatus(orderId, OrderStatus.SOLD_OUT);
         assertThat(count("inbox")).isEqualTo(2L);
+    }
+
+    /** The relay sends a traceparent header, which an event sent without one never exercises. */
+    @Test
+    void anInventoryEventWithATraceparentHeaderIsHandled() {
+        UUID orderId = place("alice", "key-1", 2);
+        var record = new ProducerRecord<>(Topics.INVENTORY_EVENTS, orderId.toString(), json.writerFor(InventoryEvent.class)
+                .writeValueAsString(new HoldRejected(UUID.randomUUID(), orderId, Reason.SOLD_OUT)));
+        record.headers().add("traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".getBytes(StandardCharsets.UTF_8));
+
+        kafkaTemplate.send(record).join();
+
+        awaitStatus(orderId, OrderStatus.SOLD_OUT);
     }
 
     @Test

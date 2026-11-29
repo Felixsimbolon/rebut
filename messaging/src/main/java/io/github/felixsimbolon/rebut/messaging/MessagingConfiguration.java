@@ -12,6 +12,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnBooleanProp
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.context.annotation.Import;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.kafka.listener.DeadLetterPublishingRecoverer;
@@ -32,13 +33,14 @@ import org.apache.kafka.clients.admin.NewTopic;
  */
 @Configuration(proxyBeanMethods = false)
 @EnableConfigurationProperties(MessagingProperties.class)
+@Import(TraceConfiguration.class)
 public class MessagingConfiguration {
 
     public static final String DEAD_LETTER_SUFFIX = ".dlt";
 
     @Bean
-    Outbox outbox(JdbcClient jdbc, JsonMapper json) {
-        return new Outbox(jdbc, json);
+    Outbox outbox(JdbcClient jdbc, JsonMapper json, Traces traces) {
+        return new Outbox(jdbc, json, traces);
     }
 
     @Bean

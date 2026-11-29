@@ -15,6 +15,10 @@ public class CatalogRepository {
     public record Category(UUID id, String name, int total, int available, long price) {
     }
 
+    /** Tickets of one category in each state, summed from the hold table. */
+    public record Summary(UUID id, String name, int total, int available, long held, long sold) {
+    }
+
     private final JdbcClient jdbc;
 
     public CatalogRepository(JdbcClient jdbc) {
@@ -57,6 +61,22 @@ public class CatalogRepository {
                         """)
                 .param("eventId", eventId)
                 .query(Category.class)
+                .list();
+    }
+
+    /** One statement, so available, held and sold of a category come from the same snapshot. */
+    public List<Summary> summaryOf(UUID eventId) {
+        return jdbc.sql("""
+                        SELECT c.id, c.name, c.total, c.available,
+                               COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'HELD'), 0) AS held,
+                               COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'CONFIRMED'), 0) AS sold
+                        FROM ticket_category c LEFT JOIN hold h ON h.category_id = c.id
+                        WHERE c.event_id = :eventId
+                        GROUP BY c.id
+                        ORDER BY c.name
+                        """)
+                .param("eventId", eventId)
+                .query(Summary.class)
                 .list();
     }
 

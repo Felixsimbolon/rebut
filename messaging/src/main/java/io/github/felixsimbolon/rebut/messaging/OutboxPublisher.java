@@ -2,11 +2,13 @@ package io.github.felixsimbolon.rebut.messaging;
 
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.IntSupplier;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -18,7 +20,7 @@ import org.springframework.transaction.support.TransactionTemplate;
  */
 public class OutboxPublisher {
 
-    private record Row(long id, String topic, String key, String payload) {
+    private record Row(long id, String topic, String key, String payload, String traceparent) {
     }
 
     private final JdbcClient jdbc;
@@ -110,7 +112,7 @@ public class OutboxPublisher {
 
             List<CompletableFuture<?>> sends = new ArrayList<>();
             for (Row row : rows) {
-                sends.add(kafka.send(row.topic(), row.key(), row.payload()));
+                sends.add(kafka.send(kafkaRecord(row)));
             }
             try {
                 CompletableFuture.allOf(sends.toArray(CompletableFuture[]::new)).get(30, TimeUnit.SECONDS);
@@ -129,7 +131,7 @@ public class OutboxPublisher {
             if (rows.isEmpty()) {
                 return 0;
             }
-            rabbit.sendAll(rows.stream().map(row -> new RabbitSender.Job(row.topic(), row.payload())).toList());
+            rabbit.sendAll(rows.stream().map(row -> new RabbitSender.Job(row.topic(), row.payload(), row.traceparent())).toList());
             markPublished(rows);
             return rows.size();
         });
@@ -138,15 +140,29 @@ public class OutboxPublisher {
     /** Locks the oldest unpublished rows so a second copy of the service skips them. */
     private List<Row> lock(String destinationFilter) {
         return jdbc.sql("""
-                        SELECT id, topic, message_key, payload::text AS payload FROM outbox
+                        SELECT id, topic, message_key, payload::text AS payload, traceparent FROM outbox
                         WHERE published_at IS NULL %s
                         ORDER BY id
                         LIMIT :batchSize
                         FOR UPDATE SKIP LOCKED
                         """.formatted(destinationFilter))
                 .param("batchSize", batchSize)
-                .query((rs, n) -> new Row(rs.getLong("id"), rs.getString("topic"), rs.getString("message_key"), rs.getString("payload")))
+                .query((rs, n) -> new Row(rs.getLong("id"), rs.getString("topic"), rs.getString("message_key"), rs.getString("payload"),
+                        rs.getString("traceparent")))
                 .list();
+    }
+
+    private static ProducerRecord<String, String> kafkaRecord(Row row) {
+        return kafkaRecord(row.topic(), row.key(), row.payload(), row.traceparent());
+    }
+
+    /** Rows written before the traceparent column existed have none, and go without the header. */
+    static ProducerRecord<String, String> kafkaRecord(String topic, String key, String payload, String traceparent) {
+        var record = new ProducerRecord<String, String>(topic, key, payload);
+        if (traceparent != null) {
+            record.headers().add(Traces.HEADER, traceparent.getBytes(StandardCharsets.UTF_8));
+        }
+        return record;
     }
 
     private void markPublished(List<Row> rows) {

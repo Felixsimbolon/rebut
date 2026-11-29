@@ -2,8 +2,8 @@ package io.github.felixsimbolon.rebut.messaging;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
-import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -130,8 +131,9 @@ class RabbitOutboxTests {
         int sent = publisher(connections).publishAll();
 
         assertThat(sent).isEqualTo(2);
-        verify(kafka).send("some.topic", event.toString(), "{}");
-        verify(kafka, never()).send(anyString(), eq(job.toString()), anyString());
+        verify(kafka).send(argThat((ProducerRecord<String, String> record) -> record.topic().equals("some.topic")
+                && event.toString().equals(record.key()) && "{}".equals(record.value())));
+        verify(kafka, never()).send(argThat((ProducerRecord<String, String> record) -> job.toString().equals(record.key())));
         assertThat(publishedAt(job)).isPresent();
         assertThat(publishedAt(event)).isPresent();
     }
@@ -200,6 +202,7 @@ class RabbitOutboxTests {
                     topic        text NOT NULL,
                     message_key  text NOT NULL,
                     payload      jsonb NOT NULL,
+                    traceparent  text,
                     %s
                     created_at   timestamptz NOT NULL DEFAULT now(),
                     published_at timestamptz
@@ -210,7 +213,7 @@ class RabbitOutboxTests {
     @SuppressWarnings("unchecked")
     private static KafkaTemplate<String, String> kafkaThatAcknowledges() {
         KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
-        doReturn(CompletableFuture.completedFuture(null)).when(kafka).send(anyString(), anyString(), anyString());
+        doReturn(CompletableFuture.completedFuture(null)).when(kafka).send(any(ProducerRecord.class));
         return kafka;
     }
 

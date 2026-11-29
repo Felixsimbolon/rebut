@@ -3,6 +3,8 @@ package io.github.felixsimbolon.rebut.payment.payment;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.github.felixsimbolon.rebut.contracts.Topics;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed;
@@ -11,8 +13,10 @@ import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucce
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
 import io.github.felixsimbolon.rebut.payment.StubBank.Behaviour;
 import io.github.resilience4j.circuitbreaker.CircuitBreaker;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.UUID;
+import org.apache.kafka.clients.producer.ProducerRecord;
 import org.junit.jupiter.api.Test;
 
 class ChargeTests extends PaymentTestBase {
@@ -27,6 +31,20 @@ class ChargeTests extends PaymentTestBase {
         assertThat(statusOf(order)).isEqualTo(PaymentStatus.SUCCEEDED);
         assertThat(bank.statusOf(order)).contains("CHARGED");
         assertThat(bank.chargeRequests(order)).isEqualTo(1);
+    }
+
+    /** The relay sends a traceparent header, which a record made without one never exercises. */
+    @Test
+    void aCommandWithATraceparentHeaderIsHandled() {
+        UUID order = UUID.randomUUID();
+        var record = new ProducerRecord<>(Topics.PAYMENT_COMMANDS, order.toString(),
+                json.writerFor(PaymentCommand.class).writeValueAsString(charge(order, "tok_ok")));
+        record.headers().add("traceparent",
+                "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01".getBytes(StandardCharsets.UTF_8));
+
+        kafka.send(record);
+
+        awaitEvent(order, PaymentSucceeded.class);
     }
 
     @Test

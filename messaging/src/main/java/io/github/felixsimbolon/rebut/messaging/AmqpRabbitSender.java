@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
+import org.springframework.amqp.core.MessagePostProcessor;
 import org.springframework.amqp.rabbit.connection.CachingConnectionFactory;
 import org.springframework.amqp.rabbit.connection.ConnectionFactory;
 import org.springframework.amqp.rabbit.connection.CorrelationData;
@@ -36,7 +37,7 @@ class AmqpRabbitSender implements RabbitSender {
         List<CorrelationData> pending = new ArrayList<>();
         for (Job job : jobs) {
             var correlation = new CorrelationData(UUID.randomUUID().toString());
-            rabbit.convertAndSend("", job.queue(), job.body(), correlation);
+            rabbit.convertAndSend("", job.queue(), job.body(), withTraceparent(job.traceparent()), correlation);
             pending.add(correlation);
         }
         long deadline = System.nanoTime() + confirmTimeout.toNanos();
@@ -49,6 +50,15 @@ class AmqpRabbitSender implements RabbitSender {
                 throw new IllegalStateException("RabbitMQ has no queue named " + correlation.getReturned().getRoutingKey());
             }
         }
+    }
+
+    static MessagePostProcessor withTraceparent(String traceparent) {
+        return message -> {
+            if (traceparent != null) {
+                message.getMessageProperties().setHeader(Traces.HEADER, traceparent);
+            }
+            return message;
+        };
     }
 
     private static CorrelationData.Confirm await(CorrelationData correlation, long deadline) {
