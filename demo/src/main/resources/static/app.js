@@ -238,6 +238,38 @@ function renderControls(s) {
     + " tickets, " + s.rush.bots + " bots, waiting room " + (s.rush.waitingRoom ? "on at " + s.rush.admitRate + " per second" : "off") + ".";
 }
 
+// The text last put in #rush-live for the rush that ended, so a snapshot every 500 ms writes it only when it changes.
+// null while a rush runs. The first snapshot after loading counts as already heard: a rush that ended earlier is not news.
+let ended = null;
+let sawSnapshot = false;
+
+function endedText(s) {
+  const stopped = s.rush.state === "stopped";
+  let words = (stopped ? "Rush stopped after " : "Rush finished after ") + seconds((s.rush.endedAt || s.at) - s.rush.startedAt) + " s.";
+  const all = s.promises;
+  if (all.length === 0) return words;
+  const failed = all.filter((p) => p.status === "fail");
+  const waiting = all.filter((p) => p.status === "pending");
+  words += " Promises: " + (all.length - failed.length - waiting.length) + " of " + all.length + " pass";
+  if (failed.length > 0) words += ", " + failed.length + " failed (" + failed.map((p) => p.number + ". " + p.title).join(", ") + ")";
+  if (waiting.length > 0) words += ", " + waiting.length + " still being checked";
+  return words + ".";
+}
+
+function announceEnd(s) {
+  if (s.rush.state === "running" || s.rush.state === "idle") {
+    ended = null;
+    sawSnapshot = true;
+    return;
+  }
+  const words = endedText(s);
+  if (words !== ended) {
+    if (sawSnapshot) $("rush-live").textContent = words;
+    ended = words;
+  }
+  sawSnapshot = true;
+}
+
 const standNodes = new Map();
 
 function renderStands(s) {
@@ -522,6 +554,7 @@ function renderEvents(s) {
 function render(s) {
   lastSnapshot = s;
   renderControls(s);
+  announceEnd(s);
   renderStands(s);
   if (stadium) stadium.update(ticketsView(s));
   if (buy) buy.update(s);

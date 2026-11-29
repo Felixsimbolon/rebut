@@ -1,12 +1,15 @@
 // Development only: fake snapshots so the page can be checked without the stack. None of these numbers are real.
 // On rush.html, ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
-// first call of the Buy it yourself panel answer 429.
+// first call of the Buy it yourself panel answer 429, ?fixture&end lets the rush finish after its 20 s (combine with t=)
+// and settle the three promises.
 const SIZES = [["north", "North stand", 105], ["east", "East stand", 75], ["south", "South stand", 75], ["west", "West stand", 45]];
 const RUSH_SECONDS = 20;
 // How long the pretend hold lasts and how long each pretend step of an order takes. Made up for the page.
 export const HOLD_MS = 120000;
 export const PENDING_MS = 1000;
 const LATENCY_MS = 250;
+// With &end the last promise is still being checked for this long after the rush ends, as the real one is.
+const LAST_CHECK_MS = 2000;
 
 const params = new URLSearchParams(location.search);
 const orders = new Map();
@@ -75,10 +78,12 @@ function snapshot(now, started) {
       promises: [],
     };
   }
+  const over = params.has("end") && seconds >= RUSH_SECONDS;
+  const endedAt = over ? started + RUSH_SECONDS * 1000 : null;
   return {
     at: now,
-    rush: { state: "running", id: "fixture", eventId: "fixture", buyers: 200, tickets: 300, bots: 5, waitingRoom: !params.has("noroom"),
-      admitRate: 20, startedAt: started, endedAt: null },
+    rush: { state: over ? "finished" : "running", id: "fixture", eventId: "fixture", buyers: 200, tickets: 300, bots: 5,
+      waitingRoom: !params.has("noroom"), admitRate: 20, startedAt: started, endedAt },
     inventory: { status: "ok", data, reason: null },
     buyers: { phases: {}, total: 0 },
     orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: confirmed - visitorConfirmed, tracked: 0,
@@ -87,8 +92,17 @@ function snapshot(now, started) {
     gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
     services: { status: "ok", data: [], reason: null },
     events: [],
-    promises: [],
+    promises: params.has("end") ? promises(over, over && now - endedAt >= LAST_CHECK_MS) : [],
   };
+}
+
+function promises(over, settled) {
+  const status = (done) => (done ? "pass" : "pending");
+  return [
+    { number: 1, title: "Never oversell", status: status(over), detail: over ? "Never more sold than tickets." : "Checked while the rush runs.", rule: "Sold plus held never exceeds the tickets." },
+    { number: 2, title: "Unpaid holds come back", status: status(over), detail: over ? "No ticket is held any more." : "Checked once the rush has ended.", rule: "A hold that is not paid is released." },
+    { number: 3, title: "Never charged without tickets or a refund", status: status(settled), detail: settled ? "Every charge matches a ticket." : "Checking the bank.", rule: "Every charge has tickets or a refund." },
+  ];
 }
 
 /** ?fixture starts at 0 s; ?fixture&t=10 starts the rush as if it began 10 s ago. */
