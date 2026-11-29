@@ -80,7 +80,7 @@ final class Consistency {
                             .isEmpty();
                 }
                 case "CONFIRMED" -> assertHold(order, hold, "CONFIRMED");
-                case "EXPIRED", "PAYMENT_FAILED", "REFUNDED" -> assertHold(order, hold, "EXPIRED", "RELEASED");
+                case "EXPIRED", "PAYMENT_FAILED", "REFUNDED", "CANCELLED" -> assertHold(order, hold, "EXPIRED", "RELEASED");
                 default -> throw new AssertionError("Order " + order.id() + " ended as " + order.status());
             }
             assertMoney(order, charge);

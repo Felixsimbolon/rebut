@@ -214,6 +214,31 @@ final class Api {
         return getHonouringLimit(Stack.GATEWAY + "/orders/" + orderId, buyerId);
     }
 
+    /** The event list the store shows, newest first. A new buyer id per call, so polling cannot use up an allowance. */
+    static JsonNode listEvents() {
+        return getHonouringLimit(Stack.GATEWAY + "/events", "reader-" + UUID.randomUUID());
+    }
+
+    /** The buyer's own orders, newest first. */
+    static JsonNode listOrders(String buyerId) {
+        return getHonouringLimit(Stack.GATEWAY + "/orders", buyerId);
+    }
+
+    /** PATCH of a category straight to Inventory, which is where /admin lives. One call, so a test can look at a 409. */
+    static Answer editCategory(UUID categoryId, Map<String, Object> changes) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.INVENTORY + "/admin/categories/" + categoryId))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(changes))).build());
+    }
+
+    /** One cancel through the gateway with no retry, so a test can look at a 409 or a 404. */
+    static Answer cancelOrder(UUID orderId, String buyerId) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/cancel"))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId)
+                .POST(HttpRequest.BodyPublishers.noBody()).build());
+    }
+
     /** One GET of an order with no retry, so a test can look at a 429. */
     static Answer getOrderOnce(UUID orderId, String buyerId) throws IOException {
         return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId))
