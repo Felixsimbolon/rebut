@@ -17,5 +17,7 @@ public enum OrderStatus {
     /** Declined or bank unavailable. No money moved and the tickets were released. */
     PAYMENT_FAILED,
     REFUND_PENDING,
-    REFUNDED
+    REFUNDED,
+    /** The buyer gave up a held order before paying. Final: the hold is released and nothing was charged. */
+    CANCELLED
 }

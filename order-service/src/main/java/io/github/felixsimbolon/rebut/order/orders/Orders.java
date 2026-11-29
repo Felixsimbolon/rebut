@@ -4,6 +4,7 @@ import io.github.felixsimbolon.rebut.contracts.Queues;
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand;
 import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.HoldTickets;
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryCommand.ReleaseHold;
 import io.github.felixsimbolon.rebut.contracts.notification.NotificationJob;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
@@ -21,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.Arrays;
 import java.util.EnumMap;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -47,7 +49,8 @@ public class Orders {
 
     /** Statuses after which the tickets are on sale again, so an order that took them from the stock counter adds them back. */
     private static final Set<OrderStatus> GIVES_BACK = EnumSet.of(
-            OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED);
+            OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED,
+            OrderStatus.CANCELLED);
 
     /** What a status change returns about the row it changed. */
     private record Changed(String buyerId, UUID categoryId, int quantity, boolean tookStock, String email) {
@@ -168,6 +171,49 @@ public class Orders {
             }
             throw new NotPayableException(order.status());
         });
+    }
+
+    /**
+     * Gives up a held order. The one UPDATE that moves HELD to CANCELLED and the one that moves HELD to PAYING exclude
+     * each other on the row, so a cancel and a pay racing for the same order cannot both win. The release is queued in
+     * the same transaction, so a cancelled order always frees its tickets.
+     *
+     * @return empty if the buyer has no such order
+     * @throws NotCancellableException if the order is not held
+     */
+    public Optional<Order> cancel(UUID orderId, String buyerId) {
+        return tx.execute(status -> {
+            Optional<Changed> row = jdbc.sql("""
+                            UPDATE orders SET status = 'CANCELLED', updated_at = :now
+                            WHERE id = :id AND buyer_id = :buyerId AND status = 'HELD'
+                            RETURNING buyer_id, category_id, quantity, took_stock, email
+                            """)
+                    .param("now", utc(clock.instant()))
+                    .param("id", orderId)
+                    .param("buyerId", buyerId)
+                    .query(Orders::mapChanged)
+                    .optional();
+            if (row.isEmpty()) {
+                Optional<Order> current = find(orderId, buyerId);
+                if (current.isPresent()) {
+                    throw new NotCancellableException(current.get().status());
+                }
+                return current;
+            }
+            changed(OrderStatus.CANCELLED, 1);
+            giveBackAfterCommit(OrderStatus.CANCELLED, row.get());
+            outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ReleaseHold(UUID.randomUUID(), orderId));
+            return find(orderId, buyerId);
+        });
+    }
+
+    /** The buyer's newest orders first, at most {@code limit}. */
+    public List<Order> recent(String buyerId, int limit) {
+        return jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE buyer_id = :buyerId ORDER BY created_at DESC, id DESC LIMIT :limit")
+                .param("buyerId", buyerId)
+                .param("limit", limit)
+                .query(Orders::mapOrder)
+                .list();
     }
 
     /** Only the buyer who placed the order can see it. */

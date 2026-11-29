@@ -38,7 +38,7 @@ class StockGateMetrics {
         skippedRedisDown = skipped(registry, "redis_down");
         skippedNoCounter = skipped(registry, "no_counter");
         givenBack = Counter.builder("order.stockgate.given_back")
-                .description("Orders whose tickets were added back to the counter after SOLD_OUT, FAILED, EXPIRED or PAYMENT_FAILED")
+                .description("Orders whose tickets were added back to the counter after SOLD_OUT, FAILED, EXPIRED, PAYMENT_FAILED or CANCELLED")
                 .register(registry);
         giveBackFailed = Counter.builder("order.stockgate.give_back_failed")
                 .description("Give backs that did not reach a counter (Redis not answering, or no counter); reconciliation corrects it")

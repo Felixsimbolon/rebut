@@ -73,6 +73,20 @@ class StockGateGiveBackTests extends StockGateTestBase {
     }
 
     @Test
+    void cancelGivesBackOnceAndALateExpiryDoesNotGiveBackAgain() {
+        UUID order = takingOrder("alice", 2);
+        publish(new TicketsHeld(UUID.randomUUID(), order, expiresAt, 300_000L));
+        awaitStatus(order, OrderStatus.HELD);
+
+        mvc.post().uri("/orders/" + order + "/cancel").header("X-Buyer-Id", "alice").exchange();
+        awaitCounter(5);
+
+        publishAgainAndWaitUntilHandled(new HoldExpired(UUID.randomUUID(), order));
+        assertThat(statusOf(order)).isEqualTo(OrderStatus.CANCELLED);
+        assertThat(counter(CATEGORY)).isEqualTo(5);
+    }
+
+    @Test
     void anOrderThatTookNothingGivesNothingBack() {
         UUID order = place("alice", "key-" + UUID.randomUUID(), 2);
         setCounter(CATEGORY, 5);
