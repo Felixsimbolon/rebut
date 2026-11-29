@@ -109,6 +109,55 @@ class OrderApiTests extends OrderTestBase {
     }
 
     @Test
+    void aBuyerSeesOnlyTheirOwnOrdersNewestFirst() {
+        UUID first = place("alice", "key-1", 1);
+        place("bob", "key-b", 3);
+        UUID second = place("alice", "key-2", 2);
+
+        MvcTestResult result = list("alice");
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.length()").isEqualTo(2);
+        assertThat(result).bodyJson().extractingPath("$[0].orderId").isEqualTo(second.toString());
+        assertThat(result).bodyJson().extractingPath("$[0].quantity").isEqualTo(2);
+        assertThat(result).bodyJson().extractingPath("$[0].status").isEqualTo("PENDING");
+        assertThat(result).bodyJson().extractingPath("$[1].orderId").isEqualTo(first.toString());
+    }
+
+    @Test
+    void aBuyerWithNoOrdersGetsAnEmptyList() {
+        place("bob", "key-b", 3);
+
+        MvcTestResult result = list("alice");
+
+        assertThat(result).hasStatusOk();
+        assertThat(result).bodyJson().extractingPath("$.length()").isEqualTo(0);
+    }
+
+    @Test
+    void theListStopsAtFiftyOrders() {
+        for (int i = 0; i < 55; i++) {
+            place("alice", "key-" + i, 1);
+        }
+
+        MvcTestResult result = list("alice");
+
+        assertThat(result).bodyJson().extractingPath("$.length()").isEqualTo(50);
+        assertThat(result).bodyJson().extractingPath("$[0].orderId")
+                .isEqualTo(jdbc.sql("SELECT id FROM orders WHERE buyer_id = 'alice' ORDER BY created_at DESC, id DESC LIMIT 1")
+                        .query(UUID.class).single().toString());
+    }
+
+    @Test
+    void theListNeedsABuyerId() {
+        assertThat(mvc.get().uri("/orders").exchange()).hasStatus(HttpStatus.BAD_REQUEST);
+    }
+
+    private MvcTestResult list(String buyer) {
+        return mvc.get().uri("/orders").header("X-Buyer-Id", buyer).exchange();
+    }
+
+    @Test
     void anotherBuyerOrAnUnknownIdGetsNotFound() {
         UUID orderId = place("alice", "key-1", 2);
 

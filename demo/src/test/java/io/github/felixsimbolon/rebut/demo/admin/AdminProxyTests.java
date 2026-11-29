@@ -1,0 +1,254 @@
+package io.github.felixsimbolon.rebut.demo.admin;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.anyMap;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+import io.github.felixsimbolon.rebut.demo.DemoProperties;
+import io.github.felixsimbolon.rebut.demo.Upstream;
+import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
+import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+class AdminProxyTests {
+
+    private static final String GATEWAY = "http://gateway:8080";
+    private static final String MANAGEMENT = "http://gateway:9081";
+    private static final String INVENTORY = "http://inventory:8080";
+    private static final UUID EVENT = UUID.randomUUID();
+    private static final UUID CATEGORY = UUID.randomUUID();
+
+    private final DemoProperties props = new DemoProperties(GATEWAY, MANAGEMENT, INVENTORY, null, Map.of(), null, null, null,
+            Duration.ofMinutes(10), Duration.ofSeconds(15), Duration.ofMillis(500), Duration.ofSeconds(20),
+            new DemoProperties.Limits(500, 1000, 20, 60, 100), new DemoProperties.Defaults(200, 60, 5, true, 20, 10), 4);
+    private final Upstream http = mock(Upstream.class);
+    private final JsonMapper json = JsonMapper.builder().build();
+    private final AdminProxy proxy = new AdminProxy(props, http, json);
+
+    private static Reply reply(int status, String body) {
+        return new Reply(status, body, null);
+    }
+
+    private JsonNode sent(ArgumentCaptor<String> body) {
+        return json.readTree(body.getValue());
+    }
+
+    @Test
+    void creatingAnEventPostsTheTrimmedNameToInventoryAndPassesTheAnswerOn() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{\"id\":\"" + EVENT + "\",\"name\":\"Jazz night\"}"));
+
+        Proxied created = proxy.createEvent("  Jazz night ");
+
+        assertThat(created.status()).isEqualTo(201);
+        assertThat(created.body()).contains("Jazz night");
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(INVENTORY + "/admin/events"), body.capture(), eq(Map.of()));
+        assertThat(sent(body).path("name").asString()).isEqualTo("Jazz night");
+    }
+
+    @Test
+    void anEmptyNameIsRefusedBeforeInventoryIsAsked() {
+        assertThatThrownBy(() -> proxy.createEvent("  ")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.createEvent(null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.renameEvent(EVENT, "")).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(http);
+    }
+
+    @Test
+    void renamingAnEventPatchesIt() throws Exception {
+        when(http.patch(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{}"));
+
+        assertThat(proxy.renameEvent(EVENT, "Renamed").status()).isEqualTo(200);
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).patch(eq(INVENTORY + "/admin/events/" + EVENT), body.capture(), eq(Map.of()));
+        assertThat(sent(body).path("name").asString()).isEqualTo("Renamed");
+    }
+
+    @Test
+    void deletingAnEventWithAHoldKeepsInventorysStatusAndMessage() throws Exception {
+        when(http.delete(INVENTORY + "/admin/events/" + EVENT)).thenReturn(reply(409, "{\"message\":\"A category of this event still has holds\"}"));
+
+        Proxied refused = proxy.deleteEvent(EVENT);
+
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat(refused.body()).contains("still has holds");
+    }
+
+    @Test
+    void aDeletedEventIs204WithNoBody() throws Exception {
+        when(http.delete(INVENTORY + "/admin/events/" + EVENT)).thenReturn(reply(204, ""));
+
+        assertThat(proxy.deleteEvent(EVENT).status()).isEqualTo(204);
+    }
+
+    @Test
+    void creatingACategorySendsNameTotalAndPrice() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{}"));
+
+        proxy.createCategory(EVENT, "Floor", 50, 150000L);
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(INVENTORY + "/admin/events/" + EVENT + "/categories"), body.capture(), eq(Map.of()));
+        JsonNode category = sent(body);
+        assertThat(category.path("name").asString()).isEqualTo("Floor");
+        assertThat(category.path("total").asInt()).isEqualTo(50);
+        assertThat(category.path("price").asLong()).isEqualTo(150000L);
+    }
+
+    @Test
+    void aCategoryWithoutAPositiveTotalOrPriceIsRefusedBeforeInventory() {
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 0, 10L)).hasMessageContaining("total");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", null, 10L)).hasMessageContaining("total");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, 0L)).hasMessageContaining("price");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, null)).hasMessageContaining("price");
+        verifyNoInteractions(http);
+    }
+
+    @Test
+    void aCategoryChangeSendsOnlyTheFieldsGiven() throws Exception {
+        when(http.patch(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{}"));
+
+        proxy.updateCategory(CATEGORY, null, 175000L, null);
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).patch(eq(INVENTORY + "/admin/categories/" + CATEGORY), body.capture(), eq(Map.of()));
+        JsonNode change = sent(body);
+        assertThat(change.has("price")).isTrue();
+        assertThat(change.has("name")).isFalse();
+        assertThat(change.has("total")).isFalse();
+    }
+
+    @Test
+    void aChangeWithNothingInItIsRefused() throws Exception {
+        assertThatThrownBy(() -> proxy.updateCategory(CATEGORY, null, null, null)).isInstanceOf(IllegalArgumentException.class);
+        verify(http, never()).patch(anyString(), anyString(), anyMap());
+    }
+
+    @Test
+    void aTotalBelowWhatIsHeldComesBackAs409WithInventorysWords() throws Exception {
+        when(http.patch(anyString(), anyString(), anyMap()))
+                .thenReturn(reply(409, "{\"message\":\"The total cannot go below the tickets held or sold\"}"));
+
+        Proxied refused = proxy.updateCategory(CATEGORY, null, null, 1);
+
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat(json.readTree(refused.body()).path("message").asString()).contains("cannot go below");
+    }
+
+    @Test
+    void deletingACategoryPassesTheStatusThrough() throws Exception {
+        when(http.delete(INVENTORY + "/admin/categories/" + CATEGORY)).thenReturn(reply(409, "{\"message\":\"has holds\"}"));
+
+        assertThat(proxy.deleteCategory(CATEGORY).status()).isEqualTo(409);
+    }
+
+    @Test
+    void theSummaryComesFromInventoryAndTheListsFromTheGatewayAsTheReader() throws Exception {
+        when(http.get(anyString(), anyMap())).thenReturn(reply(200, "[]"));
+
+        proxy.summary(EVENT);
+        proxy.categories("abcd1234efgh", EVENT);
+        proxy.events("abcd1234efgh");
+        proxy.events(null);
+
+        verify(http).get(INVENTORY + "/admin/events/" + EVENT + "/summary", Map.of());
+        verify(http).get(GATEWAY + "/events/" + EVENT + "/categories", Map.of("X-Buyer-Id", "you-abcd1234efgh"));
+        verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", "you-abcd1234efgh"));
+        verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", "demo-admin-page"));
+    }
+
+    @Test
+    void aBadVisitorIdIsRefused() {
+        assertThatThrownBy(() -> proxy.events("no")).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aRoomThatIsNotOpenReadsAsClosedNotAsAnError() throws Exception {
+        when(http.get(eq(MANAGEMENT + "/actuator/waitingroom/" + EVENT), anyMap()))
+                .thenReturn(reply(404, "{\"error\":\"No open waiting room for event\"}"));
+
+        Proxied room = proxy.room(EVENT);
+
+        assertThat(room.status()).isEqualTo(200);
+        assertThat(json.readTree(room.body()).path("open").asBoolean(true)).isFalse();
+    }
+
+    @Test
+    void anOpenRoomIsPassedOn() throws Exception {
+        when(http.get(eq(MANAGEMENT + "/actuator/waitingroom/" + EVENT), anyMap()))
+                .thenReturn(reply(200, "{\"open\":true,\"rate\":20,\"queued\":3,\"admitted\":1,\"soldOut\":false}"));
+
+        assertThat(json.readTree(proxy.room(EVENT).body()).path("rate").asInt()).isEqualTo(20);
+    }
+
+    @Test
+    void openingARoomPostsTheRateToTheManagementPort() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{\"open\":true,\"rate\":15}"));
+
+        assertThat(proxy.openRoom(EVENT, 15).status()).isEqualTo(200);
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(MANAGEMENT + "/actuator/waitingroom/" + EVENT), body.capture(), eq(Map.of()));
+        assertThat(sent(body).path("rate").asInt()).isEqualTo(15);
+    }
+
+    @Test
+    void aRateOutsideTheDemosLimitIsRefused() {
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, 0)).hasMessageContaining("between 1 and 100");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, 101)).hasMessageContaining("between 1 and 100");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, null)).isInstanceOf(IllegalArgumentException.class);
+        verifyNoInteractions(http);
+    }
+
+    @Test
+    void theGatewaysErrorFieldBecomesTheMessageTheOtherAnswersUse() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap()))
+                .thenReturn(reply(409, "{\"error\":\"The event has no categories, so there is nothing to put behind a room\"}"));
+
+        Proxied refused = proxy.openRoom(EVENT, 10);
+
+        assertThat(refused.status()).isEqualTo(409);
+        assertThat(json.readTree(refused.body()).path("message").asString()).contains("no categories");
+    }
+
+    @Test
+    void aManagementAnswerThatIsNotJsonStillGivesAMessage() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(502, "<html>bad gateway</html>"));
+
+        Proxied refused = proxy.openRoom(EVENT, 10);
+
+        assertThat(refused.status()).isEqualTo(502);
+        assertThat(json.readTree(refused.body()).path("message").asString()).contains("502");
+    }
+
+    @Test
+    void closingARoomThatWasNeverOpenIsFine() throws Exception {
+        when(http.delete(MANAGEMENT + "/actuator/waitingroom/" + EVENT)).thenReturn(reply(404, "{\"error\":\"none\"}"));
+
+        Proxied closed = proxy.closeRoom(EVENT);
+
+        assertThat(closed.status()).isEqualTo(200);
+        assertThat(json.readTree(closed.body()).path("open").asBoolean(true)).isFalse();
+    }
+
+    @Test
+    void closingAnOpenRoomPassesTheAnswerOn() throws Exception {
+        when(http.delete(MANAGEMENT + "/actuator/waitingroom/" + EVENT)).thenReturn(reply(200, "{\"open\":false}"));
+
+        assertThat(proxy.closeRoom(EVENT).status()).isEqualTo(200);
+    }
+}

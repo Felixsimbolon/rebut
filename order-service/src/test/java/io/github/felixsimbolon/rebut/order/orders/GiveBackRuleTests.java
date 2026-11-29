@@ -18,7 +18,8 @@ class GiveBackRuleTests {
         }
 
         assertThat(gives).containsExactlyInAnyOrder(
-                OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED);
+                OrderStatus.SOLD_OUT, OrderStatus.FAILED, OrderStatus.EXPIRED, OrderStatus.PAYMENT_FAILED,
+                OrderStatus.CANCELLED);
     }
 
     @Test

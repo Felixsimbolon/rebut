@@ -73,6 +73,20 @@ class CommandListenerTests extends HoldTestBase {
         assertThat(available(category)).isEqualTo(8);
     }
 
+    @Test
+    void aPriceChangeAppliesToHoldsPlacedAfterIt() {
+        UUID category = category(10);
+        UUID before = UUID.randomUUID();
+        UUID after = UUID.randomUUID();
+
+        send(new HoldTickets(UUID.randomUUID(), before, category, 2));
+        assertThat(((TicketsHeld) awaitEventFor(before)).amount()).isEqualTo(2 * 150_000L);
+        catalog.updateCategory(category, null, 200_000L, null);
+        send(new HoldTickets(UUID.randomUUID(), after, category, 2));
+
+        assertThat(((TicketsHeld) awaitEventFor(after)).amount()).isEqualTo(2 * 200_000L);
+    }
+
     /** The relay sends a traceparent header, which a record made without one never exercises. */
     @Test
     void aCommandWithATraceparentHeaderIsHandled() {

@@ -1,0 +1,103 @@
+package io.github.felixsimbolon.rebut.demo.web;
+
+import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
+import java.util.UUID;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.server.ResponseStatusException;
+
+/** The Manage events page's endpoints. There is no login: like the rest of the demo, it listens on localhost only. */
+@RestController
+@RequestMapping("/api/admin")
+class AdminController {
+
+    record Named(String name) {
+    }
+
+    record NewCategory(String name, Integer total, Long price) {
+    }
+
+    record CategoryChange(String name, Long price, Integer total) {
+    }
+
+    record Room(Boolean open, Integer rate) {
+    }
+
+    private static final String VISITOR = "X-Visitor-Id";
+
+    private final AdminProxy proxy;
+
+    AdminController(AdminProxy proxy) {
+        this.proxy = proxy;
+    }
+
+    @GetMapping("/events")
+    ResponseEntity<String> events(@RequestHeader(value = VISITOR, required = false) String visitor) {
+        return Forwarded.call(() -> proxy.events(visitor));
+    }
+
+    @PostMapping("/events")
+    ResponseEntity<String> createEvent(@RequestBody Named body) {
+        return Forwarded.call(() -> proxy.createEvent(body.name()));
+    }
+
+    @PatchMapping("/events/{eventId}")
+    ResponseEntity<String> renameEvent(@PathVariable UUID eventId, @RequestBody Named body) {
+        return Forwarded.call(() -> proxy.renameEvent(eventId, body.name()));
+    }
+
+    @DeleteMapping("/events/{eventId}")
+    ResponseEntity<String> deleteEvent(@PathVariable UUID eventId) {
+        return Forwarded.call(() -> proxy.deleteEvent(eventId));
+    }
+
+    @GetMapping("/events/{eventId}/categories")
+    ResponseEntity<String> categories(@RequestHeader(value = VISITOR, required = false) String visitor,
+            @PathVariable UUID eventId) {
+        return Forwarded.call(() -> proxy.categories(visitor, eventId));
+    }
+
+    @GetMapping("/events/{eventId}/summary")
+    ResponseEntity<String> summary(@PathVariable UUID eventId) {
+        return Forwarded.call(() -> proxy.summary(eventId));
+    }
+
+    @PostMapping("/events/{eventId}/categories")
+    ResponseEntity<String> createCategory(@PathVariable UUID eventId, @RequestBody NewCategory body) {
+        return Forwarded.call(() -> proxy.createCategory(eventId, body.name(), body.total(), body.price()));
+    }
+
+    @PatchMapping("/categories/{categoryId}")
+    ResponseEntity<String> updateCategory(@PathVariable UUID categoryId, @RequestBody CategoryChange body) {
+        return Forwarded.call(() -> proxy.updateCategory(categoryId, body.name(), body.price(), body.total()));
+    }
+
+    @DeleteMapping("/categories/{categoryId}")
+    ResponseEntity<String> deleteCategory(@PathVariable UUID categoryId) {
+        return Forwarded.call(() -> proxy.deleteCategory(categoryId));
+    }
+
+    @GetMapping("/events/{eventId}/room")
+    ResponseEntity<String> room(@PathVariable UUID eventId) {
+        return Forwarded.call(() -> proxy.room(eventId));
+    }
+
+    /** With open true and a rate this opens the room or changes its rate; with open false it closes it. */
+    @PutMapping("/events/{eventId}/room")
+    ResponseEntity<String> setRoom(@PathVariable UUID eventId, @RequestBody Room body) {
+        if (body.open() == null) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Send open as true or false");
+        }
+        return Forwarded.call(() -> body.open() ? proxy.openRoom(eventId, body.rate()) : proxy.closeRoom(eventId));
+    }
+}

@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
@@ -41,6 +42,12 @@ class OrderController {
 
     record Pay(@NotBlank String paymentMethod) {
     }
+
+    record Message(String message) {
+    }
+
+    /** What "My orders" shows; older orders are still readable one by one. */
+    static final int LIST_LIMIT = 50;
 
     private final Orders orders;
     private final OrderProperties properties;
@@ -102,6 +109,28 @@ class OrderController {
     OrderView get(@PathVariable UUID orderId, @RequestHeader("X-Buyer-Id") @NotBlank String buyerId) {
         Order order = orders.find(orderId, buyerId)
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + orderId + " not found"));
+        return view(order);
+    }
+
+    @GetMapping("/orders")
+    List<OrderView> list(@RequestHeader("X-Buyer-Id") @NotBlank String buyerId) {
+        return orders.recent(buyerId, LIST_LIMIT).stream().map(OrderController::view).toList();
+    }
+
+    /** Answers 404 for an order of another buyer exactly as for an unknown one, so ids are not probed. */
+    @PostMapping("/orders/{orderId}/cancel")
+    ResponseEntity<?> cancel(@PathVariable UUID orderId, @RequestHeader("X-Buyer-Id") @NotBlank String buyerId) {
+        Order order;
+        try {
+            order = orders.cancel(orderId, buyerId)
+                    .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Order " + orderId + " not found"));
+        } catch (NotCancellableException e) {
+            return ResponseEntity.status(HttpStatus.CONFLICT).body(new Message(e.getMessage()));
+        }
+        return ResponseEntity.ok(view(order));
+    }
+
+    private static OrderView view(Order order) {
         return new OrderView(order.id(), order.status(), order.categoryId(), order.quantity(),
                 order.holdExpiresAt(), order.failureReason(), order.amount());
     }
