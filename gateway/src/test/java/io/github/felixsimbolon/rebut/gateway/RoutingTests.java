@@ -86,6 +86,42 @@ class RoutingTests {
     }
 
     @Test
+    void listingTheBuyersOrdersReachesOrderWithTheBuyerId() {
+        HttpResponse<String> response = http.get("/orders", "X-Buyer-Id", "route-gina");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("GET");
+            assertThat(request.path()).isEqualTo("/orders");
+            assertThat(request.headers()).containsEntry("X-Buyer-Id", "route-gina");
+        });
+    }
+
+    @Test
+    void cancellingReachesOrder() {
+        HttpResponse<String> response = http.post("/orders/abc/cancel", "", "X-Buyer-Id", "route-hank");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.path()).isEqualTo("/orders/abc/cancel");
+            assertThat(request.headers()).containsEntry("X-Buyer-Id", "route-hank");
+        });
+    }
+
+    @Test
+    void listingEventsReachesInventory() {
+        HttpResponse<String> response = http.get("/events", "X-Buyer-Id", "route-ivy");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.ORDER.received()).isEmpty();
+        assertThat(TestInfra.INVENTORY.received()).singleElement()
+                .satisfies(request -> assertThat(request.path()).isEqualTo("/events"));
+    }
+
+    @Test
     void eventsReachInventory() {
         HttpResponse<String> response = http.get("/events/e1/categories", "X-Buyer-Id", "route-dave");
 
@@ -101,7 +137,9 @@ class RoutingTests {
         assertThat(http.post("/admin/events", "{}", "X-Buyer-Id", "route-eve", "Content-Type", "application/json")
                 .statusCode()).isEqualTo(404);
         assertThat(http.get("/admin/events", "X-Buyer-Id", "route-eve").statusCode()).isEqualTo(404);
-        assertThat(http.get("/orders", "X-Buyer-Id", "route-eve").statusCode()).isIn(404, 405);
+        assertThat(http.get("/orders/abc/cancel", "X-Buyer-Id", "route-eve").statusCode()).isIn(404, 405);
+        assertThat(http.post("/events", "{}", "X-Buyer-Id", "route-eve", "Content-Type", "application/json")
+                .statusCode()).isIn(404, 405);
 
         assertThat(TestInfra.ORDER.received()).isEmpty();
         assertThat(TestInfra.INVENTORY.received()).isEmpty();

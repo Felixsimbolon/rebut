@@ -40,8 +40,19 @@ class GatewayRoutes {
     }
 
     @Bean
+    RouterFunction<ServerResponse> orderCancelRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("order-cancel")
+                .POST("/orders/{orderId}/cancel", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.WRITE))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    @Bean
     RouterFunction<ServerResponse> orderReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("order-read")
+                .GET("/orders", http())
                 .GET("/orders/{orderId}", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))
@@ -52,6 +63,7 @@ class GatewayRoutes {
     @Bean
     RouterFunction<ServerResponse> inventoryReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("inventory-read")
+                .GET("/events", http())
                 .GET("/events/**", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))
