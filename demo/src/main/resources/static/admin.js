@@ -262,6 +262,8 @@ async function saveCategory(card) {
     setNote(card, "That category does not exist any more. Reloading the list.", true);
     loadDetail();
   } else {
+    // Inventory kept the old total, so the field must not go on showing the refused one.
+    if (res.status === 409) card.total.value = String(card.base.total);
     setNote(card, limited(res), true);
   }
 }
