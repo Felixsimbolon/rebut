@@ -104,6 +104,7 @@ $("rush-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!formFilled) return;
   message("Starting.", false);
+  const startHadFocus = document.activeElement === $("start");
   $("start").disabled = true;
   try {
     await post("/api/rush", {
@@ -119,6 +120,9 @@ $("rush-form").addEventListener("submit", async (event) => {
     message(error.message, true);
   }
   if (lastSnapshot) renderControls(lastSnapshot);
+  // The disabled button drops focus to <body>. When the rush really started the heading takes it, so the next Tab reaches Stop rush.
+  const stillLost = document.activeElement === document.body || document.activeElement === $("start");
+  if (startHadFocus && stillLost) ($("start").disabled ? $("controls-h") : $("start")).focus();
 });
 
 $("stop").addEventListener("click", async () => {

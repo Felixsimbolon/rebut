@@ -153,6 +153,12 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
     if (hadFocus && document.activeElement === document.body && headings[step]) headings[step].focus();
   }
 
+  // Disabling or hiding the focused control drops focus to <body>.
+  function focusLost() {
+    const now = document.activeElement;
+    return now === document.body || now.disabled === true || now.closest("[hidden]") !== null;
+  }
+
   function hideAll() {
     for (const node of Object.values(steps)) node.hidden = true;
   }
@@ -291,6 +297,7 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
 
   function render() {
     const f = flow;
+    const hadFocus = panel.contains(document.activeElement);
     if (!f) {
       if (canChoose) show("choose");
       else hideAll();
@@ -341,6 +348,7 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
     const done = f.step === "done";
     $("buy-again").hidden = !done;
     $("buy-cancel").hidden = done;
+    if (hadFocus && focusLost()) headings.order.focus();
   }
 
   function note(f, status, view) {

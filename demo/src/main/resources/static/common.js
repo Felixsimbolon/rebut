@@ -129,3 +129,9 @@ export function showSimulatedNotice() {
   const note = $("sim-note");
   if (note) note.hidden = !simulated;
 }
+
+/** Hiding or disabling the focused control drops focus to <body>, so the next Tab starts at the top again. */
+export function focusLost() {
+  const now = document.activeElement;
+  return !now || now === document.body || now.disabled === true || now.closest("[hidden]") !== null;
+}

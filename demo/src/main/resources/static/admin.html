@@ -30,7 +30,7 @@
     <div class="admin-layout">
       <section aria-labelledby="events-h" class="admin-events">
         <div class="head-row">
-          <h2 id="events-h">Events</h2>
+          <h2 id="events-h" tabindex="-1">Events</h2>
           <button type="button" id="events-refresh">Refresh</button>
         </div>
         <form id="create-event" class="inline-form">
@@ -67,7 +67,7 @@
         </div>
 
         <div class="sub-panel">
-          <h3>Waiting room</h3>
+          <h3 id="room-h" tabindex="-1">Waiting room</h3>
           <p id="room-state" role="status"></p>
           <form id="room-form" class="inline-form">
             <label>Admit rate per second <input id="room-rate" type="number" min="1" inputmode="numeric" required></label>
@@ -78,7 +78,7 @@
           <p id="room-message" class="message" role="status"></p>
         </div>
 
-        <h3>Categories</h3>
+        <h3 id="categories-h" tabindex="-1">Categories</h3>
         <p id="categories-state" class="muted" role="status"></p>
         <div id="categories"></div>
 
