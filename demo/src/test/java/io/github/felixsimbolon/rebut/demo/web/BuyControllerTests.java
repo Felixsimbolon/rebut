@@ -101,4 +101,39 @@ class BuyControllerTests {
                 .andExpect(status().isAccepted())
                 .andExpect(content().json("{\"status\":\"PAYING\"}"));
     }
+
+    @Test
+    void theStoresCallsReachTheProxyWithTheEventId() throws Exception {
+        UUID event = UUID.randomUUID();
+        UUID category = UUID.randomUUID();
+        when(proxy.events(VISITOR)).thenReturn(new Proxied(200, "[]", null));
+        when(proxy.categories(VISITOR, event)).thenReturn(new Proxied(200, "[]", null));
+        when(proxy.join(VISITOR, event)).thenReturn(new Proxied(200, "{\"status\":\"CLOSED\"}", null));
+        when(proxy.queuePlace(VISITOR, event)).thenReturn(new Proxied(200, "{\"status\":\"WAITING\"}", null));
+        when(proxy.place(VISITOR, event, new Place(category, 2, "t", "k", null))).thenReturn(new Proxied(202, "{}", null));
+        when(proxy.orders(VISITOR)).thenReturn(new Proxied(200, "[]", null));
+
+        mvc.perform(get("/api/buy/events").header("X-Visitor-Id", VISITOR)).andExpect(status().isOk());
+        mvc.perform(get("/api/buy/events/" + event + "/categories").header("X-Visitor-Id", VISITOR)).andExpect(status().isOk());
+        mvc.perform(post("/api/buy/events/" + event + "/queue").header("X-Visitor-Id", VISITOR))
+                .andExpect(status().isOk()).andExpect(content().json("{\"status\":\"CLOSED\"}"));
+        mvc.perform(get("/api/buy/events/" + event + "/queue").header("X-Visitor-Id", VISITOR))
+                .andExpect(content().json("{\"status\":\"WAITING\"}"));
+        mvc.perform(post("/api/buy/events/" + event + "/orders").header("X-Visitor-Id", VISITOR).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + category + "\",\"quantity\":2,\"admissionToken\":\"t\",\"idempotencyKey\":\"k\"}"))
+                .andExpect(status().isAccepted());
+        mvc.perform(get("/api/buy/orders").header("X-Visitor-Id", VISITOR)).andExpect(status().isOk());
+    }
+
+    @Test
+    void aCancelRefusedWith409KeepsItsMessageAndAnotherBuyersOrderIs404() throws Exception {
+        UUID other = UUID.randomUUID();
+        when(proxy.cancel(VISITOR, ORDER)).thenReturn(new Proxied(409, "{\"message\":\"Only a held order can be cancelled\"}", null));
+        when(proxy.cancel(VISITOR, other)).thenReturn(new Proxied(404, "{}", null));
+
+        mvc.perform(post("/api/buy/orders/" + ORDER + "/cancel").header("X-Visitor-Id", VISITOR))
+                .andExpect(status().isConflict())
+                .andExpect(content().json("{\"message\":\"Only a held order can be cancelled\"}"));
+        mvc.perform(post("/api/buy/orders/" + other + "/cancel").header("X-Visitor-Id", VISITOR)).andExpect(status().isNotFound());
+    }
 }

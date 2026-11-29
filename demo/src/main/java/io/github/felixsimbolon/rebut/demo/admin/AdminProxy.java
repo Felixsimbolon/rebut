@@ -1,0 +1,181 @@
+package io.github.felixsimbolon.rebut.demo.admin;
+
+import io.github.felixsimbolon.rebut.demo.DemoProperties;
+import io.github.felixsimbolon.rebut.demo.Upstream;
+import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
+import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.UUID;
+import java.util.regex.Pattern;
+import org.springframework.stereotype.Component;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * The Manage events page's calls. Inventory's admin endpoints and the gateway's management port are only on the
+ * compose network, so the page reaches them through here. Statuses and bodies go back as the other service sent them,
+ * so a 409 from Inventory arrives with its own message.
+ */
+@Component
+public class AdminProxy {
+
+    private static final Pattern VISITOR_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
+    /** The buyer id for the gateway's read calls when the page sent no visitor id. */
+    private static final String ADMIN_BUYER = "demo-admin-page";
+
+    private final DemoProperties props;
+    private final Upstream http;
+    private final JsonMapper json;
+
+    public AdminProxy(DemoProperties props, Upstream http, JsonMapper json) {
+        this.props = props;
+        this.http = http;
+        this.json = json;
+    }
+
+    /** The events the gateway lists, newest first. Inventory's admin side has no list. */
+    public Proxied events(String visitorId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events", reader(visitorId)));
+    }
+
+    /** Name, price, total and available of each category, from the gateway's public list. */
+    public Proxied categories(String visitorId, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", reader(visitorId)));
+    }
+
+    /** Total, available, held and sold per category, summed from the hold table by Inventory. */
+    public Proxied summary(UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.inventoryUrl() + "/admin/events/" + eventId + "/summary", Map.of()));
+    }
+
+    public Proxied createEvent(String name) throws IOException, InterruptedException {
+        String body = json.writeValueAsString(Map.of("name", requiredName(name)));
+        return forward(http.post(props.inventoryUrl() + "/admin/events", body, Map.of()));
+    }
+
+    public Proxied renameEvent(UUID eventId, String name) throws IOException, InterruptedException {
+        String body = json.writeValueAsString(Map.of("name", requiredName(name)));
+        return forward(http.patch(props.inventoryUrl() + "/admin/events/" + eventId, body, Map.of()));
+    }
+
+    /** Inventory refuses with 409 while a category of the event has a hold. */
+    public Proxied deleteEvent(UUID eventId) throws IOException, InterruptedException {
+        return forward(http.delete(props.inventoryUrl() + "/admin/events/" + eventId));
+    }
+
+    public Proxied createCategory(UUID eventId, String name, Integer total, Long price)
+            throws IOException, InterruptedException {
+        if (total == null || total < 1) {
+            throw new IllegalArgumentException("The total must be a whole number of at least 1");
+        }
+        if (price == null || price < 1) {
+            throw new IllegalArgumentException("The price must be a whole number of at least 1");
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", requiredName(name));
+        body.put("total", total);
+        body.put("price", price);
+        return forward(http.post(props.inventoryUrl() + "/admin/events/" + eventId + "/categories",
+                json.writeValueAsString(body), Map.of()));
+    }
+
+    /** Any of name, price and total; the ones left out stay as they are. Inventory answers 409 if the total would go below what is held or sold. */
+    public Proxied updateCategory(UUID categoryId, String name, Long price, Integer total)
+            throws IOException, InterruptedException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (name != null) {
+            body.put("name", requiredName(name));
+        }
+        if (price != null) {
+            body.put("price", price);
+        }
+        if (total != null) {
+            body.put("total", total);
+        }
+        if (body.isEmpty()) {
+            throw new IllegalArgumentException("Send at least one of name, price and total");
+        }
+        return forward(http.patch(props.inventoryUrl() + "/admin/categories/" + categoryId, json.writeValueAsString(body),
+                Map.of()));
+    }
+
+    /** Inventory refuses with 409 while the category has a hold. */
+    public Proxied deleteCategory(UUID categoryId) throws IOException, InterruptedException {
+        return forward(http.delete(props.inventoryUrl() + "/admin/categories/" + categoryId));
+    }
+
+    /** Answers {"open":false} when the event has no room, so the page does not have to read a 404 as news. */
+    public Proxied room(UUID eventId) throws IOException, InterruptedException {
+        Reply reply = http.get(roomUrl(eventId), Map.of());
+        if (reply.status() == 404) {
+            return closed();
+        }
+        return fromManagement(reply);
+    }
+
+    /** Opens the room, or changes the rate of an open one. The gateway fixes the room's categories at this moment. */
+    public Proxied openRoom(UUID eventId, Integer rate) throws IOException, InterruptedException {
+        int most = props.limits().admitRate();
+        if (rate == null || rate < 1 || rate > most) {
+            throw new IllegalArgumentException("The admit rate must be between 1 and " + most + " per second");
+        }
+        return fromManagement(http.post(roomUrl(eventId), json.writeValueAsString(Map.of("rate", rate)), Map.of()));
+    }
+
+    /** Closing a room that is already closed is fine. */
+    public Proxied closeRoom(UUID eventId) throws IOException, InterruptedException {
+        Reply reply = http.delete(roomUrl(eventId));
+        if (reply.status() == 404) {
+            return closed();
+        }
+        return fromManagement(reply);
+    }
+
+    private String roomUrl(UUID eventId) {
+        return props.managementUrl() + "/actuator/waitingroom/" + eventId;
+    }
+
+    private Proxied closed() {
+        return new Proxied(200, "{\"open\":false}", null);
+    }
+
+    /** The management port reports a failure as {"error"}; the page reads {"message"} everywhere. */
+    private Proxied fromManagement(Reply reply) {
+        if (reply.is2xx()) {
+            return forward(reply);
+        }
+        String message = "The waiting room answered " + reply.status() + ".";
+        try {
+            JsonNode body = json.readTree(reply.body());
+            if (body.hasNonNull("error")) {
+                message = body.path("error").asString();
+            }
+        } catch (RuntimeException e) {
+            // A body that is not JSON keeps the generic message.
+        }
+        return new Proxied(reply.status(), json.writeValueAsString(Map.of("message", message)), null);
+    }
+
+    private Map<String, String> reader(String visitorId) {
+        if (visitorId == null || visitorId.isBlank()) {
+            return Map.of("X-Buyer-Id", ADMIN_BUYER);
+        }
+        if (!VISITOR_ID.matcher(visitorId).matches()) {
+            throw new IllegalArgumentException("X-Visitor-Id must be 8 to 64 letters, digits or dashes");
+        }
+        return Map.of("X-Buyer-Id", "you-" + visitorId);
+    }
+
+    private static String requiredName(String name) {
+        if (name == null || name.isBlank()) {
+            throw new IllegalArgumentException("The name cannot be empty");
+        }
+        return name.strip();
+    }
+
+    private static Proxied forward(Reply reply) {
+        return new Proxied(reply.status(), reply.body(), reply.retryAfter());
+    }
+}
