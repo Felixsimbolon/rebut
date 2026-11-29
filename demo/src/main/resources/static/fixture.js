@@ -1,5 +1,5 @@
 // Development only: fake snapshots so the page can be checked without the stack. None of these numbers are real.
-// ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
+// On rush.html, ?fixture&idle shows the page with no event, ?fixture&noroom skips the waiting room, ?fixture&limit makes the
 // first call of the Buy it yourself panel answer 429.
 const SIZES = [["north", "North stand", 105], ["east", "East stand", 75], ["south", "South stand", 75], ["west", "West stand", 45]];
 const RUSH_SECONDS = 20;
