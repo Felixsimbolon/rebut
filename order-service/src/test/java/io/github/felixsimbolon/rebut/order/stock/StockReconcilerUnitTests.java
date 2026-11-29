@@ -82,6 +82,31 @@ class StockReconcilerUnitTests {
         assertThat(count("order.stockgate.reconciled", "change", "lowered")).isZero();
     }
 
+    /** Inventory's total was cut from 10 to 4 while an order was PENDING: the counter converges when that order settles. */
+    @Test
+    void aCounterLeftHighByASmallerTotalConvergesOnceThePendingOrderSettles() {
+        tracked(CATEGORY, 10L, 4);
+        pending.put(CATEGORY, 1L);
+
+        reconciler().tick();
+        assertThat(store.counters.get(CATEGORY)).isEqualTo(10);
+
+        pending.put(CATEGORY, 0L);
+        reconciler().tick();
+        assertThat(store.counters.get(CATEGORY)).isEqualTo(4);
+    }
+
+    /** Inventory's total was raised from 4 to 10: the counter is raised at once, pending orders or not. */
+    @Test
+    void aCounterLeftLowByABiggerTotalIsRaisedAtOnce() {
+        tracked(CATEGORY, 4L, 10);
+        pending.put(CATEGORY, 1L);
+
+        reconciler().tick();
+
+        assertThat(store.counters.get(CATEGORY)).isEqualTo(9);
+    }
+
     @Test
     void fillsAMissingCounter() {
         tracked(CATEGORY, null, 8);

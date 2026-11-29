@@ -39,6 +39,7 @@ import org.springframework.stereotype.Component;
 /**
  * Every rule of the purchase saga: which event moves an order from which status, and what is
  * asked of the other services next. Runs inside the listener's transaction, after the inbox check.
+ * CANCELLED is in no list of starting statuses below, so a late event for a cancelled order changes nothing.
  */
 @Component
 class PurchaseFlow {

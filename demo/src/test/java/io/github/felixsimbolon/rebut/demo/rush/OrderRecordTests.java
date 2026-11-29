@@ -20,6 +20,15 @@ class OrderRecordTests {
     }
 
     @Test
+    void aCancelledOrderIsFinalAndSettled() {
+        OrderRecord order = order();
+        order.update("CANCELLED");
+
+        assertThat(order.finalAtNanos()).isNotZero();
+        assertThat(OrderRecord.SETTLED).contains("CANCELLED");
+    }
+
+    @Test
     void settledTimeStaysWhenTheSameFinalStatusIsSeenAgain() {
         OrderRecord order = order();
         order.update("CONFIRMED");

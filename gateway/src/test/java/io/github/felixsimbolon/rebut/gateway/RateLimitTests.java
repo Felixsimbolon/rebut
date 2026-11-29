@@ -97,6 +97,30 @@ class RateLimitTests {
     }
 
     @Test
+    void cancelSharesTheWriteBucketAndListingTheOrdersTheReadBucket() {
+        String buyer = "canceller-" + UUID.randomUUID();
+        for (int i = 0; i < 3; i++) {
+            assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        }
+
+        assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
+        assertThat(placeOrder(buyer).statusCode()).isEqualTo(429);
+        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void listingOrdersAndEventsShareTheReadBucket() {
+        String buyer = "lister-" + UUID.randomUUID();
+        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+
+        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
+        assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void aBuyerIsAllowedAgainAfterTheBucketRefills() {
         String buyer = "refill-" + UUID.randomUUID();
         for (int i = 0; i < 3; i++) {

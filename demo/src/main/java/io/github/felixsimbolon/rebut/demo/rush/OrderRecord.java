@@ -7,10 +7,10 @@ import java.util.UUID;
 public final class OrderRecord {
 
     /** Statuses after which an order does not move again, except EXPIRED when the payment succeeded late. */
-    public static final Set<String> FINAL = Set.of("CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "EXPIRED", "SOLD_OUT", "FAILED");
+    public static final Set<String> FINAL = Set.of("CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "EXPIRED", "SOLD_OUT", "FAILED", "CANCELLED");
 
     /** Final statuses after which an order is really done: an EXPIRED order may still be charged and refunded later. */
-    public static final Set<String> SETTLED = Set.of("CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED");
+    public static final Set<String> SETTLED = Set.of("CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED", "CANCELLED");
 
     public final UUID id;
     public final String buyerId;

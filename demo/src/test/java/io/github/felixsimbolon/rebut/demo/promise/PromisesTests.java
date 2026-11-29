@@ -164,6 +164,21 @@ class PromisesTests {
     }
 
     @Test
+    void aCancelledOrderMatchesWhenTheBankNeverChargedIt() {
+        List<OrderView> orders = List.of(order("a", "CANCELLED"));
+
+        assertThat(promise(new Promises(), money(orders, Map.of(), NOW), 3).status()).isEqualTo(Status.pass);
+    }
+
+    @Test
+    void moneyFails_whenACancelledOrderWasCharged() {
+        Promise three = promise(new Promises(), money(List.of(order("a", "CANCELLED")), Map.of("a-0000-0000", "CHARGED"), null), 3);
+
+        assertThat(three.status()).isEqualTo(Status.fail);
+        assertThat(three.detail()).contains("CANCELLED");
+    }
+
+    @Test
     void anExpiredOrderWithACharge_isStillMovingTowardsItsRefund() {
         Promise three = promise(new Promises(), money(List.of(order("a", "EXPIRED")), Map.of("a-0000-0000", "CHARGED"), NOW), 3);
 

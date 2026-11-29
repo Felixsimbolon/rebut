@@ -6,7 +6,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 /**
  * Values come from application.yml.
  *
- * @param write           bucket for POST /orders and POST /orders/{id}/pay
+ * @param write           bucket for POST /orders, POST /orders/{id}/pay and POST /orders/{id}/cancel
  * @param read            bucket for the GET routes
  * @param redisConnectTimeout longest a request waits for the Redis connection to open before it is let through
  * @param redisTimeout    longest a request waits for one Redis command before it is let through
