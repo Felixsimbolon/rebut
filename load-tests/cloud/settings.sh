@@ -27,8 +27,6 @@ DISK_GB=${DISK_GB:-100}
 # Fetch the results before then.
 MAX_RUN_HOURS=${MAX_RUN_HOURS:-8}
 
-# Git Bash rewrites arguments that look like Unix paths, which breaks remote paths given to gcloud.
-export MSYS_NO_PATHCONV=1
 
 cloud_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 repo_root=$(cd "$cloud_dir/../.." && pwd)
