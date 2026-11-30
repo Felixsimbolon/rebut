@@ -121,6 +121,18 @@ class RateLimitTests {
     }
 
     @Test
+    void readingOneEventSharesTheReadBucketWithTheListings() {
+        String buyer = "event-reader-" + UUID.randomUUID();
+        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+
+        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
+        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
+        assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void aBuyerIsAllowedAgainAfterTheBucketRefills() {
         String buyer = "refill-" + UUID.randomUUID();
         for (int i = 0; i < 3; i++) {
