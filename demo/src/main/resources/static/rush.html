@@ -6,6 +6,7 @@
   <title>Rebut load test</title>
   <link rel="icon" href="data:,">
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="site.css">
   <script type="importmap">
   { "imports": { "three": "./vendor/three/0.187.0/three.module.js", "three/addons/": "./vendor/three/0.187.0/" } }
   </script>
@@ -13,15 +14,21 @@
   <script src="app.js" defer></script>
 </head>
 <body>
-  <header class="site">
-    <nav class="site-nav" aria-label="Pages">
-      <a class="brand" href="./">Rebut</a>
-      <ul>
-        <li><a href="./">Buy tickets</a></li>
-        <li><a href="admin.html">Manage events</a></li>
-        <li><a href="rush.html" aria-current="page">Load test</a></li>
-      </ul>
-    </nav>
+  <header class="rb-header">
+    <div class="rb-bar">
+      <a class="rb-brand" href="./">
+        <svg class="rb-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" width="32" height="32"><path class="ticket" d="M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z"/><path class="letter" d="M12.5 22V10h5a3.5 3.5 0 0 1 0 7h-5m5 0 3.5 5"/></svg>
+        <span>Rebut</span>
+      </a>
+      <nav aria-label="Pages">
+        <ul class="rb-links">
+          <li><a href="./">Buy tickets</a></li>
+          <li><a href="./#orders">My orders</a></li>
+          <li><a href="admin.html">Manage events</a></li>
+          <li><a href="rush.html" aria-current="page">Load test</a></li>
+        </ul>
+      </nav>
+    </div>
   </header>
 
   <header class="top">

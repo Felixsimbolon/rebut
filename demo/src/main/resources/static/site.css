@@ -1,0 +1,88 @@
+/* Shared by the store, Manage events and the load test page: tokens and the top bar.
+   Palette: warm paper and deep green ink as the core, one saffron accent kept for the action that matters on a screen
+   (Buy, Pay), red only for danger. Green because nothing else in the page set is green, so a ticket stub in this
+   colour is recognisable at a glance; saffron because it sits opposite green and reads on both themes. */
+:root {
+  color-scheme: light dark;
+  --r-bg: #f6f4ee;
+  --r-surface: #ffffff;
+  --r-sunk: #eeeadf;
+  --r-ink: #14201c;
+  --r-muted: #4c5953;
+  --r-line: #d9d4c6;
+  --r-field: #6b766f;
+  --r-brand: #0f5a45;
+  --r-on-brand: #ffffff;
+  --r-brand-soft: #dcefe6;
+  --r-hero: #0b3d30;
+  --r-on-hero: #f4f1e6;
+  --r-hero-muted: #c3d6cc;
+  --r-accent: #f5b236;
+  --r-on-accent: #2a1c00;
+  --r-danger: #b3261e;
+  --r-danger-soft: #fbe3e0;
+  --r-hold: #8a5300;
+  --r-hold-soft: #fbeccb;
+  --r-ok: #0f5a45;
+  --r-focus: #0f5a45;
+  --r-shadow: 0 6px 24px rgba(20, 32, 28, 0.14);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --r-bg: #0e1512;
+    --r-surface: #16201b;
+    --r-sunk: #1d2923;
+    --r-ink: #eaf1ec;
+    --r-muted: #a3b3aa;
+    --r-line: #2f3d36;
+    --r-field: #8a9b92;
+    --r-brand: #6fd0a6;
+    --r-on-brand: #06241a;
+    --r-brand-soft: #1a3a2e;
+    --r-hero: #0b2a21;
+    --r-on-hero: #f1f4ee;
+    --r-hero-muted: #b4c9be;
+    --r-accent: #f5b236;
+    --r-on-accent: #2a1c00;
+    --r-danger: #ff9a90;
+    --r-danger-soft: #3d1613;
+    --r-hold: #f0b24a;
+    --r-hold-soft: #3d2c0a;
+    --r-ok: #6fd0a6;
+    --r-focus: #6fd0a6;
+    --r-shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+  }
+}
+
+.rb-header { background: var(--r-surface); border-bottom: 1px solid var(--r-line); }
+.rb-bar {
+  max-width: 1120px; margin: 0 auto; padding: 4px 16px; display: flex; flex-wrap: wrap; align-items: center;
+  justify-content: space-between; gap: 0 24px;
+}
+.rb-brand {
+  display: inline-flex; align-items: center; gap: 10px; min-height: 48px; color: var(--r-ink); text-decoration: none;
+  font-size: 1.3125rem; font-weight: 800; letter-spacing: -0.02em;
+}
+.rb-mark { width: 32px; height: 32px; flex: none; }
+.rb-mark .ticket { fill: var(--r-brand); }
+.rb-mark .letter { fill: none; stroke: var(--r-on-brand); stroke-width: 2.6; stroke-linecap: round; stroke-linejoin: round; }
+.rb-links { list-style: none; display: flex; flex-wrap: wrap; gap: 0 4px; margin: 0; padding: 0; }
+.rb-links a {
+  display: inline-flex; align-items: center; min-height: 44px; padding: 0 12px; color: var(--r-ink); text-decoration: none;
+  font-weight: 500; border-bottom: 3px solid transparent;
+}
+.rb-links a:hover { border-bottom-color: var(--r-line); }
+.rb-links a[aria-current="page"] { font-weight: 700; border-bottom-color: var(--r-brand); }
+.rb-links a:focus-visible, .rb-brand:focus-visible { outline: 3px solid var(--r-focus); outline-offset: -3px; border-radius: 4px; }
+@media (max-width: 420px) {
+  .rb-links a { padding: 0 6px; font-size: 0.875rem; }
+}
+
+.rb-foot { max-width: 1120px; margin: 0 auto; padding: 24px 16px 32px; color: var(--r-muted); font-size: 0.875rem; }
+.rb-foot p { margin: 0; max-width: 70ch; }
+
+.rb-bar > nav { width: 100%; }
+@media (min-width: 720px) {
+  .rb-bar > nav { width: auto; }
+}
