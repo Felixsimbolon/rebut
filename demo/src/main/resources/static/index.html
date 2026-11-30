@@ -27,10 +27,11 @@
           <li><a href="rush.html">Load test</a></li>
         </ul>
       </nav>
+      <div class="rb-account" id="rb-account" role="group" aria-label="Account"></div>
     </div>
   </header>
 
-  <p id="sim-note" class="sim" hidden>Simulated data. No backend is running behind this page, so the events, orders and payments on it, and every name, venue and city, are invented by the page itself and kept only in this browser tab.</p>
+  <p id="sim-note" class="sim" hidden>Simulated data. Nothing here is real.</p>
 
   <main id="main" tabindex="-1">
     <p id="live" class="sr-only" role="status"></p>
@@ -97,9 +98,17 @@
             <div class="block">
               <label for="email">Email, optional</label>
               <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="email-hint">
+              <p id="email-from" class="hint" hidden>Filled in from your account. Change it for this order if you like.</p>
               <p id="email-hint" class="hint">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
             </div>
             <p class="hint">If this event has a waiting room, you join the line first and the page shows your place.</p>
+            <div id="choose-gate" class="gate" hidden>
+              <p><strong>Log in to buy.</strong> Your orders stay with your account, on any device. Looking at events needs no account.</p>
+              <div class="row">
+                <a id="gate-login" class="btn accent" href="login.html">Log in</a>
+                <a id="gate-signup" class="btn quiet" href="signup.html">Sign up</a>
+              </div>
+            </div>
             <p id="choose-message" class="message" role="status"></p>
           </form>
         </div>
@@ -136,9 +145,21 @@
             <p id="o-explain"></p>
             <p id="o-hold" class="hold-line" hidden><span>Hold ends in</span> <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
             <p id="o-details" class="muted"></p>
+            <section id="code-box" class="paycode" aria-labelledby="code-h" hidden>
+              <h2 id="code-h">Pay with a payment code</h2>
+              <p class="muted">Like a transfer to a bank virtual account: this code is for this order only, and whoever has it can pay it in Rebut Pay, from any tab or device, with no login.</p>
+              <p class="code-row"><strong id="code-value" class="code"></strong><button type="button" id="code-copy" class="btn quiet small">Copy code</button></p>
+              <p id="code-status" class="message" role="status"></p>
+              <dl class="numbers">
+                <dt>Amount</dt><dd id="code-amount"></dd>
+                <dt>Pay before</dt><dd id="code-deadline"></dd>
+              </dl>
+              <a id="code-pay" class="btn accent big" href="pay.html" target="_blank" rel="noopener">Pay with Rebut Pay<span class="sr-only"> (opens in a new tab)</span></a>
+              <p id="code-hint" class="hint">Rebut Pay is a simulated bank page and opens in a new tab. This page keeps following your order and shows the result.</p>
+            </section>
             <form id="pay-form" hidden>
               <fieldset id="cards-box" class="methods">
-                <legend>Pay with a test card</legend>
+                <legend id="cards-legend">Pay with a test card</legend>
               </fieldset>
               <div class="row">
                 <button type="submit" id="pay-go" class="btn accent big">Pay with this test card</button>
@@ -162,8 +183,15 @@
         <h1 id="orders-h" tabindex="-1">My orders</h1>
         <button type="button" id="orders-refresh" class="btn quiet small">Refresh</button>
       </div>
-      <p class="muted">The orders made from this browser tab. A new tab is a new buyer.</p>
+      <p class="muted">Your orders, on any device you log in from.</p>
       <p id="orders-state" class="state-line" role="status">Loading your orders.</p>
+      <div id="orders-gate" class="gate" hidden>
+        <p><strong>Log in to see your orders.</strong> They are kept with your account.</p>
+        <div class="row">
+          <a id="orders-login" class="btn accent" href="login.html">Log in</a>
+          <a id="orders-signup" class="btn quiet" href="signup.html">Sign up</a>
+        </div>
+      </div>
       <ul id="order-list" class="tickets"></ul>
     </section>
   </main>

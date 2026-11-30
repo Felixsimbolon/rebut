@@ -5,7 +5,9 @@
 const SIZES = [["north", "North stand", 105], ["east", "East stand", 75], ["south", "South stand", 75], ["west", "West stand", 45]];
 const RUSH_SECONDS = 20;
 // How long the pretend hold lasts and how long each pretend step of an order takes. Made up for the page.
-export const HOLD_MS = 120000;
+// ?hold=8 shortens the hold to 8 seconds, to see an expired payment code without waiting two minutes.
+const heldSeconds = Number(new URLSearchParams(location.search).get("hold"));
+export const HOLD_MS = heldSeconds > 0 ? heldSeconds * 1000 : 120000;
 export const PENDING_MS = 1000;
 const LATENCY_MS = 250;
 // With &end the last promise is still being checked for this long after the rush ends, as the real one is.

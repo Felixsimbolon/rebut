@@ -1,6 +1,8 @@
 // Development and static hosting only (?fixture): the store and the Manage events page answered by the browser itself,
 // with no backend. The events, prices, queue and payments are made up here. The state lives in sessionStorage so an
 // event created on the admin page shows up in the store of the same tab. Every number here is invented for the page.
+// The accounts, the admin role and the payment codes are simulated here too: nothing is sent anywhere and no password
+// is kept readable, but this is a demo of the screens, not of security.
 import { HOLD_MS, PENDING_MS, statusOf } from "./fixture.js";
 
 const KEY = "rebut-fixture-store";
@@ -11,6 +13,13 @@ const MAX_RATE = 100;
 // The hold, the margin and two minutes, like the demo service's own follow limit.
 const FOLLOW_SECONDS = HOLD_MS / 1000 + 15 + 120;
 const HELD_LIKE = ["HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING"];
+
+/** The admin of a simulated visit, documented in the README. It is not a secret: nothing real is behind it. */
+export const FIXTURE_ADMIN = { username: "admin", password: "admin-local-pw" };
+const ACCOUNTS_KEY = "rebut-fixture-accounts";
+const SESSION_KEY = "rebut-fixture-session";
+const USERNAME = /^[a-z0-9_.-]{3,32}$/;
+const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 export const config = {
   defaults: { admitRate: 20 },
@@ -141,11 +150,122 @@ function hasOrders(categoryId) {
 
 function orderView(order) {
   const found = findCategory(order.categoryId);
+  const deadline = new Date(order.at + PENDING_MS + HOLD_MS).toISOString();
+  const held = statusNow(order) !== "PENDING";
   return {
     orderId: order.id, status: statusNow(order), categoryId: order.categoryId, quantity: order.quantity,
-    holdExpiresAt: new Date(order.at + PENDING_MS + HOLD_MS).toISOString(), failureReason: null,
+    holdExpiresAt: deadline, failureReason: null, paymentCode: held && order.code ? order.code : null,
+    paymentExpiresAt: held && order.code ? deadline : null,
     amount: found ? found.category.price * order.quantity : null, createdAt: new Date(order.at).toISOString(), serverTime: Date.now(),
   };
+}
+
+// 16 random digits that no other simulated order has, like the real code.
+function newCode() {
+  let code;
+  do {
+    code = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => String(b % 10)).join("");
+  } while (state.orders.some((o) => o.code === code));
+  return code;
+}
+
+/* Accounts: kept in this browser, the session in this tab */
+
+let memoryAccounts = {};
+
+function readAccounts() {
+  try {
+    return JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || "{}");
+  } catch (e) {
+    return memoryAccounts;
+  }
+}
+
+function writeAccounts(accounts) {
+  memoryAccounts = accounts;
+  try {
+    localStorage.setItem(ACCOUNTS_KEY, JSON.stringify(accounts));
+  } catch (e) {
+    // Blocked storage: the accounts then last until the page reloads.
+  }
+}
+
+let memorySession = null;
+
+function who() {
+  try {
+    const saved = sessionStorage.getItem(SESSION_KEY);
+    return saved ? JSON.parse(saved) : memorySession;
+  } catch (e) {
+    return memorySession;
+  }
+}
+
+function setSession(me) {
+  memorySession = me;
+  try {
+    if (me) sessionStorage.setItem(SESSION_KEY, JSON.stringify(me));
+    else sessionStorage.removeItem(SESSION_KEY);
+  } catch (e) {
+    // The session then lasts until the page reloads.
+  }
+}
+
+async function digest(username, password) {
+  const bytes = new TextEncoder().encode("rebut-fixture:" + username + ":" + password);
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+const view = (me) => ({ authenticated: true, username: me.username, email: me.email || null, role: me.role });
+
+export function accountApi() {
+  return {
+    me: () => reply(200, who() ? view(who()) : { authenticated: false }),
+    async signUp(body) {
+      const username = String(body.username || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const email = String(body.email || "").trim();
+      if (!USERNAME.test(username)) return reply(400, { message: "The username needs 3 to 32 characters: letters, digits, dot, dash or underscore." });
+      if (password.length < 8) return reply(400, { message: "The password needs at least 8 characters." });
+      if (email && !EMAIL.test(email)) return reply(400, { message: "That does not look like an email address. Use name@example.com or leave it empty." });
+      const accounts = readAccounts();
+      if (accounts[username] || username === FIXTURE_ADMIN.username) return reply(409, { message: "That username is taken. Pick another." });
+      accounts[username] = { hash: await digest(username, password), email: email || null, role: "USER" };
+      writeAccounts(accounts);
+      const me = { username, email: email || null, role: "USER" };
+      setSession(me);
+      return reply(201, view(me));
+    },
+    async logIn(body) {
+      const username = String(body.username || "").trim().toLowerCase();
+      const password = String(body.password || "");
+      const wrong = () => reply(401, { message: "Wrong username or password." });
+      if (username === FIXTURE_ADMIN.username) {
+        if (password !== FIXTURE_ADMIN.password) return wrong();
+        const me = { username, email: null, role: "ADMIN" };
+        setSession(me);
+        return reply(200, view(me));
+      }
+      const known = readAccounts()[username];
+      if (!known || known.hash !== (await digest(username, password))) return wrong();
+      const me = { username, email: known.email, role: known.role };
+      setSession(me);
+      return reply(200, view(me));
+    },
+    logOut() {
+      setSession(null);
+      return reply(204);
+    },
+  };
+}
+
+const noLogin = () => reply(401, { message: "Log in to do this." });
+
+/** The logged-in order, or null when it is somebody else's: the real gateway answers 404 for those. */
+function ownOrder(orderId) {
+  const me = who();
+  return me ? state.orders.find((o) => o.id === orderId && o.owner === me.username) : null;
 }
 
 const named = (name) => typeof name === "string" && name.trim() !== "";
@@ -163,6 +283,7 @@ export function storeApi() {
       return event ? reply(200, event.categories.map(categoryView)) : reply(404, { detail: "No such event" });
     },
     join(eventId) {
+      if (!who()) return noLogin();
       const event = findEvent(eventId);
       if (!event) return reply(404, { detail: "No such event" });
       if (!event.room) return reply(200, { status: "CLOSED" });
@@ -170,6 +291,7 @@ export function storeApi() {
       return reply(200, { status: "WAITING", position: QUEUE_STEPS, estimatedWaitSeconds: 2, pollAfterSeconds: 1 });
     },
     me(eventId) {
+      if (!who()) return noLogin();
       let place = places.get(eventId);
       if (place === undefined) return reply(200, { status: "NOT_IN_QUEUE" });
       place -= 1;
@@ -178,26 +300,33 @@ export function storeApi() {
       return reply(200, { status: "ADMITTED", admissionToken: "fixture-token" });
     },
     order(eventId, body) {
+      if (!who()) return noLogin();
       const event = findEvent(eventId);
       if (!event) return reply(404, { detail: "No such event" });
-      const known = state.orders.find((o) => o.key === body.idempotencyKey);
+      const known = state.orders.find((o) => o.key === body.idempotencyKey && o.owner === who().username);
       if (known) return reply(202, { orderId: known.id, status: statusNow(known) });
       if (event.room && !body.admissionToken) return reply(403, { detail: "This event has a waiting room. Join the line first." });
       const category = event.categories.find((c) => c.id === body.categoryId);
       if (!category) return reply(409, { detail: "That category is not in this event." });
       if (counts(category).available < body.quantity) return reply(409, { title: "Sold out", orderStatus: "SOLD_OUT" });
-      const order = { id: uuid(), key: body.idempotencyKey, eventId, categoryId: category.id, quantity: body.quantity, at: Date.now(), paid: null };
+      const order = { id: uuid(), key: body.idempotencyKey, eventId, categoryId: category.id, quantity: body.quantity, at: Date.now(), paid: null,
+        owner: who().username, code: newCode() };
       state.orders.unshift(order);
       save();
       return reply(202, { orderId: order.id, status: "PENDING" });
     },
-    orders: () => reply(200, state.orders.map(orderView)),
+    orders() {
+      const me = who();
+      return me ? reply(200, state.orders.filter((o) => o.owner === me.username).map(orderView)) : noLogin();
+    },
     get(orderId) {
-      const order = state.orders.find((o) => o.id === orderId);
+      if (!who()) return noLogin();
+      const order = ownOrder(orderId);
       return order ? reply(200, orderView(order)) : reply(404, { detail: "Order not found" });
     },
     pay(orderId, card) {
-      const order = state.orders.find((o) => o.id === orderId);
+      if (!who()) return noLogin();
+      const order = ownOrder(orderId);
       if (!order) return reply(404, { detail: "Order not found" });
       if (order.paid) return reply(409, { detail: "This order is already paid or being paid." });
       if (statusNow(order) !== "HELD") return reply(409, { detail: "This order cannot be paid now." });
@@ -206,7 +335,8 @@ export function storeApi() {
       return reply(202, { orderId, status: "PAYING" });
     },
     cancel(orderId) {
-      const order = state.orders.find((o) => o.id === orderId);
+      if (!who()) return noLogin();
+      const order = ownOrder(orderId);
       if (!order) return reply(404, { message: "Order not found" });
       const status = statusNow(order);
       if (status !== "HELD") return reply(409, { message: "Only an order that is held can be cancelled. This one is " + status + "." });
@@ -217,8 +347,20 @@ export function storeApi() {
   };
 }
 
+const noAdmin = () => reply(403, { message: "This needs an admin account." });
+
+/** Every Manage events call needs the admin role, like the real service: 401 without a login, 403 for a normal account. */
+function admins(api) {
+  return Object.fromEntries(Object.entries(api).map(([name, call]) => [name, (...args) => {
+    const me = who();
+    if (!me) return noLogin();
+    if (me.role !== "ADMIN") return noAdmin();
+    return call(...args);
+  }]));
+}
+
 export function adminApi() {
-  return {
+  return admins({
     events: () => reply(200, state.events.map(eventView)),
     event(eventId) {
       const event = findEvent(eventId);
@@ -329,6 +471,44 @@ export function adminApi() {
       event.room = { rate: body.rate };
       save();
       return reply(200, { open: true, rate: body.rate });
+    },
+  });
+}
+
+/** Rebut Pay: any code holder may look up and pay, with or without an account, as with a bank virtual account. */
+export function payApi() {
+  const find = (code) => state.orders.find((o) => o.code === String(code).replace(/[\s-]/g, ""));
+  const gone = (order) => {
+    const status = statusNow(order);
+    if (status === "CANCELLED") return "This payment code was cancelled.";
+    if (status === "EXPIRED") return "This payment code has expired.";
+    return "This payment code has already been paid.";
+  };
+  return {
+    look(code) {
+      const order = find(code);
+      if (!order) return reply(404, { message: "No payment with this code" });
+      const found = findCategory(order.categoryId);
+      const status = statusNow(order);
+      const event = found ? found.event : null;
+      return reply(200, {
+        paymentCode: order.code, orderId: order.id, status, amount: found ? found.category.price * order.quantity : null,
+        paymentExpiresAt: new Date(order.at + PENDING_MS + HOLD_MS).toISOString(), categoryId: order.categoryId, quantity: order.quantity,
+        payable: status === "HELD", eventId: event ? event.id : null, eventName: event ? event.name : null,
+        categoryName: found ? found.category.name : null, venue: event ? event.venue || null : null, city: event ? event.city || null : null,
+        startsAt: event ? event.startsAt || null : null, serverTime: Date.now(),
+      });
+    },
+    pay(code, card, key) {
+      const order = find(code);
+      if (!order) return reply(404, { message: "No payment with this code" });
+      // The same key as the click that paid it answers the same again, like the real idempotent pay.
+      if (order.paid && order.payKey === key) return reply(202, { orderId: order.id, status: "PAYING" });
+      if (statusNow(order) !== "HELD" || order.paid) return reply(410, { message: gone(order) });
+      order.paid = { card, at: Date.now() };
+      order.payKey = key;
+      save();
+      return reply(202, { orderId: order.id, status: "PAYING" });
     },
   };
 }

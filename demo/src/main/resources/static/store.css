@@ -64,7 +64,7 @@ button:disabled { cursor: not-allowed; color: var(--r-muted); border-color: var(
 
 /* Fields: a visible label above every control. */
 label { display: block; font-weight: 600; font-size: 0.9375rem; margin-bottom: 6px; }
-input[type="text"], input[type="search"], input[type="number"], input[type="email"], input[type="datetime-local"], textarea {
+input[type="text"], input[type="search"], input[type="number"], input[type="email"], input[type="password"], input[type="datetime-local"], textarea {
   font: inherit; color: var(--r-ink); background: var(--r-surface); border: 1.5px solid var(--r-field); border-radius: 8px;
   padding: 10px 12px; min-height: 48px; width: 100%;
 }
@@ -370,3 +370,48 @@ h1[tabindex="-1"]:focus-visible, h2[tabindex="-1"]:focus-visible { outline-offse
 .resume { max-width: 1088px; margin: 12px auto; }
 @media (max-width: 1120px) { .resume { margin-left: 16px; margin-right: 16px; } }
 .hero h1[tabindex="-1"] { max-width: 15ch; }
+
+/* Accounts: log in, sign up, and the gate that says why a page needs one */
+.auth, .pay-page { padding-top: 28px; padding-bottom: 24px; }
+.auth-card, .pay-card {
+  max-width: 480px; margin: 0 auto; display: grid; gap: 14px; background: var(--r-surface); border: 1px solid var(--r-line);
+  border-radius: 16px; padding: 24px 20px;
+}
+.pay-card { max-width: 560px; }
+.auth-card h1, .pay-card h1 { padding-bottom: 14px; border-bottom: 2px dashed var(--r-line); }
+.auth-card p, .pay-card p { margin: 0; }
+.auth-card form { display: grid; gap: 14px; }
+.field .hint { margin-top: 6px; }
+.check { display: flex; align-items: center; gap: 10px; min-height: 44px; margin: 4px 0 0; font-weight: 500; cursor: pointer; }
+.check input { width: 22px; height: 22px; margin: 0; accent-color: var(--r-brand); cursor: pointer; }
+.alt { padding-top: 4px; }
+.bank-tag {
+  width: fit-content; padding: 2px 8px; border: 1.5px solid var(--r-ink); border-radius: 6px; font-weight: 800; font-size: 0.8125rem;
+}
+.code-field { display: flex; gap: 8px; }
+.code-field input { flex: 1 1 auto; min-width: 0; min-height: 52px; font-size: 1.125rem; letter-spacing: 0.04em; }
+.code-field .btn { min-height: 52px; flex: none; }
+/* On a phone the whole code needs the full width, so the button moves under the field. */
+@media (max-width: 479px) { .code-field { flex-wrap: wrap; } .code-field input { flex-basis: 100%; } .code-field .btn { width: 100%; } }
+.payment { display: grid; gap: 12px; padding-top: 14px; border-top: 2px dashed var(--r-line); }
+.payment .numbers { margin: 0; }
+.payment .numbers dd { overflow-wrap: anywhere; min-width: 0; }
+.payment h2:focus-visible { outline-offset: 6px; }
+.gate { background: var(--r-brand-soft); border: 1px solid var(--r-brand); border-radius: 12px; padding: 14px 16px; }
+.gate p { margin: 0 0 4px; }
+.gate-card { margin-top: 20px; }
+.gate-card p { margin: 0 0 4px; max-width: 62ch; }
+
+/* The payment code of a held order */
+.paycode { display: grid; gap: 10px; margin: 0 0 16px; padding: 16px; background: var(--r-brand-soft); border: 1.5px solid var(--r-brand); border-radius: 12px; }
+.paycode h2 { margin: 0; }
+.paycode p { margin: 0; }
+.paycode .numbers { margin: 0; }
+.code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+/* One line down to 320px wide: four groups read as one number. */
+.code { font-size: clamp(1.0625rem, 5.2vw, 2rem); font-weight: 800; letter-spacing: 0.05em; line-height: 1.1; white-space: nowrap; }
+
+@media (max-width: 959px) {
+  /* The fixed Buy bar covers the foot of the page, so the footer text keeps clear of it. */
+  body:has(#view-event:not([hidden]) #summary:not([hidden])) .rb-foot { padding-bottom: calc(112px + env(safe-area-inset-bottom)); }
+}

@@ -59,10 +59,16 @@ function newKey() {
   return visitorId() + "-" + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 }
 
+// The demo service wants its token cookie echoed in a header on every POST; the cookie arrives with the page itself.
+function csrf() {
+  const match = document.cookie.split("; ").find((part) => part.startsWith("XSRF-TOKEN="));
+  return match ? decodeURIComponent(match.slice("XSRF-TOKEN=".length)) : "";
+}
+
 function realApi(id) {
   async function call(method, path, body) {
     try {
-      const headers = { "X-Visitor-Id": id };
+      const headers = { "X-Visitor-Id": id, "X-XSRF-TOKEN": csrf() };
       if (body) headers["Content-Type"] = "application/json";
       const response = await fetch("/api/buy" + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
       let json = null;

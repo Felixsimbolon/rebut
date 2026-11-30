@@ -1,14 +1,16 @@
 // The store: events with posters, an event's ticket categories, checkout (waiting room, order, hold, payment) and My orders.
 // It talks only to the demo service, or with ?fixture to fixture-store.js. The checkout flow follows the Buy it yourself
 // panel in buy.js, which stays as it is for the load test page.
-import { $, apis, clock, dateParts, el, focusLost, instant, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
+import { onSession, refresh as recheckSession, session, withSearch } from "./account.js";
+import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
+import { CARDS } from "./cards.js";
 import { demoBars, poster } from "./poster.js";
 
 const FINAL = new Set(["CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED", "CANCELLED"]);
 
 const EXPLAIN = {
   PENDING: "The order was accepted and Inventory is checking whether the tickets can be held.",
-  HELD: "The tickets are held for you and nobody else can buy them until the timer ends. Pick a card and pay before then, or cancel the order.",
+  HELD: "The tickets are held for you and nobody else can buy them until the timer ends. Pay with the payment code or a test card before then, or cancel the order.",
   PAYING: "Payment is calling the fake bank.",
   PAYMENT_CHECKING: "The bank did not answer. Payment keeps asking it what happened, so this can take a while.",
   CONFIRMING: "The bank took the money and Inventory is asked to confirm the tickets.",
@@ -21,14 +23,6 @@ const EXPLAIN = {
   FAILED: "Inventory refused the order, for example because the category is not in this event any more. No money moved.",
   CANCELLED: "The order was cancelled before it was paid. The tickets went back on sale and no money moved.",
 };
-
-// The test cards are payment methods of the fake bank. The ids are what the demo service accepts.
-const CARDS = [
-  { id: "ok", name: "Approved", text: "The bank approves at once. The order should end CONFIRMED." },
-  { id: "decline", name: "Declined", text: "The bank refuses. No money moves, the tickets go back on sale and the order ends PAYMENT_FAILED." },
-  { id: "slow", name: "Slow bank", text: "The bank answers after 5 seconds, longer than the 2 seconds Payment waits. Payment then asks the bank what happened, so the order can sit in PAYMENT_CHECKING before it ends." },
-  { id: "no_reply", name: "Bank never answers", text: "The bank takes the money and never replies. Payment finds out by asking, so the order waits in PAYMENT_CHECKING. If the hold ran out first, the money is refunded." },
-];
 
 // The same loose shape and length limit as the demo service and Order, so a typo is caught before the wait in the queue.
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -228,12 +222,43 @@ function onRoute(moved) {
   markNav();
   showResume();
   if (route.name !== "event") document.title = "Rebut tickets";
+  paintGates();
   if (route.name === "events") loadEvents();
   else if (route.name === "event") openEvent(route.id);
   else if (route.name === "orders") loadOrders();
   else renderFlow();
   if (moved) $(HEADINGS[route.name]).focus();
 }
+
+/* The login gates: browsing is open, buying and My orders need an account */
+
+let account = { authenticated: false };
+let emailEdited = false;
+
+function loginLink(page) {
+  return withSearch(page + "?next=" + encodeURIComponent(location.pathname + location.search + location.hash));
+}
+
+function paintGates() {
+  const out = !account.authenticated;
+  $("choose-gate").hidden = !out;
+  $("orders-gate").hidden = !out || route.name !== "orders";
+  for (const [id, page] of [["gate-login", "login.html"], ["gate-signup", "signup.html"], ["orders-login", "login.html"], ["orders-signup", "signup.html"]]) {
+    $(id).href = loginLink(page);
+  }
+}
+
+function prefillEmail() {
+  const from = $("email-from");
+  const known = account.authenticated && account.email;
+  if (known && !emailEdited && !$("email").value) $("email").value = account.email;
+  from.hidden = !(known && $("email").value === account.email);
+}
+
+$("email").addEventListener("input", () => {
+  emailEdited = true;
+  prefillEmail();
+});
 
 /* Events: search, city chips and the grid of cards */
 
@@ -560,8 +585,15 @@ function setMessage(text, isError) {
   node.className = isError ? "message error" : "message";
 }
 
-$("choose").addEventListener("submit", (event) => {
+$("choose").addEventListener("submit", async (event) => {
   event.preventDefault();
+  account = await session();
+  if (!account.authenticated) {
+    paintGates();
+    setMessage("Log in or sign up first. Then you can buy.", true);
+    $("gate-login").focus();
+    return;
+  }
   if (inProgress()) return setMessage("You have a checkout in progress. Open Checkout to finish it or stop it first.", true);
   const category = selected();
   const count = Number(qty.value);
@@ -681,7 +713,7 @@ function renderSummary(f) {
 
 function ticketFor(f) {
   return { id: f.orderId, status: f.status, eventId: f.eventId || labelOf(f.categoryId).eventId, eventName: f.eventName,
-    category: f.categoryName, quantity: f.quantity, amount: f.amount, holdEnds: f.holdEnds };
+    category: f.categoryName, quantity: f.quantity, amount: f.amount, holdEnds: f.holdEnds, code: f.code };
 }
 
 // A ticket card. The bars on a confirmed one are decoration for the demo and say so; they encode nothing.
@@ -710,6 +742,7 @@ function buildTicket(t, tag, actions, explain) {
   add("Date", event ? whenText(event, true) : "Not shown here");
   if (event) add("Venue", venueText(event));
   if (typeof t.amount === "number") add("Total", rupiah(t.amount));
+  if (t.status === "HELD" && t.code) add("Payment code", groupCode(t.code));
   add("Order", t.id.slice(0, 8));
   main.append(details);
   if (explain) main.append(el("p", "", EXPLAIN[t.status] || "The order is " + t.status + "."));
@@ -781,8 +814,18 @@ function renderFlow() {
   $("o-details").textContent = details.join(", ");
 
   const payable = f.step === "order" && status === "HELD" && !f.paid;
-  $("pay-form").hidden = !payable;
   const amount = f.amount !== null && f.amount !== undefined ? f.amount : f.estimate;
+  const showCode = payable && Boolean(f.code);
+  $("code-box").hidden = !showCode;
+  if (showCode) {
+    $("code-value").textContent = groupCode(f.code);
+    $("code-amount").textContent = typeof amount === "number" ? rupiah(amount) : "";
+    $("code-deadline").textContent = f.codeEnds ? new Date(f.codeEnds).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", second: "2-digit" }) : "";
+    $("code-pay").href = withSearch("pay.html?code=" + f.code);
+  }
+  $("pay-form").hidden = !payable;
+  $("cards-legend").textContent = showCode ? "Or pay right here with a test card" : "Pay with a test card";
+  $("pay-go").className = showCode ? "btn big" : "btn accent big";
   $("pay-go").textContent = typeof amount === "number" ? "Pay " + rupiah(amount) + " with this test card" : "Pay with this test card";
   $("pay-go").disabled = f.paying || f.cancelling;
   for (const input of $("cards-box").querySelectorAll("input")) input.disabled = f.paying || f.cancelling;
@@ -813,6 +856,8 @@ function note(f, status, view) {
       f.holdEnds = Date.parse(view.holdExpiresAt);
       f.skew = view.serverTime ? view.serverTime - Date.now() : 0;
     }
+    if (view.paymentCode) f.code = view.paymentCode;
+    if (view.paymentExpiresAt) f.codeEnds = Date.parse(view.paymentExpiresAt);
   }
 }
 
@@ -895,6 +940,10 @@ async function queue(f) {
       }
     } else if (res.status === 429) {
       await limitedWait(f, res, $("q-limit"));
+    } else if (res.status === 401) {
+      recheckSession();
+      fail(f, "Log in to buy tickets.");
+      return false;
     } else if (res.status === 409 || res.status === 400 || res.status === 404) {
       fail(f, problem(res));
       return false;
@@ -941,6 +990,10 @@ async function place(f) {
     }
     if (res.status === 429) {
       await limitedWait(f, res, $("o-limit"));
+    } else if (res.status === 401) {
+      recheckSession();
+      fail(f, "Log in to buy tickets.");
+      return "stop";
     } else if (res.status === 400 || res.status === 409 || res.status === 403 || res.status === 404 || res.status === 422) {
       fail(f, problem(res));
       return "stop";
@@ -975,6 +1028,10 @@ async function follow(f) {
       await pause(f, view.status === "HELD" && !f.paid ? 2000 : 1000);
     } else if (res.status === 429) {
       await limitedWait(f, res, $("o-limit"));
+    } else if (res.status === 401) {
+      recheckSession();
+      fail(f, "You were logged out. Log in again and open My orders to see this order.");
+      return;
     } else if (res.status === 404) {
       fail(f, "The gateway does not know this order any more.");
       return;
@@ -1028,6 +1085,7 @@ async function pay(f) {
     return;
   }
   f.paying = false;
+  if (res.status === 401) recheckSession();
   $("o-limit").textContent = res.status === 409 ? problem(res)
     : "The payment could not be sent (" + problem(res) + "). Trying again is safe: paying twice for one order never charges twice.";
   renderFlow();
@@ -1041,6 +1099,7 @@ async function cancelCurrent(f) {
   const res = await api.cancel(f.orderId);
   if (!alive(f)) return;
   f.cancelling = false;
+  if (res.status === 401) recheckSession();
   if (res.status === 200) {
     note(f, "CANCELLED", res.body || undefined);
     finish(f, "CANCELLED");
@@ -1060,6 +1119,19 @@ $("pay-form").addEventListener("submit", (event) => {
 
 $("o-cancel").addEventListener("click", () => {
   if (flow) cancelCurrent(flow);
+});
+
+$("code-copy").addEventListener("click", async () => {
+  const status = $("code-status");
+  const code = flow && flow.code ? flow.code : "";
+  try {
+    await navigator.clipboard.writeText(code);
+    status.className = "message";
+    status.textContent = "Code copied.";
+  } catch (e) {
+    status.className = "message error";
+    status.textContent = "Could not copy. Select the code and copy it by hand.";
+  }
 });
 
 $("q-stop").addEventListener("click", () => {
@@ -1107,8 +1179,21 @@ const idOf = (order) => order.orderId || order.id;
 async function loadOrders() {
   const state = $("orders-state");
   state.classList.remove("error");
+  account = await session();
+  paintGates();
+  if (!account.authenticated) {
+    rows = [];
+    rowsKey = "";
+    $("order-list").replaceChildren();
+    state.textContent = "Log in to see your orders.";
+    return;
+  }
   const res = await api.orders();
   if (route.name !== "orders") return;
+  if (res.status === 401) {
+    recheckSession();
+    return;
+  }
   if (res.status === 200 && Array.isArray(res.body)) {
     rows = res.body;
     if (events.length === 0) {
@@ -1135,7 +1220,7 @@ function renderOrders() {
   list.replaceChildren();
   if (rows.length === 0) {
     const li = el("li", "empty");
-    li.append(el("p", "big", "You have not bought any tickets in this tab"));
+    li.append(el("p", "big", "You have no orders yet"));
     li.append(el("p", "muted", "Orders show up here with their status, and a held order can be paid or cancelled."));
     const browse = el("a", "btn", "Browse events");
     browse.href = "#events";
@@ -1155,6 +1240,17 @@ function renderOrders() {
       open.addEventListener("click", () => openOrder(order));
       actions.append(open);
     }
+    if (order.status === "HELD" && order.paymentCode) {
+      const rebutPay = el("a", "btn quiet small", "Pay with Rebut Pay");
+      rebutPay.href = withSearch("pay.html?code=" + order.paymentCode);
+      // A simulated visit keeps its orders in this tab only, so there Rebut Pay opens in this tab too.
+      if (!simulated) {
+        rebutPay.target = "_blank";
+        rebutPay.rel = "noopener";
+        rebutPay.append(el("span", "sr-only", " (opens in a new tab)"));
+      }
+      actions.append(rebutPay);
+    }
     if (order.status === "HELD") {
       const cancel = el("button", "btn danger small", "Cancel this order");
       cancel.type = "button";
@@ -1168,7 +1264,7 @@ function renderOrders() {
     message.setAttribute("role", "status");
     wrap.append(message);
     list.append(buildTicket({ id, status: order.status, eventId: label.eventId, eventName: label.event, category: label.category,
-      quantity: order.quantity, amount: order.amount, holdEnds: holdEnds ? holdEnds.getTime() : 0 }, "li", wrap, true));
+      quantity: order.quantity, amount: order.amount, holdEnds: holdEnds ? holdEnds.getTime() : 0, code: order.paymentCode }, "li", wrap, true));
   }
   if (focused) {
     const again = list.querySelector('[data-focus-key="' + focused + '"]');
@@ -1183,6 +1279,7 @@ async function cancelRow(order, button) {
   rowsKey = "";
   renderOrders();
   const res = await api.cancel(id);
+  if (res.status === 401) recheckSession();
   if (res.status === 200) {
     rowMessages.set(id, "Cancelled. The tickets went back on sale and no money moved.");
     say("Order cancelled.");
@@ -1252,10 +1349,28 @@ function refresh() {
 async function start() {
   showSimulatedNotice();
   if (simulated) {
+    $("code-pay").removeAttribute("target");
+    $("code-pay").querySelector(".sr-only").remove();
+    $("code-hint").textContent = "Rebut Pay is a simulated bank page. In a simulated visit it opens in this tab; come back to My orders after paying.";
     $("email").disabled = true;
     $("email-hint").textContent = "No email is sent on this page: nothing here reaches a mail server.";
   }
   buildCards();
+  account = await session();
+  prefillEmail();
+  paintGates();
+  onSession((me) => {
+    account = me;
+    if (!me.authenticated && flow) clear();
+    if (!me.authenticated) {
+      $("email").value = "";
+      emailEdited = false;
+    }
+    prefillEmail();
+    paintGates();
+    if (route.name === "orders") loadOrders();
+    if (current) refreshChoose();
+  });
   const loaded = await apis();
   api = loaded.store;
   const config = loaded.config || {};

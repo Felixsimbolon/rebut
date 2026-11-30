@@ -26,19 +26,30 @@
           <li><a href="rush.html">Load test</a></li>
         </ul>
       </nav>
+      <div class="rb-account" id="rb-account" role="group" aria-label="Account"></div>
     </div>
   </header>
 
-  <p id="sim-note" class="sim" hidden>Simulated data. No backend is running behind this page, so the events and counts on it are made up by the page itself and kept only in this browser tab.</p>
+  <p id="sim-note" class="sim" hidden>Simulated data. Nothing here is real.</p>
 
   <main id="main" tabindex="-1">
     <div class="admin-head">
       <h1>Manage events</h1>
-      <p class="muted">Create events and their ticket categories, change them, and turn an event's waiting room on or off. There is no login: anyone who can open this page can change the events.</p>
+      <p class="muted">Create events and their ticket categories, change them, and turn an event's waiting room on or off. Only an admin account can use this page.</p>
     </div>
     <p id="live" class="sr-only" role="status"></p>
+    <div id="admin-gate" class="wrap" hidden>
+      <div class="card gate-card" role="status">
+        <h2 id="gate-title" tabindex="-1"></h2>
+        <p id="gate-text"></p>
+        <div class="row">
+          <a id="gate-login" class="btn accent" href="login.html">Log in</a>
+          <a id="gate-signup" class="btn quiet" href="signup.html">Sign up</a>
+        </div>
+      </div>
+    </div>
 
-    <div class="wrap admin-grid">
+    <div id="admin-grid" class="wrap admin-grid">
       <div class="admin-col">
         <section class="card" aria-labelledby="events-h">
           <div class="head-row">

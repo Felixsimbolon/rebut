@@ -1,5 +1,6 @@
 // Manage events: events, their categories with live counts, and the waiting room. It talks only to the demo service,
 // or with ?fixture to fixture-store.js. A refusal from Inventory (409) is shown with the words it sent.
+import { onSession, session, withSearch } from "./account.js";
 import { $, apis, dateParts, el, focusLost, fromLocalInput, localInput, plural, problem, showSimulatedNotice } from "./common.js";
 import { poster } from "./poster.js";
 
@@ -476,8 +477,30 @@ async function refreshCounts() {
   if (room.status === 200) showRoom(room);
 }
 
+/** Manage events is for admin accounts: everyone else sees why, and what to do, in place of the page. */
+function paintGate(me) {
+  const open = me.authenticated && me.role === "ADMIN";
+  $("admin-gate").hidden = open;
+  $("admin-grid").hidden = !open;
+  document.querySelector(".admin-head").hidden = !open && me.authenticated;
+  if (open) return;
+  $("gate-title").textContent = me.authenticated ? "This account is not an admin" : "Log in as an admin to manage events";
+  $("gate-text").textContent = me.authenticated
+    ? "You are logged in as " + me.username + ". Only an admin account can create or change events. Log out, then log in with an admin account."
+    : "Only an admin account can create or change events. Buying tickets and browsing need no admin account.";
+  const next = encodeURIComponent(location.pathname + location.search + location.hash);
+  $("gate-login").href = withSearch("login.html?next=" + next);
+  $("gate-signup").href = withSearch("signup.html?next=" + next);
+  $("gate-login").parentElement.hidden = me.authenticated;
+}
+
 async function start() {
   showSimulatedNotice();
+  const me = await session();
+  paintGate(me);
+  onSession(paintGate);
+  // Logging in happens on its own page, which sends the person back here, so a gate that is showing stays until then.
+  if (!(me.authenticated && me.role === "ADMIN")) return;
   const loaded = await apis();
   api = loaded.admin;
   const config = loaded.config || {};

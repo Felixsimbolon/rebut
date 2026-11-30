@@ -90,10 +90,34 @@ export function problem(res) {
   return "The demo answered " + res.status + ".";
 }
 
+function cookie(name) {
+  for (const part of document.cookie.split("; ")) {
+    const at = part.indexOf("=");
+    if (part.slice(0, at) === name) return decodeURIComponent(part.slice(at + 1));
+  }
+  return "";
+}
+
+/** The demo service sends the token as a cookie the page may read and wants it back in a header on every change. */
+export async function csrfToken() {
+  let token = cookie("XSRF-TOKEN");
+  if (!token) {
+    // A first visit that went straight to a form: any read makes the service hand the cookie out.
+    try {
+      await fetch("/api/me");
+    } catch (e) {
+      return "";
+    }
+    token = cookie("XSRF-TOKEN");
+  }
+  return token;
+}
+
 /** One call to the demo service as {status, body, retryAfter}. A network failure is status 0, never a throw. */
 export async function call(method, path, body, headers) {
   try {
     const sent = { ...headers };
+    if (method !== "GET") sent["X-XSRF-TOKEN"] = await csrfToken();
     if (body !== undefined) sent["Content-Type"] = "application/json";
     const response = await fetch(path, { method, headers: sent, body: body === undefined ? undefined : JSON.stringify(body) });
     let json = null;
@@ -109,10 +133,10 @@ export async function call(method, path, body, headers) {
   }
 }
 
-/** The store's calls to the demo service. The fixture module offers the same methods. */
+/** The store's calls to the demo service. The fixture module offers the same methods. Reading is open; the rest needs the login. */
 export function storeApi(id) {
   const h = { "X-Visitor-Id": id };
-  const send = (method, path, body) => call(method, "/api/buy" + path, body, h);
+  const send = (method, path, body) => call(method, "/api/store" + path, body, h);
   return {
     events: () => send("GET", "/events"),
     event: (eventId) => send("GET", "/events/" + eventId),
@@ -147,15 +171,29 @@ export function adminApi(id) {
   };
 }
 
+/** Rebut Pay's calls: look a payment code up and pay it. The key belongs to one click and is sent again on a retry of it. */
+export function payApi(id) {
+  const h = { "X-Visitor-Id": id };
+  return {
+    look: (code) => call("GET", "/api/pay/" + encodeURIComponent(code), undefined, h),
+    pay: (code, card, key) => call("POST", "/api/pay/" + encodeURIComponent(code), { card }, { ...h, "Idempotency-Key": key }),
+  };
+}
+
 /** The fixture module is loaded only when it is needed, so a normal visit never downloads it. */
 export async function apis() {
   const id = visitorId();
   if (simulated) {
     const fixture = await import("./fixture-store.js");
-    return { store: fixture.storeApi(), admin: fixture.adminApi(), config: fixture.config };
+    return { store: fixture.storeApi(), admin: fixture.adminApi(), pay: fixture.payApi(), config: fixture.config };
   }
   const config = await call("GET", "/api/config");
-  return { store: storeApi(id), admin: adminApi(id), config: config.body };
+  return { store: storeApi(id), admin: adminApi(id), pay: payApi(id), config: config.body };
+}
+
+/** "1234567890123456" as "1234 5678 9012 3456", the way a bank shows a virtual account number. */
+export function groupCode(code) {
+  return typeof code === "string" ? code.replace(/(\d{4})(?=\d)/g, "$1 ") : "";
 }
 
 /** Says on the page, once, that nothing on it is real. */

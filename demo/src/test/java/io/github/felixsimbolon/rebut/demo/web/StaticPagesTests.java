@@ -12,8 +12,9 @@ import org.junit.jupiter.api.Test;
 class StaticPagesTests {
 
     private static final List<String> PAGES = List.of("index.html", "admin.html", "rush.html");
-    private static final List<String> OWN_FILES = List.of("index.html", "admin.html", "rush.html", "store.js", "admin.js",
-            "common.js", "nav.js", "fixture-store.js", "app.css", "app.js", "buy.js", "fixture.js", "site.css", "store.css", "poster.js");
+    private static final List<String> OWN_FILES = List.of("index.html", "admin.html", "rush.html", "login.html", "signup.html", "pay.html",
+            "store.js", "admin.js", "common.js", "nav.js", "fixture-store.js", "app.css", "app.js", "buy.js", "fixture.js", "site.css",
+            "store.css", "poster.js", "account.js", "auth.js", "pay.js", "cards.js");
 
     private static String read(String name) throws IOException {
         try (InputStream in = StaticPagesTests.class.getResourceAsStream("/static/" + name)) {
@@ -31,6 +32,65 @@ class StaticPagesTests {
             assertThat(html).as(page).contains("src=\"nav.js\"");
             assertThat(html.split("aria-current=\"page\"", -1)).as(page + " marks one current page").hasSize(2);
         }
+    }
+
+    @Test
+    void everyPageShowsTheAccountAreaAndTheAccountPagesCarryTheSameNav() throws IOException {
+        for (String page : List.of("index.html", "admin.html", "rush.html", "login.html", "signup.html", "pay.html")) {
+            String html = read(page);
+            assertThat(html).as(page).contains("id=\"rb-account\"").contains("href=\"./\"").contains("href=\"admin.html\"")
+                    .contains("href=\"rush.html\"").contains("src=\"nav.js\"").contains("class=\"rb-header\"");
+        }
+        assertThat(read("rush.html")).contains("src=\"account.js\"");
+        assertThat(read("store.js")).contains("./account.js");
+        assertThat(read("admin.js")).contains("./account.js");
+    }
+
+    @Test
+    void theAccountPagesHaveLabelledFieldsAndStatusRegions() throws IOException {
+        for (String page : List.of("login.html", "signup.html")) {
+            String html = read(page);
+            assertThat(html).as(page).contains("<label for=\"username\">").contains("<label for=\"password\">")
+                    .containsPattern("id=\"auth-message\"[^>]*role=\"status\"").contains("autocomplete=\"username\"");
+        }
+        assertThat(read("login.html")).contains("autocomplete=\"current-password\"");
+        assertThat(read("signup.html")).contains("autocomplete=\"new-password\"").contains("<label for=\"email\">");
+        String pay = read("pay.html");
+        assertThat(pay).contains("<label for=\"code\">").containsPattern("id=\"pay-state\"[^>]*role=\"status\"")
+                .containsPattern("id=\"pay-result\"[^>]*role=\"status\"").contains("Simulated bank");
+    }
+
+    @Test
+    void everyChangingCallOfThePagesSendsTheCsrfHeader() throws IOException {
+        for (String name : List.of("common.js", "app.js", "buy.js")) {
+            assertThat(read(name)).as(name).contains("X-XSRF-TOKEN");
+        }
+    }
+
+    @Test
+    void theStoreCallsTheStoreEndpointsAndTheLoadTestPageStaysOnTheBuyOnes() throws IOException {
+        assertThat(read("common.js")).contains("\"/api/store\"").contains("\"/api/pay/\"");
+        assertThat(read("buy.js")).contains("\"/api/buy\"").doesNotContain("/api/store");
+    }
+
+    @Test
+    void theSimulatedVisitKeepsAccountsAdminAndPaymentCodesAndSaysItIsSimulated() throws IOException {
+        String fixture = read("fixture-store.js");
+        assertThat(fixture).contains("accountApi").contains("payApi").contains("FIXTURE_ADMIN").contains("This payment code has expired.")
+                .contains("Log in to do this.").contains("This needs an admin account.");
+        assertThat(read("login.html")).contains("id=\"fixture-hint\"").contains("admin-local-pw");
+    }
+
+    @Test
+    void theSimulatedStripIsOneShortSentence() throws IOException {
+        for (String page : List.of("index.html", "admin.html")) {
+            assertThat(read(page)).as(page).contains("<p id=\"sim-note\" class=\"sim\" hidden>Simulated data. Nothing here is real.</p>");
+        }
+    }
+
+    @Test
+    void theFooterClearsTheFixedBuyBarOnAPhone() throws IOException {
+        assertThat(read("store.css")).contains("#summary:not([hidden])) .rb-foot { padding-bottom: calc(112px");
     }
 
     @Test
