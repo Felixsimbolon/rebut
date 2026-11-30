@@ -18,6 +18,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -33,6 +35,8 @@ final class Api {
 
     private static final Duration PLACE_ORDER_DEADLINE = Duration.ofSeconds(120);
     private static final Duration RETRY_PAUSE = Duration.ofMillis(500);
+    private static final Pattern CIRCUIT_STATE = Pattern.compile(
+            "resilience4j_circuitbreaker_state\\{.*name=\"bank\".*state=\"([a-z_]+)\".*} (\\S+)");
 
     record Category(UUID eventId, UUID categoryId) {
     }
@@ -304,21 +308,39 @@ final class Api {
 
     /** The sum of a counter's samples in the gateway's own metrics, 0 if none exist yet. */
     static double gatewayCounter(String metric) {
-        try {
-            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(Stack.GATEWAY_MANAGEMENT + "/actuator/prometheus"))
-                    .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
-            double sum = 0;
-            for (String line : response.body().split("\n")) {
-                if (line.startsWith(metric + "{") || line.startsWith(metric + " ")) {
-                    sum += Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1));
-                }
+        double sum = 0;
+        for (String line : scrape(Stack.GATEWAY_MANAGEMENT, "the gateway")) {
+            if (line.startsWith(metric + "{") || line.startsWith(metric + " ")) {
+                sum += Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1));
             }
-            return sum;
+        }
+        return sum;
+    }
+
+    /**
+     * The state of Payment's bank circuit breaker as its metrics show it: "closed", "open", "half_open" and so on.
+     * Resilience4j publishes one sample per state and sets the current one to 1.
+     */
+    static String bankCircuitState() {
+        for (String line : scrape(Stack.PAYMENT, "Payment")) {
+            Matcher sample = CIRCUIT_STATE.matcher(line);
+            if (sample.matches() && Double.parseDouble(sample.group(2)) == 1) {
+                return sample.group(1);
+            }
+        }
+        throw new AssertionError("Payment's metrics show no state for the bank circuit breaker");
+    }
+
+    private static List<String> scrape(String baseUrl, String service) {
+        try {
+            HttpResponse<String> response = HTTP.send(HttpRequest.newBuilder(URI.create(baseUrl + "/actuator/prometheus"))
+                    .timeout(Duration.ofSeconds(10)).GET().build(), HttpResponse.BodyHandlers.ofString());
+            return response.body().lines().toList();
         } catch (IOException e) {
-            throw new AssertionError("Could not read the gateway's metrics", e);
+            throw new AssertionError("Could not read the metrics of " + service, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new AssertionError("Interrupted while reading the gateway's metrics", e);
+            throw new AssertionError("Interrupted while reading the metrics of " + service, e);
         }
     }
 
