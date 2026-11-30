@@ -82,6 +82,29 @@ public class Payments {
                 .update() == 1;
     }
 
+    /** CHARGING to CHARGE_DEFERRED, after the circuit breaker refused the charge. The retry is due at nextAttemptAt. */
+    boolean deferCharge(UUID orderId, Instant now, Instant nextAttemptAt) {
+        return jdbc.sql("""
+                        UPDATE payments SET status = 'CHARGE_DEFERRED', next_attempt_at = :next, updated_at = :now
+                        WHERE order_id = :orderId AND status = 'CHARGING'
+                        """)
+                .param("orderId", orderId)
+                .param("now", utc(now))
+                .param("next", utc(nextAttemptAt))
+                .update() == 1;
+    }
+
+    /** CHARGE_DEFERRED back to CHARGING for the retry. Only one delivery of a repeated job can win this. */
+    boolean resumeCharge(UUID orderId, Instant now) {
+        return jdbc.sql("""
+                        UPDATE payments SET status = 'CHARGING', next_attempt_at = NULL, updated_at = :now
+                        WHERE order_id = :orderId AND status = 'CHARGE_DEFERRED'
+                        """)
+                .param("orderId", orderId)
+                .param("now", utc(now))
+                .update() == 1;
+    }
+
     /** SUCCEEDED to REFUND_PENDING. The first refund retry is due at nextAttemptAt, in case the first try fails. */
     boolean startRefund(UUID orderId, Instant now, Instant nextAttemptAt) {
         return jdbc.sql("""
@@ -117,20 +140,21 @@ public class Payments {
                 .list();
     }
 
-    record LostJob(UUID orderId, PaymentStatus status) {
+    record LostJob(UUID orderId, PaymentStatus status, Instant holdExpiresAt) {
     }
 
     /** Unsettled payments whose next job was due before the cutoff and never ran. */
     List<LostJob> lockLostJobs(Instant cutoff, int limit) {
         return jdbc.sql("""
-                        SELECT order_id, status FROM payments
-                        WHERE status IN ('UNKNOWN', 'REFUND_PENDING') AND next_attempt_at < :cutoff
+                        SELECT order_id, status, hold_expires_at FROM payments
+                        WHERE status IN ('CHARGE_DEFERRED', 'UNKNOWN', 'REFUND_PENDING') AND next_attempt_at < :cutoff
                         ORDER BY next_attempt_at LIMIT :limit
                         FOR UPDATE SKIP LOCKED
                         """)
                 .param("cutoff", utc(cutoff))
                 .param("limit", limit)
-                .query((rs, row) -> new LostJob(rs.getObject("order_id", UUID.class), PaymentStatus.valueOf(rs.getString("status"))))
+                .query((rs, row) -> new LostJob(rs.getObject("order_id", UUID.class), PaymentStatus.valueOf(rs.getString("status")),
+                        instant(rs, "hold_expires_at")))
                 .list();
     }
 

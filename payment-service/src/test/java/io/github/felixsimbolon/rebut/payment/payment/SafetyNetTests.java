@@ -2,13 +2,12 @@ package io.github.felixsimbolon.rebut.payment.payment;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed.Reason;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentRefunded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
 import java.time.Duration;
 import java.time.Instant;
-import java.time.OffsetDateTime;
-import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -19,25 +18,7 @@ class SafetyNetTests extends PaymentTestBase {
     SafetyNet safetyNet;
 
     private void insert(UUID order, String status, Instant updatedAt, Instant nextAttemptAt) {
-        jdbc.sql("""
-                        INSERT INTO payments (order_id, amount, payment_method, hold_expires_at, status, first_unknown_at,
-                                              refund_started_at, next_attempt_at, created_at, updated_at)
-                        VALUES (:id, :amount, 'tok_ok', :holdExpiresAt, :status, :firstUnknownAt, :refundStartedAt, :next,
-                                :updatedAt, :updatedAt)
-                        """)
-                .param("id", order)
-                .param("amount", AMOUNT)
-                .param("holdExpiresAt", utc(clock.instant().plus(Duration.ofMinutes(10))))
-                .param("status", status)
-                .param("firstUnknownAt", status.equals("UNKNOWN") ? utc(updatedAt) : null)
-                .param("refundStartedAt", status.equals("REFUND_PENDING") ? utc(updatedAt) : null)
-                .param("next", nextAttemptAt == null ? null : utc(nextAttemptAt))
-                .param("updatedAt", utc(updatedAt))
-                .update();
-    }
-
-    private static OffsetDateTime utc(Instant instant) {
-        return instant.atOffset(ZoneOffset.UTC);
+        insertPayment(order, status, clock.instant().plus(Duration.ofMinutes(10)), updatedAt, nextAttemptAt);
     }
 
     @Test
@@ -71,7 +52,7 @@ class SafetyNetTests extends PaymentTestBase {
 
         safetyNet.run();
 
-        awaitFailed(order, io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed.Reason.BANK_UNAVAILABLE);
+        awaitFailed(order, Reason.BANK_UNAVAILABLE);
     }
 
     @Test
@@ -107,5 +88,44 @@ class SafetyNetTests extends PaymentTestBase {
 
         awaitEvent(order, PaymentRefunded.class);
         assertThat(bank.statusOf(order)).contains("REFUNDED");
+    }
+
+    @Test
+    void aChargeRetryJobLostWithACrashIsScheduledAgainAndChargesOnce() {
+        UUID order = UUID.randomUUID();
+        insert(order, "CHARGE_DEFERRED", clock.instant().minus(Duration.ofMinutes(2)), clock.instant().minus(Duration.ofSeconds(61)));
+
+        safetyNet.run();
+
+        awaitEvent(order, PaymentSucceeded.class);
+        assertEventsStayAt(order, 1);
+        assertThat(bank.chargeRequests(order)).isEqualTo(1);
+    }
+
+    @Test
+    void aLostChargeRetryPastTheHoldDeadlineFailsWithoutCallingTheBank() {
+        UUID order = UUID.randomUUID();
+        insertPayment(order, "CHARGE_DEFERRED", clock.instant().minus(Duration.ofSeconds(1)),
+                clock.instant().minus(Duration.ofMinutes(2)), clock.instant().minus(Duration.ofSeconds(61)));
+
+        safetyNet.run();
+
+        awaitFailed(order, Reason.BANK_UNAVAILABLE);
+        assertThat(statusOf(order)).isEqualTo(PaymentStatus.FAILED);
+        assertThat(bank.allChargeRequests()).isZero();
+    }
+
+    /** Long unchanged, but its retry is due only recently: it is waiting, not stuck, and nothing was sent to recheck. */
+    @Test
+    void aDeferredChargeWaitingForItsRetryIsLeftAlone() {
+        UUID order = UUID.randomUUID();
+        insert(order, "CHARGE_DEFERRED", clock.instant().minus(Duration.ofMinutes(5)), clock.instant().minus(Duration.ofSeconds(20)));
+
+        safetyNet.run();
+
+        assertEventsStayAt(order, 0);
+        assertThat(statusOf(order)).isEqualTo(PaymentStatus.CHARGE_DEFERRED);
+        assertThat(bank.lookupRequests(order)).isZero();
+        assertThat(bank.chargeRequests(order)).isZero();
     }
 }
