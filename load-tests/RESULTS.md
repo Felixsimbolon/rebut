@@ -884,7 +884,7 @@ For the laptop, from the section above: pages swapped out 3 to 4,109 per measure
 - **The three promises held on the VM** in all twelve runs, with a bot flood of about 100,000 refused requests per run beside the buyers.
 - **What differs between the machines,** all at once: CPU (8 vCPUs against 4 threads, with the Docker VM given 4), memory (32 GB with no swap against about 4.9 GB for the Docker VM with 2 GiB of swap), disk (`pd-ssd` against the Docker Desktop VM's disk file on C:), and OS (Docker Engine on Linux against Docker Desktop in a WSL2 VM). Gatling shared the machine with the stack in both cases; on the VM it used up to about 3.9 cores at its peak by `docker stats`.
 - **So this supports** "the remaining failures and stalls on the laptop come from the machine, not from a code defect that shows under this load". It is one VM, one series and one run per label.
-- **It does not say which resource.** The run that would separate memory from CPU, `n2-highcpu-8` (8 vCPUs, 8 GB), was **not run**. The earlier reading of the laptop series (its stalls line up with CPU saturation, not memory) is neither confirmed nor contradicted here: the VM had more of both, and its CPU stall during the rush was not zero.
+- **It does not say which resource.** The run that would separate memory from CPU, `n2-highcpu-8` (8 vCPUs, 8 GB), was **not run in this series**; it was run later the same day (the next subsection) and did not separate them either. The earlier reading of the laptop series (its stalls line up with CPU saturation, not memory) is neither confirmed nor contradicted here: the VM had more of both, and its CPU stall during the rush was not zero.
 - **It does not show** the code cannot hang or fail under other loads. The bots' request volume was far higher than the laptop's (96,353 to 105,837 per run against 10 to 101), so the two series did not put the same load on the gateway.
 
 ### What was not reproduced
@@ -897,7 +897,7 @@ For the laptop, from the section above: pages swapped out 3 to 4,109 per measure
 
 ### What this does not settle
 
-- Which resource on the laptop is the cause (CPU, memory, disk, Docker Desktop's VM). `n2-highcpu-8` was not run, and no run limited the VM's CPUs, memory or disk.
+- Which resource on the laptop is the cause (CPU, memory, disk, Docker Desktop's VM). `n2-highcpu-8` was not run in this series (see the next subsection for the later run), and no run limited the VM's CPUs, memory or disk.
 - Whether the laptop's host (the Windows side) starved the Docker VM: still not measured.
 - Whether anything fails on the VM at a bigger rush; this series is 700 buyers for 140 tickets only.
 - The spread between runs: one run per label. For example on2's arrival to final outcome p95 is 274 ms against 242 and 256 ms in on3 and on1, and I cannot say if that is noise.
@@ -915,6 +915,46 @@ The VM was deleted after the results were fetched, and the instances list and th
 - The gateway's and Order's compose logs hold only the last container, so the log check above covers on3 for those two services and the whole series for the others.
 
 Files: `load-tests/target/gcp-2026-11-29-0609/` and `load-tests/target/gcp-2026-11-29-0609.tar.gz` (not committed, `target/`): `host-info.txt`, `promises.txt`, `timeline.txt`, `startup.log`, `smoke.log`, `compose-logs.txt`, and in `s1/` `driver.log`, `analysis.txt`, `stats.txt`, `vm.tsv`, `<label>.run.log`, `<label>.warmup.log` and `<label>/` (the Gatling report, `report.txt`, `buyers.csv`, `probes.log`). The laptop's `load-tests/target/stall-2026-11-29/` is the comparison. The scripts and how to run them are in `load-tests/cloud/` (its `README.md`).
+
+### The same series on `n2-highcpu-8` (8 vCPUs, about 7.9 GB), later on 2026-11-29
+
+The last section says the run that would separate memory from CPU was not made. It was made afterwards, the same day: the same series on a VM with the same 8 vCPUs and a quarter of the memory. **Result in one line: nothing changed for the worse. None of the buyers' requests failed in any of the six runs, the three promises held in all six measured runs and in all six warm-ups, and the sampler saw no memory stall, at most 3% I/O stall, no swap and no gap over 5 s, with at least 3,972 MiB of memory still available. So 32 GB was not needed for these runs. It does not separate memory from CPU and disk, because 7.9 GB is still above the laptop's Docker VM of 4,882 MiB.** One series, one run per label.
+
+**Machine** (`host-info.txt`, taken at 15:17 UTC): `n2-highcpu-8` in `asia-southeast2-a`, 8 vCPUs (4 cores, 2 threads each), Intel Xeon at 2.80 GHz (Cascade Lake), KVM; 7,932 MiB of memory (`free -m`; Docker reports 7.746 GiB), no swap; 100 GB `pd-ssd`, ext4; Ubuntu 24.04.5 LTS, kernel 7.0.0-1018-gcp, Docker Engine 29.10.1. Against the first VM only the machine type differs from what the files show: CPU model, vCPUs, disk type and size, OS, kernel and Docker are the same, and memory is 7,932 MiB instead of 32,088 MiB.
+
+**Procedure.** The same labels and order (off1, on1, off2, on2, off3, on3), the same warm-up and measured run at 700:140, a smoke run first (40 buyers for 8 tickets, `smoke.log`) and the promise check after every run. The stack from nothing took 155 s (`timeline.txt`), the series 27 min 46 s, and Gatling's "started" to "finished" lines are 22 to 24 s apart. **The code is not the same as on the first VM.** This run was pushed at commit `ae38b7d` and the first at `361ecab`. Between them the storefront work touched the gateway (two new `GET` routes and a cancel route), Order (a buyer's order list, cancelling a held order, migration `V7`) and Inventory (catalog endpoints for events and categories); `git diff 361ecab ae38b7d` over the service folders shows it. I did not test whether that changes the numbers below, and the load simulation does not call those routes.
+
+| Run | Promises | Buyers' requests | Buyers' failed | Arrival to final outcome p50 / p95 / p99 (ms) | Place order p50 / p95 / p99 (ms) | All Requests failed |
+| --- | --- | --- | --- | --- | --- | --- |
+| off1 | held | 1,545 | 0 | 46 / 111 / 246 | 26 / 54 / 75 | 98.27% |
+| on1 | held | 1,828 | 0 | 19 / 256 / 299 | 35 / 105 / 136 | 98.12% |
+| off2 | held | 1,575 | 0 | 41 / 136 / 260 | 23 / 58 / 78 | 98.27% |
+| on2 | held | 1,932 | 0 | 15 / 165 / 227 | 31 / 68 / 78 | 98.31% |
+| off3 | held | 1,500 | 0 | 45 / 153 / 202 | 24 / 62 / 80 | 98.47% |
+| on3 | held | 1,991 | 0 | 16 / 210 / 286 | 31 / 59 / 67 | 97.95% |
+
+"Promises" is `promises.txt`: "PROMISES HELD" in all twelve runs, "measured runs with the promise check passed: 6 of 6, without a result: 0"; notifications sent equalled notifications expected in every run, no run swapped a page, and Gatling's exit code was 0 in all twelve. "Buyers' requests" is my subtraction of the `bot place order` total from the `All Requests` total in each `[report]` block; the failed column agrees with the `[report] bots` line (`normal buyers: 429=0 403=0`). With the room, place order covers only the admitted buyers (215, 200 and 209 of 700). On the first VM the arrival to final outcome p50 was 21 to 37 ms and the p99 at most 367 ms.
+
+**The 98% is the bots again.** The 10 bots sent 92,048 to 112,587 `POST /orders` per run, and the rate limit answered all but 70 of them with 429 (91,978, 95,250, 93,187, 112,517, 101,180 and 95,229 for off1 to on3; with the room the 70 that got through were refused with 403 for having no token, without it they were accepted orders). Gatling counts those as failed, so "All Requests" reads 97.95% to 98.47% failed while the buyers' own failures were 0. Read the buyers' columns, as for the first VM.
+
+| Run | Samples more than 5 s apart (longest gap) | Memory stall `some` / `full`, max | I/O stall `some` / `full`, max | Pages swapped out / in | Lowest `MemAvailable` (MiB) | CPU stall `some`, mean over the Gatling window (largest sample) |
+| --- | --- | --- | --- | --- | --- | --- |
+| off1 | 0 (2.2 s) | 0% / 0% | 3% / 3% | 0 / 0 | 4,064 | 37% (72%) |
+| on1 | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 4,029 | 36% (73%) |
+| off2 | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 4,005 | 34% (69%) |
+| on2 | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 3,977 | 31% (68%) |
+| off3 | 0 (2.2 s) | 0% / 0% | 2% / 1% | 0 / 0 | 3,972 | 34% (75%) |
+| on3 | 0 (2.2 s) | 0% / 0% | 1% / 1% | 0 / 0 | 3,993 | 32% (67%) |
+
+The figures are those of `s1/analysis.txt`, except the last column, which is my own sum from `s1/vm.tsv` done as for the first VM: the growth of `cpu_some_us` between the "gatling started" and "gatling finished" times, divided by the elapsed time; the largest sample is the largest interval of about 2 s inside the window. The six warm-ups look the same: no gap over 5 s (longest 2.2 s), memory stall 0%, I/O stall at most 2% (`some`), no swap, no container limit hit, lowest `MemAvailable` 3,998 MiB. No container limit hit was reported for any measured run either. `docker stats` over the whole series peaked at 488% CPU for the gateway, 397% for Order and 394% for Gatling (machine: 800%). The laptop's lowest `MemAvailable` was 1,108 to 1,182 MiB; the first VM's was 27,916 MiB.
+
+**What this shows.**
+
+- **32 GB was not needed.** With a quarter of the memory and the same CPUs and disk type, the runs were as clean as on the 32 GB VM: no failed buyer request, the promises held, no memory stall, no swap, no sampler gap. The stack's compose limits add up to 5,632 MiB for the load run and 6,656 MiB with the Gatling container (the table in "Stalls under load"), which fit inside 7,932 MiB on paper.
+- **Memory is still not fully separated from CPU and disk.** 7.9 GB is above the laptop's Docker VM of about 4.9 GB, the VM had no swap where the laptop's had 2 GiB, and the VM still had 8 vCPUs against the Docker VM's 4, a `pd-ssd` against a disk file on C:, and Docker on Linux against Docker Desktop. A run with the same CPUs and 4.9 GB or less, or with the laptop's CPUs and more memory, was not made. The CPU stall during the rush was not near zero here either (31% to 37% on average, 67% to 75% in the largest sample), as on the first VM (32% to 41%, 65% to 70%).
+- **The same caveats as the first VM hold:** one series and one run per label, the on2 gateway hang, the 504s and the Redis 500 ms timeouts did not occur (the rate limit let nothing through without a decision and the room had 0 Redis failures in the three room runs), so their causes are still **not found**, and the code differs by the storefront commit.
+
+The VM was deleted afterwards; the deletion is not recorded in the saved files. Files: `load-tests/target/gcp-2026-11-29-1515/` (not committed, `target/`), with the same layout as the first VM's directory.
 
 ## Old 512 MB default: stepped runs
 

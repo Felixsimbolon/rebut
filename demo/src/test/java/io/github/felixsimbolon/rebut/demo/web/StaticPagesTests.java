@@ -13,7 +13,7 @@ class StaticPagesTests {
 
     private static final List<String> PAGES = List.of("index.html", "admin.html", "rush.html");
     private static final List<String> OWN_FILES = List.of("index.html", "admin.html", "rush.html", "store.js", "admin.js",
-            "common.js", "nav.js", "fixture-store.js", "app.css");
+            "common.js", "nav.js", "fixture-store.js", "app.css", "app.js", "buy.js", "fixture.js");
 
     private static String read(String name) throws IOException {
         try (InputStream in = StaticPagesTests.class.getResourceAsStream("/static/" + name)) {
@@ -44,6 +44,28 @@ class StaticPagesTests {
         for (String name : OWN_FILES) {
             assertThat(read(name)).as(name).doesNotContain("index.html");
         }
+    }
+
+    @Test
+    void nativeControlsFollowTheTheme() throws IOException {
+        assertThat(read("app.css")).contains("color-scheme: light dark");
+    }
+
+    @Test
+    void focusTargetsTheScriptsMoveToCanTakeFocus() throws IOException {
+        assertThat(read("index.html")).contains("id=\"o-status-line\" tabindex=\"-1\"");
+        assertThat(read("rush.html")).contains("id=\"controls-h\" tabindex=\"-1\"");
+        String admin = read("admin.html");
+        for (String id : List.of("events-h", "room-h", "categories-h", "detail-h")) {
+            assertThat(admin).as(id).contains("id=\"" + id + "\" tabindex=\"-1\"");
+        }
+    }
+
+    @Test
+    void theRushPageHasOneStatusLineForTheEndAndSaysTheStadiumIsLoading() throws IOException {
+        String rush = read("rush.html");
+        assertThat(rush).contains("id=\"rush-live\" class=\"sr-only\" role=\"status\"");
+        assertThat(rush).contains("id=\"stadium-state\" class=\"muted\">Loading the stadium.");
     }
 
     @Test

@@ -1,7 +1,7 @@
 // The store: events, an event's categories, checkout (waiting room, order, hold, payment) and My orders.
 // It talks only to the demo service, or with ?fixture to fixture-store.js. The checkout flow follows the Buy it yourself
 // panel in buy.js, which stays as it is for the load test page.
-import { $, apis, clock, el, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
+import { $, apis, clock, el, focusLost, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
 
 const FINAL = new Set(["CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED", "CANCELLED"]);
 const HELD_LIKE = new Set(["HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING"]);
@@ -330,6 +330,7 @@ qty.addEventListener("input", refreshChoose);
 
 function renderFlow() {
   const f = flow;
+  const hadFocus = $("view-checkout").contains(document.activeElement);
   $("nav-checkout").hidden = !f;
   const queue = $("step-queue");
   const order = $("step-order");
@@ -388,6 +389,8 @@ function renderFlow() {
   const done = f.step === "done";
   $("o-again").hidden = !done;
   $("o-leave").hidden = done;
+  // Pay, Cancel and a finished order disable or hide the button that had focus; the status is what the person wants to hear next.
+  if (hadFocus && focusLost()) $("o-status-line").focus();
 }
 
 function note(f, status, view) {

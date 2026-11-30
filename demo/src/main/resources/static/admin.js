@@ -1,6 +1,6 @@
 // Manage events: events, their categories with live counts, and the waiting room. It talks only to the demo service,
 // or with ?fixture to fixture-store.js. A refusal from Inventory (409) is shown with the words it sent.
-import { $, apis, el, plural, problem, showSimulatedNotice } from "./common.js";
+import { $, apis, el, focusLost, plural, problem, showSimulatedNotice } from "./common.js";
 
 const REFRESH_MS = 3000;
 
@@ -108,8 +108,9 @@ async function onRoute() {
     $("delete-event").hidden = false;
   }
   renderEvents();
-  await loadDetail();
+  // Before the load, so the focus lands in the same place whether the answers are fast or slow.
   if (changed) $("detail-h").focus();
+  await loadDetail();
 }
 
 async function loadDetail() {
@@ -261,6 +262,8 @@ async function saveCategory(card) {
     setNote(card, "That category does not exist any more. Reloading the list.", true);
     loadDetail();
   } else {
+    // Inventory kept the old total, so the field must not go on showing the refused one.
+    if (res.status === 409) card.total.value = String(card.base.total);
     setNote(card, limited(res), true);
   }
 }
@@ -272,6 +275,7 @@ async function deleteCategory(card) {
   if (res.status === 204 || res.status === 404) {
     say("Deleted " + card.category.name + ".");
     await loadDetail();
+    if (focusLost()) $("categories-h").focus();
     return;
   }
   setNote(card, limited(res), true);
@@ -349,7 +353,7 @@ $("delete-yes").addEventListener("click", async () => {
     $("detail").hidden = true;
     location.hash = "";
     await loadEvents();
-    $("events-h").scrollIntoView();
+    $("events-h").focus();
   } else {
     setMessage("delete-message", limited(res), true);
     $("delete-event").focus();
@@ -366,7 +370,9 @@ function showRoom(res) {
     return;
   }
   const room = res.body;
+  const offHadFocus = document.activeElement === $("room-off");
   $("room-off").hidden = !room.open;
+  if (offHadFocus && focusLost()) $("room-h").focus();
   $("room-on").textContent = room.open ? "Change rate" : "Turn on";
   if (room.open) {
     const bits = ["The waiting room is on, admitting " + room.rate + " per second."];

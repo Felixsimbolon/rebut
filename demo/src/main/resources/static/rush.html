@@ -65,7 +65,7 @@
         <p class="muted">Seats show counts, not which buyer has which seat. In each stand the first seats are the sold ones, then the held ones, then the rest.</p>
         <p class="muted yours-key" hidden>Your tickets from Buy it yourself are drawn in their own colour, as the last of the sold or held seats of the stand.</p>
         </div>
-        <p id="stadium-state" class="muted">No rush yet. Start one to see its stands.</p>
+        <p id="stadium-state" class="muted">Loading the stadium.</p>
         <div id="stadium-fallback" class="fallback" hidden>
           <p>This browser cannot draw the 3D stadium. WebGL is off or missing, or the 3D code did not load. The Stands tab shows the same tickets.</p>
           <button type="button" id="stadium-to-stands">Show the Stands tab</button>
@@ -107,7 +107,7 @@
     </div>
     <div class="col">
     <section class="panel controls" aria-labelledby="controls-h">
-      <h2 id="controls-h">Rush</h2>
+      <h2 id="controls-h" tabindex="-1">Rush</h2>
       <form id="rush-form">
         <div class="fields">
           <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
@@ -123,6 +123,7 @@
         <p id="form-message" class="message" role="status"></p>
       </form>
       <p id="run-line" class="muted">No rush yet.</p>
+      <p id="rush-live" class="sr-only" role="status"></p>
     </section>
 
     <section class="panel buy" aria-labelledby="buy-h">

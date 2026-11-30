@@ -2,6 +2,8 @@
    amber for held, red for danger, teal only for what the visitor bought themselves. System fonts, because nothing
    here needs a typeface to be recognised. */
 :root {
+  /* The tokens only recolour page content; scrollbars and radio circles follow this. */
+  color-scheme: light dark;
   --bg: #f3f2ee;
   --surface: #ffffff;
   --ink: #1b1c1e;
