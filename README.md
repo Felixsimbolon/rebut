@@ -313,7 +313,7 @@ The fake bank decides the outcome from the payment method, like test cards at a 
 
 | Order status | Meaning |
 | --- | --- |
-| `PAYING` | Payment is calling the bank. |
+| `PAYING` | Payment is calling the bank, or waiting to call it again because the circuit breaker refused the call. |
 | `PAYMENT_CHECKING` | The bank did not answer and Payment keeps asking it what happened. |
 | `CONFIRMING` | The bank took the money and Inventory is asked to confirm the tickets. |
 | `CONFIRMED` | The tickets belong to the buyer. |
@@ -335,6 +335,8 @@ When an order reaches `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED`, Or
 **A crash in the middle is found.** Payment records "charging" before calling the bank and the result after. A row left in "charging" by a crash is picked up by a periodic check and resolved by asking the bank.
 
 **The bank call is protected.** 2 second timeout, two retries with the same key, and a circuit breaker. Only a call the breaker refused before anything was sent counts as "no money moved".
+
+**A charge the breaker refused is tried again.** Nothing reached the bank, so Payment keeps the charge waiting (`CHARGE_DEFERRED`) and a job tries it again after 1 second, 5 seconds, then every 10 seconds, with the same key, so a retry cannot charge twice. The waits work like the re-check's, with wait queues of their own, and the three delays are settings (`payment.charge-retry`). No retry starts at or after the hold deadline: if the breaker still refuses the charge when the next retry would come too late, or a retry finds the deadline has passed, the payment fails as bank unavailable without calling the bank, and the order goes `PAYMENT_FAILED` (or stays `EXPIRED` if its hold already ran out). A retry that gets an answer is handled like a first try, and one that gets none goes to the re-check. The periodic check re-sends a retry job that went missing, and fails the payment instead when its deadline has already passed.
 
 Known limit: a charge request delayed in the network could, in theory, reach a real bank after the bank answered "never received" to a lookup. Real providers handle this with a validity window on the idempotency key; the fake bank on the same host does not reproduce it.
 
