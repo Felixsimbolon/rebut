@@ -4,103 +4,142 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rebut manage events</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="app.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230f5a45' d='M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="store.css">
   <script src="nav.js" defer></script>
   <script type="module" src="admin.js"></script>
 </head>
 <body>
-  <header class="site">
-    <nav class="site-nav" aria-label="Pages">
-      <a class="brand" href="./">Rebut</a>
-      <ul>
-        <li><a href="./">Buy tickets</a></li>
-        <li><a href="admin.html" aria-current="page">Manage events</a></li>
-        <li><a href="rush.html">Load test</a></li>
-      </ul>
-    </nav>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="rb-header">
+    <div class="rb-bar">
+      <a class="rb-brand" href="./">
+        <svg class="rb-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" width="32" height="32"><path class="ticket" d="M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z"/><path class="letter" d="M12.5 22V10h5a3.5 3.5 0 0 1 0 7h-5m5 0 3.5 5"/></svg>
+        <span>Rebut</span>
+      </a>
+      <nav aria-label="Pages">
+        <ul class="rb-links">
+          <li><a href="./">Buy tickets</a></li>
+          <li><a href="./#orders">My orders</a></li>
+          <li><a href="admin.html" aria-current="page">Manage events</a></li>
+          <li><a href="rush.html">Load test</a></li>
+        </ul>
+      </nav>
+    </div>
   </header>
 
-  <main class="page wide">
-    <h1>Manage events</h1>
-    <p class="lede">Create events and their ticket categories, change them, and turn an event's waiting room on or off. There is no login: anyone who can open this page can change the events.</p>
-    <p id="sim-note" class="notice" hidden>Simulated data. No backend is running behind this page, so the events and counts on it are made up by the page itself and kept only in this browser tab.</p>
+  <p id="sim-note" class="sim" hidden>Simulated data. No backend is running behind this page, so the events and counts on it are made up by the page itself and kept only in this browser tab.</p>
+
+  <main id="main" tabindex="-1">
+    <div class="admin-head">
+      <h1>Manage events</h1>
+      <p class="muted">Create events and their ticket categories, change them, and turn an event's waiting room on or off. There is no login: anyone who can open this page can change the events.</p>
+    </div>
     <p id="live" class="sr-only" role="status"></p>
 
-    <div class="admin-layout">
-      <section aria-labelledby="events-h" class="admin-events">
-        <div class="head-row">
-          <h2 id="events-h" tabindex="-1">Events</h2>
-          <button type="button" id="events-refresh">Refresh</button>
-        </div>
-        <form id="create-event" class="inline-form">
-          <label>New event name <input id="new-event" type="text" maxlength="200" autocomplete="off" required></label>
-          <button type="submit" class="primary">Create event</button>
-        </form>
-        <p id="create-message" class="message" role="status"></p>
-        <p id="events-state" class="muted" role="status">Loading the events.</p>
-        <ul id="event-list" class="cards scroll"></ul>
-      </section>
-
-      <section id="detail" aria-labelledby="detail-h" hidden>
-        <h2 id="detail-h" tabindex="-1"></h2>
-        <p id="detail-state" class="muted" role="status"></p>
-
-        <div class="sub-panel">
-          <h3>Event name</h3>
-          <form id="rename-form" class="inline-form">
-            <label>Name <input id="rename-input" type="text" maxlength="200" autocomplete="off" required></label>
-            <button type="submit">Save name</button>
-          </form>
-          <p id="rename-message" class="message" role="status"></p>
-          <div class="danger-zone">
-            <button type="button" id="delete-event" class="danger">Delete event</button>
-            <div id="delete-confirm" class="confirm-row" hidden>
-              <p>Delete this event? This cannot be undone. Inventory refuses while any of its categories has tickets held or sold.</p>
-              <div class="row">
-                <button type="button" id="delete-yes" class="danger">Yes, delete it</button>
-                <button type="button" id="delete-no">Keep it</button>
-              </div>
-            </div>
-            <p id="delete-message" class="message" role="status"></p>
+    <div class="wrap admin-grid">
+      <div class="admin-col">
+        <section class="card" aria-labelledby="events-h">
+          <div class="head-row">
+            <h2 id="events-h" tabindex="-1">Events</h2>
+            <button type="button" id="events-refresh" class="btn quiet small">Refresh</button>
           </div>
+          <p id="events-state" class="state-line" role="status">Loading the events.</p>
+          <ul id="event-list" class="events-scroll"></ul>
+        </section>
+
+        <section class="card" aria-labelledby="new-h">
+          <h2 id="new-h">Create an event</h2>
+          <form id="create-event">
+            <div class="fields">
+              <div class="wide"><label for="new-event">Event name</label><input id="new-event" type="text" maxlength="200" autocomplete="off" required></div>
+              <div><label for="new-venue">Venue, optional</label><input id="new-venue" type="text" maxlength="200" autocomplete="off"></div>
+              <div><label for="new-city">City, optional</label><input id="new-city" type="text" maxlength="100" autocomplete="off"></div>
+              <div><label for="new-starts">Date and time, optional</label><input id="new-starts" type="datetime-local" aria-describedby="new-starts-hint"><p id="new-starts-hint" class="hint">In this browser's time zone.</p></div>
+              <div class="wide"><label for="new-desc">Description, optional</label><textarea id="new-desc" maxlength="2000"></textarea></div>
+            </div>
+            <div class="row"><button type="submit" class="btn accent">Create event</button></div>
+            <p id="create-message" class="message" role="status"></p>
+          </form>
+        </section>
+      </div>
+
+      <section id="detail" class="admin-col" aria-labelledby="detail-h" hidden>
+        <div class="dash-title">
+          <h2 id="detail-h" tabindex="-1"></h2>
+        </div>
+        <p id="detail-state" class="state-line" role="status"></p>
+
+        <div class="card">
+          <h3>Event details</h3>
+          <form id="rename-form">
+            <div class="fields">
+              <div class="wide"><label for="rename-input">Event name</label><input id="rename-input" type="text" maxlength="200" autocomplete="off" required></div>
+              <div><label for="ed-venue">Venue</label><input id="ed-venue" type="text" maxlength="200" autocomplete="off"></div>
+              <div><label for="ed-city">City</label><input id="ed-city" type="text" maxlength="100" autocomplete="off"></div>
+              <div><label for="ed-starts">Date and time</label><input id="ed-starts" type="datetime-local"></div>
+              <div class="wide"><label for="ed-desc">Description</label><textarea id="ed-desc" maxlength="2000"></textarea></div>
+            </div>
+            <p class="hint">Empty venue, city, date or description fields are cleared. The store then says they are to be announced.</p>
+            <div class="row"><button type="submit" class="btn">Save details</button></div>
+            <p id="rename-message" class="message" role="status"></p>
+          </form>
         </div>
 
-        <div class="sub-panel">
+        <div class="card">
           <h3 id="room-h" tabindex="-1">Waiting room</h3>
           <p id="room-state" role="status"></p>
-          <form id="room-form" class="inline-form">
-            <label>Admit rate per second <input id="room-rate" type="number" min="1" inputmode="numeric" required></label>
-            <button type="submit" id="room-on" class="primary">Turn on</button>
-            <button type="button" id="room-off" hidden>Turn off</button>
+          <form id="room-form">
+            <div class="fields two">
+              <div><label for="room-rate">Admit rate per second</label><input id="room-rate" type="number" min="1" inputmode="numeric" required></div>
+            </div>
+            <div class="row">
+              <button type="submit" id="room-on" class="btn">Turn on</button>
+              <button type="button" id="room-off" class="btn quiet" hidden>Turn off</button>
+            </div>
           </form>
-          <p class="muted">The room is set up with the categories the event has at that moment. After you add or delete a category, press Change rate so the room uses the current list.</p>
+          <p class="hint">The room is set up with the categories the event has at that moment. After you add or delete a category, press Change rate so the room uses the current list.</p>
           <p id="room-message" class="message" role="status"></p>
         </div>
 
-        <h3 id="categories-h" tabindex="-1">Categories</h3>
-        <p id="categories-state" class="muted" role="status"></p>
-        <div id="categories"></div>
+        <div>
+          <h3 id="categories-h" tabindex="-1">Ticket categories</h3>
+          <p id="categories-state" class="state-line" role="status"></p>
+          <div id="categories" class="admin-col"></div>
+        </div>
 
-        <div class="sub-panel">
+        <div class="card">
           <h3>Add a category</h3>
           <form id="add-category">
-            <div class="category-fields">
-              <label>Name <input id="add-name" type="text" maxlength="200" autocomplete="off" required></label>
-              <label>Price, whole rupiah <input id="add-price" type="number" min="1" inputmode="numeric" required></label>
-              <label>Total tickets <input id="add-total" type="number" min="1" inputmode="numeric" required></label>
+            <div class="fields three">
+              <div><label for="add-name">Name</label><input id="add-name" type="text" maxlength="200" autocomplete="off" required></div>
+              <div><label for="add-price">Price, whole rupiah</label><input id="add-price" type="number" min="1" inputmode="numeric" required></div>
+              <div><label for="add-total">Total tickets</label><input id="add-total" type="number" min="1" inputmode="numeric" required></div>
             </div>
-            <div class="row">
-              <button type="submit" class="primary">Add category</button>
-            </div>
+            <div class="row"><button type="submit" class="btn">Add category</button></div>
             <p id="add-message" class="message" role="status"></p>
           </form>
+        </div>
+
+        <div class="card">
+          <h3>Delete this event</h3>
+          <p class="muted">Inventory refuses while any category of the event has tickets held or sold.</p>
+          <button type="button" id="delete-event" class="btn danger">Delete event</button>
+          <div id="delete-confirm" class="confirm-row" hidden>
+            <p>Delete this event? This cannot be undone. Inventory refuses while any of its categories has tickets held or sold.</p>
+            <div class="row">
+              <button type="button" id="delete-yes" class="btn danger">Yes, delete it</button>
+              <button type="button" id="delete-no" class="btn quiet">Keep it</button>
+            </div>
+          </div>
+          <p id="delete-message" class="message" role="status"></p>
         </div>
       </section>
     </div>
   </main>
 
-  <footer class="foot">
+  <footer class="rb-foot">
     <p>Demo service for Rebut. It controls Docker containers on this machine, so it listens on localhost only.</p>
   </footer>
 </body>
