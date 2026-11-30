@@ -6,8 +6,6 @@ import static org.awaitility.Awaitility.await;
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
-import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent;
-import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed.Reason;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
@@ -121,19 +119,20 @@ class ChargeTests extends PaymentTestBase {
     }
 
     @Test
-    void whenTheBankIsDownLongEnoughTheCircuitOpensAndLaterChargesFailFastWithoutCallingIt() {
+    void whenTheBankIsDownLongEnoughTheCircuitOpensAndLaterChargesWaitUntilTheDeadlineWithoutCallingIt() {
         bank.behave(Behaviour.DOWN);
         // The failing calls of earlier charges and of their re-checks all count, so the circuit opens part way
         // through some charge. A charge that had already sent a call must end UNKNOWN, since the bank may have
-        // taken the money; only one that sent nothing may fail with BANK_UNAVAILABLE.
+        // taken the money; only one that sent nothing may wait for a retry.
         for (int i = 0; i < 10 && circuitBreaker.getState() != CircuitBreaker.State.OPEN; i++) {
             UUID order = UUID.randomUUID();
             send(charge(order, TOKEN_OK));
-            PaymentEvent outcome = awaitEvent(order, PaymentEvent.class);
-            if (outcome instanceof PaymentFailed) {
+            PaymentStatus reached = await().atMost(Duration.ofSeconds(30)).until(
+                    () -> payments.find(order).map(Payment::status).orElse(null),
+                    status -> status == PaymentStatus.UNKNOWN || status == PaymentStatus.CHARGE_DEFERRED);
+            if (reached == PaymentStatus.CHARGE_DEFERRED) {
                 assertThat(bank.chargeRequests(order)).isZero();
             } else {
-                assertThat(outcome).isInstanceOf(PaymentUnknown.class);
                 assertThat(bank.chargeRequests(order)).isPositive();
             }
         }
@@ -142,9 +141,14 @@ class ChargeTests extends PaymentTestBase {
 
         UUID order = UUID.randomUUID();
         send(charge(order, TOKEN_OK));
+        awaitStatus(order, PaymentStatus.CHARGE_DEFERRED);
+        assertThat(eventsFor(order)).isEmpty();
+
+        clock.advance(Duration.ofMinutes(11));
 
         awaitFailed(order, Reason.BANK_UNAVAILABLE);
         assertThat(statusOf(order)).isEqualTo(PaymentStatus.FAILED);
+        assertEventsStayAt(order, 1);
         assertThat(bank.allChargeRequests()).isEqualTo(callsSoFar);
     }
 }

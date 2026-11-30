@@ -22,13 +22,20 @@ class JobWorkers {
     private static final Logger log = LoggerFactory.getLogger(JobWorkers.class);
 
     private final JsonMapper json;
+    private final ChargeService charges;
     private final RecheckService rechecks;
     private final RefundService refunds;
 
-    JobWorkers(JsonMapper json, RecheckService rechecks, RefundService refunds) {
+    JobWorkers(JsonMapper json, ChargeService charges, RecheckService rechecks, RefundService refunds) {
         this.json = json;
+        this.charges = charges;
         this.rechecks = rechecks;
         this.refunds = refunds;
+    }
+
+    @RabbitListener(queues = Queues.CHARGE)
+    void charge(String body) {
+        handle(body, charges::retry);
     }
 
     @RabbitListener(queues = Queues.RECHECK)
