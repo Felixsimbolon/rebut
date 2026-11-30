@@ -37,7 +37,7 @@ class OrderController {
     }
 
     record OrderView(UUID orderId, OrderStatus status, UUID categoryId, int quantity,
-            Instant holdExpiresAt, String failureReason, Long amount) {
+            Instant holdExpiresAt, String failureReason, Long amount, String paymentCode, Instant paymentExpiresAt) {
     }
 
     record Pay(@NotBlank String paymentMethod) {
@@ -132,7 +132,8 @@ class OrderController {
 
     private static OrderView view(Order order) {
         return new OrderView(order.id(), order.status(), order.categoryId(), order.quantity(),
-                order.holdExpiresAt(), order.failureReason(), order.amount());
+                order.holdExpiresAt(), order.failureReason(), order.amount(), order.paymentCode(),
+                order.paymentExpiresAt());
     }
 
     @PostMapping("/orders/{orderId}/pay")

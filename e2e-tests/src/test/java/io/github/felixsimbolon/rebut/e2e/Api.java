@@ -256,6 +256,22 @@ final class Api {
                 .method("PATCH", HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(changes))).build());
     }
 
+    /** One GET of a payment code through the gateway with no retry. Any buyer id will do; the gateway only counts with it. */
+    static Answer lookupPaymentCode(String code, String anyBuyerId) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", anyBuyerId).GET().build());
+    }
+
+    /** One pay by code through the gateway with no retry, so a test can look at a 410. */
+    static Answer payByCodeOnce(String code, String anyBuyerId, String key, String card) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code + "/pay"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-Buyer-Id", anyBuyerId)
+                .header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("card", card)))).build());
+    }
+
     /** One cancel through the gateway with no retry, so a test can look at a 409 or a 404. */
     static Answer cancelOrder(UUID orderId, String buyerId) throws IOException {
         return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/cancel"))

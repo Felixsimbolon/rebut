@@ -27,8 +27,12 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -60,23 +64,34 @@ public class Orders {
     public record Placed(Order order, boolean created) {
     }
 
+    private static final Logger log = LoggerFactory.getLogger(Orders.class);
+
+    private static final int CODE_ATTEMPTS = 5;
+
     private static final String COLUMNS =
-            "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method";
+            "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method, "
+                    + "payment_code, payment_expires_at, payment_idempotency_key";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final Outbox outbox;
     private final Clock clock;
     private final StockGate stockGate;
+    private final PaymentCodes codes;
+    /** A unique violation aborts a Postgres transaction, so a code that collides is retried inside a savepoint. */
+    private final TransactionTemplate savepoint;
     private final Map<OrderStatus, Counter> transitions = new EnumMap<>(OrderStatus.class);
 
     public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, StockGate stockGate,
-            MeterRegistry metrics) {
+            PaymentCodes codes, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.outbox = outbox;
         this.clock = clock;
         this.stockGate = stockGate;
+        this.codes = codes;
+        this.savepoint = new TransactionTemplate(tx.getTransactionManager());
+        this.savepoint.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
         for (OrderStatus status : OrderStatus.values()) {
             transitions.put(status, Counter.builder("order.transitions")
                     .description("Orders that changed to a status, counted when the guarded update changed a row")
@@ -122,7 +137,7 @@ public class Orders {
                 outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class,
                         new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity));
                 return new Placed(
-                        new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null), true);
+                        new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null, null, null, null), true);
             }
 
             Order existing = jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE buyer_id = :buyerId AND idempotency_key = :key")
@@ -145,32 +160,62 @@ public class Orders {
      * @throws NotPayableException if the order is not held and no payment was started
      */
     public Optional<Order> pay(UUID orderId, String buyerId, String paymentMethod) {
+        return tx.execute(status -> startPayment(find(orderId, buyerId), paymentMethod, null, false));
+    }
+
+    /**
+     * Pays the order that holds this code. The same guarded update as {@link #pay}, with the deadline in its condition,
+     * so a code past its deadline is refused here and no ChargePayment is queued for the bank.
+     *
+     * A repeat with the key that started the payment gets the order as it is, like a repeat of pay. Any other key
+     * on an order that is already paid, cancelled or expired is refused.
+     *
+     * @return empty if no order has this code
+     * @throws PaymentCodeRefusedException if the code cannot start a payment now
+     */
+    public Optional<Order> payByCode(String code, String idempotencyKey, String paymentMethod) {
         return tx.execute(status -> {
-            Optional<Order> found = find(orderId, buyerId);
-            if (found.isEmpty() || found.get().paymentMethod() != null) {
-                return found;
+            Optional<Order> started;
+            try {
+                started = startPayment(findByCode(code), paymentMethod, idempotencyKey, true);
+            } catch (NotPayableException e) {
+                throw new PaymentCodeRefusedException(e.status());
             }
-            // A concurrent pay request waits on the row lock here, then sees PAYING and falls through.
-            int started = jdbc.sql("""
-                            UPDATE orders SET status = 'PAYING', payment_method = :method, updated_at = :now
-                            WHERE id = :id AND status = 'HELD'
-                            """)
-                    .param("method", paymentMethod)
-                    .param("now", utc(clock.instant()))
-                    .param("id", orderId)
-                    .update();
-            Order order = find(orderId, buyerId).orElseThrow();
-            if (started == 1) {
-                transitions.get(OrderStatus.PAYING).increment();
-                outbox.add(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new ChargePayment(
-                        UUID.randomUUID(), orderId, order.amount(), paymentMethod, order.holdExpiresAt()));
-                return Optional.of(order);
+            if (started.isPresent() && !idempotencyKey.equals(started.get().paymentKey())) {
+                throw new PaymentCodeRefusedException(started.get().status());
             }
-            if (order.paymentMethod() != null) {
-                return Optional.of(order);
-            }
-            throw new NotPayableException(order.status());
+            return started;
         });
+    }
+
+    /** The one place a payment starts, shared by pay by order id and by code; both race on the same row guard. */
+    private Optional<Order> startPayment(Optional<Order> found, String paymentMethod, String idempotencyKey,
+            boolean beforeDeadline) {
+        if (found.isEmpty() || found.get().paymentMethod() != null) {
+            return found;
+        }
+        UUID orderId = found.get().id();
+        // A concurrent pay request waits on the row lock here, then sees PAYING and falls through.
+        int started = jdbc.sql("""
+                        UPDATE orders SET status = 'PAYING', payment_method = :method, payment_idempotency_key = :key, updated_at = :now
+                        WHERE id = :id AND status = 'HELD'
+                        """ + (beforeDeadline ? "AND payment_expires_at > :now" : ""))
+                .param("method", paymentMethod)
+                .param("key", idempotencyKey, Types.VARCHAR)
+                .param("now", utc(clock.instant()))
+                .param("id", orderId)
+                .update();
+        Order order = find(orderId).orElseThrow();
+        if (started == 1) {
+            transitions.get(OrderStatus.PAYING).increment();
+            outbox.add(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new ChargePayment(
+                    UUID.randomUUID(), orderId, order.amount(), paymentMethod, order.holdExpiresAt()));
+            return Optional.of(order);
+        }
+        if (order.paymentMethod() != null) {
+            return Optional.of(order);
+        }
+        throw new NotPayableException(order.status());
     }
 
     /**
@@ -225,6 +270,23 @@ public class Orders {
                 .optional();
     }
 
+    /** The code alone identifies the order, so the buyer is not checked; a malformed code finds nothing. */
+    Optional<Order> findByCode(String code) {
+        if (!PaymentCodes.wellFormed(code)) {
+            return Optional.empty();
+        }
+        return jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE payment_code = :code")
+                .param("code", code)
+                .query(Orders::mapOrder)
+                .optional();
+    }
+
+    /** Whether a pay by code would be accepted now; the guarded update still decides when it comes to it. */
+    boolean payableByCode(Order order) {
+        return order.status() == OrderStatus.HELD && order.paymentMethod() == null
+                && order.paymentExpiresAt() != null && clock.instant().isBefore(order.paymentExpiresAt());
+    }
+
     Optional<Order> find(UUID orderId) {
         return jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE id = :id")
                 .param("id", orderId)
@@ -232,17 +294,28 @@ public class Orders {
                 .optional();
     }
 
+    /** The hold's expiry is also the payment deadline, and the code is assigned in the same UPDATE that holds the order. */
     boolean markHeld(UUID orderId, Instant expiresAt, long amount) {
-        int updated = jdbc.sql("""
-                        UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount, updated_at = :now
-                        WHERE id = :id AND status = 'PENDING'
-                        """)
-                .param("expiresAt", utc(expiresAt))
-                .param("amount", amount)
-                .param("now", utc(clock.instant()))
-                .param("id", orderId)
-                .update();
-        return changed(OrderStatus.HELD, updated);
+        for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
+            String code = codes.next();
+            try {
+                Integer updated = savepoint.execute(status -> jdbc.sql("""
+                                UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount,
+                                    payment_code = :code, payment_expires_at = :expiresAt, updated_at = :now
+                                WHERE id = :id AND status = 'PENDING'
+                                """)
+                        .param("expiresAt", utc(expiresAt))
+                        .param("amount", amount)
+                        .param("code", code)
+                        .param("now", utc(clock.instant()))
+                        .param("id", orderId)
+                        .update());
+                return changed(OrderStatus.HELD, updated);
+            } catch (DuplicateKeyException collision) {
+                log.warn("Payment code collided for order {}, drawing another", orderId);
+            }
+        }
+        throw new IllegalStateException("No free payment code after " + CODE_ATTEMPTS + " draws for order " + orderId);
     }
 
     boolean markFailed(UUID orderId, String reason) {
@@ -346,6 +419,7 @@ public class Orders {
 
     private static Order mapOrder(ResultSet rs, int row) throws SQLException {
         OffsetDateTime holdExpiresAt = rs.getObject("hold_expires_at", OffsetDateTime.class);
+        OffsetDateTime paymentExpiresAt = rs.getObject("payment_expires_at", OffsetDateTime.class);
         return new Order(
                 rs.getObject("id", UUID.class),
                 rs.getString("buyer_id"),
@@ -355,7 +429,10 @@ public class Orders {
                 holdExpiresAt == null ? null : holdExpiresAt.toInstant(),
                 rs.getString("failure_reason"),
                 rs.getObject("amount", Long.class),
-                rs.getString("payment_method"));
+                rs.getString("payment_method"),
+                rs.getString("payment_code"),
+                paymentExpiresAt == null ? null : paymentExpiresAt.toInstant(),
+                rs.getString("payment_idempotency_key"));
     }
 
     private static OffsetDateTime utc(Instant instant) {
