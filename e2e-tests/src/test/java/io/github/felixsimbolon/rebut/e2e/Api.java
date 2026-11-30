@@ -219,6 +219,30 @@ final class Api {
         return getHonouringLimit(Stack.GATEWAY + "/events", "reader-" + UUID.randomUUID());
     }
 
+    /** One event with its details, as the store's event page reads it through the gateway. */
+    static JsonNode readEvent(UUID eventId) {
+        return getHonouringLimit(Stack.GATEWAY + "/events/" + eventId, "reader-" + UUID.randomUUID());
+    }
+
+    /** One GET of an event with no retry, so a test can look at a 404. */
+    static Answer readEventOnce(UUID eventId) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", "reader-" + UUID.randomUUID()).GET().build());
+    }
+
+    /** POST of an event with its details straight to Inventory, which is where /admin lives. */
+    static UUID createEvent(Map<String, Object> fields) {
+        return UUID.fromString(post(Stack.INVENTORY + "/admin/events", fields, 201).path("id").asString());
+    }
+
+    /** PATCH of an event straight to Inventory. A raw string, so a test can send a null to clear a field. */
+    static Answer editEvent(UUID eventId, String json) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.INVENTORY + "/admin/events/" + eventId))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .method("PATCH", HttpRequest.BodyPublishers.ofString(json)).build());
+    }
+
     /** The buyer's own orders, newest first. */
     static JsonNode listOrders(String buyerId) {
         return getHonouringLimit(Stack.GATEWAY + "/orders", buyerId);
@@ -230,6 +254,22 @@ final class Api {
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .method("PATCH", HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(changes))).build());
+    }
+
+    /** One GET of a payment code through the gateway with no retry. Any buyer id will do; the gateway only counts with it. */
+    static Answer lookupPaymentCode(String code, String anyBuyerId) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code))
+                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", anyBuyerId).GET().build());
+    }
+
+    /** One pay by code through the gateway with no retry, so a test can look at a 410. */
+    static Answer payByCodeOnce(String code, String anyBuyerId, String key, String card) throws IOException {
+        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code + "/pay"))
+                .timeout(Duration.ofSeconds(10))
+                .header("Content-Type", "application/json")
+                .header("X-Buyer-Id", anyBuyerId)
+                .header("Idempotency-Key", key)
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("card", card)))).build());
     }
 
     /** One cancel through the gateway with no retry, so a test can look at a 409 or a 404. */

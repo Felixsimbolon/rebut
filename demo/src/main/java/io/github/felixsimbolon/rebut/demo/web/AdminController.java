@@ -15,14 +15,12 @@ import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
+import tools.jackson.databind.JsonNode;
 
-/** The Manage events page's endpoints. There is no login: like the rest of the demo, it listens on localhost only. */
+/** The Manage events page's endpoints. SecurityConfig lets only an ADMIN account reach them. */
 @RestController
 @RequestMapping("/api/admin")
 class AdminController {
-
-    record Named(String name) {
-    }
 
     record NewCategory(String name, Integer total, Long price) {
     }
@@ -47,13 +45,15 @@ class AdminController {
     }
 
     @PostMapping("/events")
-    ResponseEntity<String> createEvent(@RequestBody Named body) {
-        return Forwarded.call(() -> proxy.createEvent(body.name()));
+    ResponseEntity<String> createEvent(@RequestBody JsonNode body) {
+        String name = body.path("name").isString() ? body.path("name").stringValue() : null;
+        return Forwarded.call(() -> proxy.createEvent(name, body));
     }
 
+    /** The raw body goes on, so a detail sent as null (clear it) differs from one left out (keep it). */
     @PatchMapping("/events/{eventId}")
-    ResponseEntity<String> renameEvent(@PathVariable UUID eventId, @RequestBody Named body) {
-        return Forwarded.call(() -> proxy.renameEvent(eventId, body.name()));
+    ResponseEntity<String> editEvent(@PathVariable UUID eventId, @RequestBody JsonNode body) {
+        return Forwarded.call(() -> proxy.editEvent(eventId, body));
     }
 
     @DeleteMapping("/events/{eventId}")

@@ -81,10 +81,16 @@ function message(value, isError) {
   node.className = isError ? "message error" : "message";
 }
 
+// The demo service wants its token cookie echoed in a header on every POST; the cookie arrives with this very page.
+function csrf() {
+  const match = document.cookie.split("; ").find((part) => part.startsWith("XSRF-TOKEN="));
+  return match ? decodeURIComponent(match.slice("XSRF-TOKEN=".length)) : "";
+}
+
 async function post(url, body) {
   const response = await fetch(url, {
     method: "POST",
-    headers: body ? { "Content-Type": "application/json" } : {},
+    headers: { "X-XSRF-TOKEN": csrf(), ...(body ? { "Content-Type": "application/json" } : {}) },
     body: body ? JSON.stringify(body) : undefined,
   });
   let detail = "";

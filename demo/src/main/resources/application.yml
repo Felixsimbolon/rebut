@@ -7,9 +7,30 @@ spring:
   mvc:
     problemdetails:
       enabled: true
+  # Defaults are for running from the IDE against the compose Postgres; docker-compose.yml overrides them with SPRING_* variables.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/demo_db
+    username: demo_user
+    password: demo_pw
 
 server:
   port: 8085
+  servlet:
+    session:
+      cookie:
+        name: REBUT_SESSION
+        http-only: true
+        # Lax keeps the cookie off requests another site starts with a form post or a script; a link to the store still logs you in.
+        same-site: lax
+      timeout: 12h
+
+rebut:
+  demo:
+    admin:
+      # The admin account is created at startup when no account has this name. With no password nothing is created.
+      # docker-compose.yml sets a documented local default; set your own anywhere that is not your own machine.
+      username: admin
+      password: ""
 
 management:
   endpoints:

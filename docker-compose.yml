@@ -24,6 +24,7 @@ services:
       ORDER_DB_PASSWORD: order_pw
       PAYMENT_DB_PASSWORD: payment_pw
       NOTIFICATION_DB_PASSWORD: notification_pw
+      DEMO_DB_PASSWORD: demo_pw
     # The infrastructure ports stay open so a service can be run from the IDE against this stack.
     ports:
       - "5432:5432"
@@ -270,6 +271,12 @@ services:
       <<: *spring-env
       SERVER_PORT: "8085"
       DEMO_HOLDDURATION: ${HOLD_DURATION:-10m}
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/demo_db
+      SPRING_DATASOURCE_USERNAME: demo_user
+      SPRING_DATASOURCE_PASSWORD: demo_pw
+      # Local default so the Manage events page works at once. It is a public password: change it anywhere but your own machine.
+      REBUT_DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
+      REBUT_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-admin-local-pw}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
       interval: 5s
@@ -281,6 +288,8 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
     depends_on:
+      postgres:
+        condition: service_healthy
       gateway:
         condition: service_healthy
       inventory-service:

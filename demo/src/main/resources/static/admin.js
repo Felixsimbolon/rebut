@@ -1,6 +1,8 @@
 // Manage events: events, their categories with live counts, and the waiting room. It talks only to the demo service,
 // or with ?fixture to fixture-store.js. A refusal from Inventory (409) is shown with the words it sent.
-import { $, apis, el, focusLost, plural, problem, showSimulatedNotice } from "./common.js";
+import { onSession, session, withSearch } from "./account.js";
+import { $, apis, dateParts, el, focusLost, fromLocalInput, localInput, plural, problem, showSimulatedNotice } from "./common.js";
+import { poster } from "./poster.js";
 
 const REFRESH_MS = 3000;
 
@@ -46,10 +48,16 @@ function renderEvents() {
   const list = $("event-list");
   list.replaceChildren();
   for (const event of events) {
-    const li = el("li", "card");
+    const li = el("li", "erow");
     const link = el("a");
     link.href = "#event/" + event.id;
-    link.append(el("strong", "", event.name));
+    const box = el("div", "poster-box");
+    box.append(poster(event.name));
+    const text = el("div");
+    const parts = dateParts(event.startsAt);
+    const sub = [event.city, parts ? parts.day + " " + parts.month : null].filter(Boolean).join(", ");
+    text.append(el("strong", "", event.name), el("span", "sub", sub || "No city or date yet"));
+    link.append(box, text);
     if (detail && detail.id === event.id) link.setAttribute("aria-current", "true");
     li.append(link);
     list.append(li);
@@ -60,10 +68,12 @@ $("create-event").addEventListener("submit", async (event) => {
   event.preventDefault();
   const name = text("new-event");
   if (!name) return setMessage("create-message", "Give the event a name.", true);
+  const starts = fromLocalInput($("new-starts").value);
+  if ($("new-starts").value && !starts) return setMessage("create-message", "That date and time is not valid.", true);
   setMessage("create-message", "Creating the event.", false);
-  const res = await api.createEvent(name);
+  const res = await api.createEvent({ name, venue: text("new-venue") || null, city: text("new-city") || null, startsAt: starts, description: text("new-desc") || null });
   if (res.status === 201 && res.body) {
-    $("new-event").value = "";
+    for (const id of ["new-event", "new-venue", "new-city", "new-starts", "new-desc"]) $(id).value = "";
     setMessage("create-message", "Created " + res.body.name + ". Add its categories below.", false);
     await loadEvents();
     location.hash = "#event/" + res.body.id;
@@ -101,7 +111,7 @@ async function onRoute() {
   detail = { id, name: found.name, categories: [], room: null };
   $("detail").hidden = false;
   $("detail-h").textContent = found.name;
-  $("rename-input").value = found.name;
+  fillDetails(found);
   if (changed) {
     for (const message of ["rename-message", "delete-message", "room-message", "add-message"]) setMessage(message, "", false);
     $("delete-confirm").hidden = true;
@@ -111,6 +121,14 @@ async function onRoute() {
   // Before the load, so the focus lands in the same place whether the answers are fast or slow.
   if (changed) $("detail-h").focus();
   await loadDetail();
+}
+
+function fillDetails(event) {
+  $("rename-input").value = event.name;
+  $("ed-venue").value = event.venue || "";
+  $("ed-city").value = event.city || "";
+  $("ed-starts").value = localInput(event.startsAt);
+  $("ed-desc").value = event.description || "";
 }
 
 async function loadDetail() {
@@ -153,6 +171,11 @@ function paintCounts(card, category) {
   card.available.textContent = countOf(category.available);
   card.held.textContent = countOf(category.held);
   card.sold.textContent = countOf(category.sold);
+  // The bar shows sold, then held (hatched), then what is left as empty space; the numbers say the same in words.
+  const total = category.total > 0 ? category.total : 0;
+  const share = (n) => (typeof n === "number" && total ? Math.min(100, Math.max(0, (n / total) * 100)) : 0);
+  card.soldBar.style.width = share(category.sold) + "%";
+  card.heldBar.style.width = share(category.held) + "%";
 }
 
 function buildCategories() {
@@ -162,11 +185,14 @@ function buildCategories() {
   $("categories-state").textContent = detail.categories.length === 0
     ? "This event has no categories yet. Add one below." : "";
   for (const category of detail.categories) {
-    const form = el("form", "category");
-    const fields = el("div", "category-fields");
+    const form = el("form", "cat-card");
+    const fields = el("div", "fields three");
     const field = (label, type, value, min) => {
-      const wrap = el("label", "", label);
+      const wrap = el("div");
       const input = el("input");
+      input.id = "cat-" + category.id + "-" + label.split(",")[0].toLowerCase().replace(/\s+/g, "-");
+      const caption = el("label", "", label);
+      caption.htmlFor = input.id;
       input.type = type;
       if (type === "number") {
         input.min = String(min);
@@ -177,7 +203,7 @@ function buildCategories() {
       }
       input.required = true;
       input.value = String(value);
-      wrap.append(input);
+      wrap.append(caption, input);
       fields.append(wrap);
       return input;
     };
@@ -185,18 +211,26 @@ function buildCategories() {
     const price = field("Price, whole rupiah", "number", category.price, 1);
     const total = field("Total tickets", "number", category.total, 1);
     const counts = el("dl", "counts");
-    const stat = (label) => {
+    const stat = (label, key) => {
       const wrap = el("div");
       const value = el("dd");
-      wrap.append(el("dt", "", label), value);
+      const term = el("dt");
+      term.append(el("i", "key " + key), label);
+      wrap.append(term, value);
       counts.append(wrap);
       return value;
     };
-    const card = { category, base: { name: category.name, price: category.price, total: category.total }, name, price, total, available: stat("Available"), held: stat("Held"), sold: stat("Sold") };
+    const meter = el("div", "meter");
+    meter.setAttribute("aria-hidden", "true");
+    const soldBar = el("i", "m-sold");
+    const heldBar = el("i", "m-held");
+    meter.append(soldBar, heldBar);
+    const card = { category, base: { name: category.name, price: category.price, total: category.total }, name, price, total, soldBar, heldBar,
+      available: stat("Available", "free"), held: stat("Held", "held"), sold: stat("Sold", "sold") };
     paintCounts(card, category);
-    const save = el("button", "primary", "Save changes");
+    const save = el("button", "btn", "Save changes");
     save.type = "submit";
-    const remove = el("button", "danger", "Delete category");
+    const remove = el("button", "btn danger", "Delete category");
     remove.type = "button";
     const row = el("div", "row");
     row.append(save, remove);
@@ -204,15 +238,15 @@ function buildCategories() {
     confirm.hidden = true;
     confirm.append(el("p", "", "Delete " + category.name + "? This cannot be undone. Inventory refuses while it has tickets held or sold."));
     const confirmRow = el("div", "row");
-    const yes = el("button", "danger", "Yes, delete it");
+    const yes = el("button", "btn danger", "Yes, delete it");
     yes.type = "button";
-    const no = el("button", "", "Keep it");
+    const no = el("button", "btn quiet", "Keep it");
     no.type = "button";
     confirmRow.append(yes, no);
     confirm.append(confirmRow);
     const message = el("p", "message");
     message.setAttribute("role", "status");
-    form.append(el("h4", "sr-only", category.name), fields, counts, row, confirm, message);
+    form.append(el("h4", "", category.name), counts, meter, fields, row, confirm, message);
     box.append(form);
     card.message = message;
     cards.set(category.id, card);
@@ -314,16 +348,19 @@ $("rename-form").addEventListener("submit", async (event) => {
   if (!detail) return;
   const name = text("rename-input");
   if (!name) return setMessage("rename-message", "Give the event a name.", true);
+  const starts = fromLocalInput($("ed-starts").value);
+  if ($("ed-starts").value && !starts) return setMessage("rename-message", "That date and time is not valid.", true);
   setMessage("rename-message", "Saving.", false);
-  const res = await api.renameEvent(detail.id, name);
+  // A null clears the field in the service; the form sends all of them so what is on screen is what is stored.
+  const res = await api.updateEvent(detail.id, { name, venue: text("ed-venue") || null, city: text("ed-city") || null, startsAt: starts, description: text("ed-desc") || null });
   if (res.status === 200) {
     detail.name = name;
     const known = events.find((e) => e.id === detail.id);
-    if (known) known.name = name;
+    if (known) Object.assign(known, res.body || { name });
     $("detail-h").textContent = name;
     renderEvents();
     setMessage("rename-message", "Saved.", false);
-    say("Event renamed.");
+    say("Event details saved.");
   } else {
     setMessage("rename-message", limited(res), true);
   }
@@ -440,8 +477,30 @@ async function refreshCounts() {
   if (room.status === 200) showRoom(room);
 }
 
+/** Manage events is for admin accounts: everyone else sees why, and what to do, in place of the page. */
+function paintGate(me) {
+  const open = me.authenticated && me.role === "ADMIN";
+  $("admin-gate").hidden = open;
+  $("admin-grid").hidden = !open;
+  document.querySelector(".admin-head").hidden = !open && me.authenticated;
+  if (open) return;
+  $("gate-title").textContent = me.authenticated ? "This account is not an admin" : "Log in as an admin to manage events";
+  $("gate-text").textContent = me.authenticated
+    ? "You are logged in as " + me.username + ". Only an admin account can create or change events. Log out, then log in with an admin account."
+    : "Only an admin account can create or change events. Buying tickets and browsing need no admin account.";
+  const next = encodeURIComponent(location.pathname + location.search + location.hash);
+  $("gate-login").href = withSearch("login.html?next=" + next);
+  $("gate-signup").href = withSearch("signup.html?next=" + next);
+  $("gate-login").parentElement.hidden = me.authenticated;
+}
+
 async function start() {
   showSimulatedNotice();
+  const me = await session();
+  paintGate(me);
+  onSession(paintGate);
+  // Logging in happens on its own page, which sends the person back here, so a gate that is showing stays until then.
+  if (!(me.authenticated && me.role === "ADMIN")) return;
   const loaded = await apis();
   api = loaded.admin;
   const config = loaded.config || {};

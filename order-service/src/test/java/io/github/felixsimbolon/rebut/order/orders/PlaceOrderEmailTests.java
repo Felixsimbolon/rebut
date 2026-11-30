@@ -37,7 +37,7 @@ class PlaceOrderEmailTests {
         when(gate.admit(anyString(), anyString(), any(), anyInt())).thenReturn(StockGate.Outcome.DISABLED);
         UUID orderId = UUID.randomUUID();
         when(orders.place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any())).thenReturn(
-                new Orders.Placed(new Order(orderId, "you-1", CATEGORY, 2, OrderStatus.PENDING, null, null, null, null), true));
+                new Orders.Placed(new Order(orderId, "you-1", CATEGORY, 2, OrderStatus.PENDING, null, null, null, null, null, null, null), true));
         mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders, new OrderProperties(4), gate)).build();
     }
 

@@ -60,10 +60,32 @@ class GatewayRoutes {
                 .build();
     }
 
+    /** Anyone holding a payment code may pay it, but the gateway still needs a buyer id to count requests against. */
+    @Bean
+    RouterFunction<ServerResponse> paymentCodePayRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("payment-code-pay")
+                .POST("/payments/{code}/pay", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.WRITE))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> paymentCodeReadRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("payment-code-read")
+                .GET("/payments/{code}", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.READ))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
     @Bean
     RouterFunction<ServerResponse> inventoryReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("inventory-read")
                 .GET("/events", http())
+                .GET("/events/{eventId}", http())
                 .GET("/events/**", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))

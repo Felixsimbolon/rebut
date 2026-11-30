@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign up | Rebut</title>
+  <meta name="description" content="Create an account on the Rebut demo store.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230f5a45' d='M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="store.css">
+  <script src="nav.js" defer></script>
+  <script type="module" src="auth.js"></script>
+</head>
+<body data-mode="signup">
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="rb-header">
+    <div class="rb-bar">
+      <a class="rb-brand" href="./">
+        <svg class="rb-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" width="32" height="32"><path class="ticket" d="M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z"/><path class="letter" d="M12.5 22V10h5a3.5 3.5 0 0 1 0 7h-5m5 0 3.5 5"/></svg>
+        <span>Rebut</span>
+      </a>
+      <nav aria-label="Pages">
+        <ul class="rb-links">
+          <li><a href="./">Buy tickets</a></li>
+          <li><a href="./#orders">My orders</a></li>
+          <li><a href="admin.html">Manage events</a></li>
+          <li><a href="rush.html">Load test</a></li>
+        </ul>
+      </nav>
+      <div class="rb-account" id="rb-account" role="group" aria-label="Account"></div>
+    </div>
+  </header>
+
+  <p id="sim-note" class="sim" hidden>Simulated accounts. They live only in this browser.</p>
+
+  <main id="main" tabindex="-1">
+    <p id="live" class="sr-only" role="status"></p>
+    <section class="wrap auth" aria-labelledby="auth-h">
+      <div class="auth-card">
+        <h1 id="auth-h" tabindex="-1">Create an account</h1>
+        <p class="muted">A username and a password are enough. You need an account to buy tickets and to see your orders.</p>
+        <p id="fixture-hint" class="test-note" hidden>The fixture admin is <strong>admin</strong> with the password <strong>admin-local-pw</strong>. It exists only in this simulated visit.</p>
+        <form id="auth-form" novalidate>
+          <div class="field">
+            <label for="username">Username</label>
+            <input id="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32" required aria-describedby="username-hint">
+            <p id="username-hint" class="hint">3 to 32 characters: letters, digits, dot, dash or underscore. Kept in lowercase.</p>
+          </div>
+          <div class="field">
+            <label for="password">Password</label>
+            <input id="password" type="password" autocomplete="new-password" maxlength="72" required aria-describedby="password-hint">
+            <p id="password-hint" class="hint">At least 8 characters.</p>
+            <label class="check"><input id="show-password" type="checkbox"> Show password</label>
+          </div>
+          <div class="field">
+            <label for="email">Email, optional</label>
+            <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="email-hint">
+            <p id="email-hint" class="hint">Where the order emails go. You can still change it for each order.</p>
+          </div>
+          <p id="auth-message" class="message" role="status"></p>
+          <button type="submit" id="auth-go" class="btn accent big">Create account</button>
+        </form>
+        <div id="auth-done" hidden>
+          <p id="auth-done-text"></p>
+          <div class="row">
+            <a id="auth-store" class="btn accent" href="./">Back to the store</a>
+          </div>
+        </div>
+        <p class="alt">Already have an account? <a href="login.html">Log in</a></p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="rb-foot">
+    <p>Accounts only keep your orders together and unlock Manage events for admins. No real money moves and no outside login is used.</p>
+  </footer>
+</body>
+</html>

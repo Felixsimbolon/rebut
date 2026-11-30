@@ -78,7 +78,7 @@ class BuyerProxyTests {
     void joiningAsksTheQueueOfTheCurrentEventUnderTheVisitorsOwnBuyerId() throws Exception {
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(200, "{\"status\":\"WAITING\",\"position\":3}"));
 
-        Proxied joined = proxy.join(VISITOR);
+        Proxied joined = proxy.join(BUYER);
 
         assertThat(joined.status()).isEqualTo(200);
         assertThat(joined.body()).contains("WAITING");
@@ -89,7 +89,7 @@ class BuyerProxyTests {
     void pollingTheQueueReadsThePlaceOfTheSameBuyer() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"ADMITTED\",\"admissionToken\":\"t\"}"));
 
-        proxy.queuePlace(VISITOR);
+        proxy.queuePlace(BUYER);
 
         verify(http).get(GATEWAY + "/events/" + EVENT + "/queue/me", Map.of("X-Buyer-Id", BUYER));
     }
@@ -98,16 +98,16 @@ class BuyerProxyTests {
     void withoutAnEventTheCallsAskForARushFirst() {
         when(driver.current()).thenReturn(null);
 
-        assertThatThrownBy(() -> proxy.join(VISITOR)).isInstanceOf(IllegalStateException.class).hasMessageContaining("Start a rush");
-        assertThatThrownBy(() -> proxy.place(VISITOR, place(1, null))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> proxy.join(BUYER)).isInstanceOf(IllegalStateException.class).hasMessageContaining("Start a rush");
+        assertThatThrownBy(() -> proxy.place(BUYER, place(1, null))).isInstanceOf(IllegalStateException.class);
     }
 
     @Test
     void aVisitorIdThatIsNotAnIdIsRefusedBeforeAnyCall() throws Exception {
         for (String bad : new String[] {null, "", "short", "has space in it!", "x".repeat(65), "a/../b/../cccc"}) {
-            assertThatThrownBy(() -> proxy.join(bad)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> BuyerProxy.visitorBuyer(bad)).isInstanceOf(IllegalArgumentException.class);
         }
-        verify(http, never()).post(anyString(), isNull(), anyMap());
+        assertThat(BuyerProxy.visitorBuyer(VISITOR)).isEqualTo(BUYER);
     }
 
     @Test
@@ -115,7 +115,7 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"PENDING\"}"));
 
-        Proxied placed = proxy.place(VISITOR, place(2, "token-1"));
+        Proxied placed = proxy.place(BUYER, place(2, "token-1"));
 
         assertThat(placed.status()).isEqualTo(202);
         ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.captor();
@@ -137,7 +137,7 @@ class BuyerProxyTests {
     private String orderBodyFor(String email) throws Exception {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"PENDING\"}"));
-        proxy.place(VISITOR, withEmail(email));
+        proxy.place(BUYER, withEmail(email));
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(http).post(eq(GATEWAY + "/orders"), body.capture(), anyMap());
         return body.getValue();
@@ -165,7 +165,7 @@ class BuyerProxyTests {
     void anAddressThatDoesNotLookLikeOneIsRefusedBeforeTheGatewayAndTheMessageDoesNotRepeatIt() throws Exception {
         for (String bad : new String[] {"visitor", "visitor@", "visitor@example", "a b@example.com", "a@b@example.com",
                 "x".repeat(250) + "@b.co"}) {
-            assertThatThrownBy(() -> proxy.place(VISITOR, withEmail(bad)))
+            assertThatThrownBy(() -> proxy.place(BUYER, withEmail(bad)))
                     .isInstanceOf(IllegalArgumentException.class)
                     .hasMessageContaining("does not look like an email address")
                     .hasMessageNotContaining(bad);
@@ -178,7 +178,7 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"PENDING\"}"));
 
-        proxy.place(VISITOR, place(1, null));
+        proxy.place(BUYER, place(1, null));
 
         ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.captor();
         verify(http).post(eq(GATEWAY + "/orders"), anyString(), headers.capture());
@@ -190,7 +190,7 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap()))
                 .thenReturn(new Reply(429, "{\"detail\":\"Too many requests, retry later\"}", 4L));
 
-        Proxied placed = proxy.place(VISITOR, place(1, null));
+        Proxied placed = proxy.place(BUYER, place(1, null));
 
         assertThat(placed.status()).isEqualTo(429);
         assertThat(placed.retryAfter()).isEqualTo(4L);
@@ -204,7 +204,7 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap()))
                 .thenReturn(reply(409, "{\"title\":\"Sold out\",\"orderStatus\":\"SOLD_OUT\"}"));
 
-        Proxied placed = proxy.place(VISITOR, place(1, null));
+        Proxied placed = proxy.place(BUYER, place(1, null));
 
         assertThat(placed.status()).isEqualTo(409);
         assertThat(placed.body()).contains("SOLD_OUT");
@@ -213,14 +213,14 @@ class BuyerProxyTests {
 
     @Test
     void badOrdersAreRefusedBeforeTheGatewayIsAsked() throws Exception {
-        assertThatThrownBy(() -> proxy.place(VISITOR, place(0, null))).hasMessageContaining("between 1 and 4");
-        assertThatThrownBy(() -> proxy.place(VISITOR, place(5, null))).hasMessageContaining("between 1 and 4");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, null, null, "k", null))).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, " ", null))).hasMessageContaining("idempotency");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(NORTH, 1, null, "k".repeat(129), null))).hasMessageContaining("idempotency");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(UUID.randomUUID(), 1, null, "k", null)))
+        assertThatThrownBy(() -> proxy.place(BUYER, place(0, null))).hasMessageContaining("between 1 and 4");
+        assertThatThrownBy(() -> proxy.place(BUYER, place(5, null))).hasMessageContaining("between 1 and 4");
+        assertThatThrownBy(() -> proxy.place(BUYER, new Place(NORTH, null, null, "k", null))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.place(BUYER, new Place(NORTH, 1, null, " ", null))).hasMessageContaining("idempotency");
+        assertThatThrownBy(() -> proxy.place(BUYER, new Place(NORTH, 1, null, "k".repeat(129), null))).hasMessageContaining("idempotency");
+        assertThatThrownBy(() -> proxy.place(BUYER, new Place(UUID.randomUUID(), 1, null, "k", null)))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("current event");
-        assertThatThrownBy(() -> proxy.place(VISITOR, new Place(null, 1, null, "k", null))).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> proxy.place(BUYER, new Place(null, 1, null, "k", null))).isInstanceOf(IllegalStateException.class);
         verify(http, never()).post(contains("/orders"), anyString(), anyMap());
     }
 
@@ -229,9 +229,9 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"HELD\"}"));
 
-        proxy.place(VISITOR, place(1, null));
+        proxy.place(BUYER, place(1, null));
         OrderRecord first = run.orders.get(ORDER);
-        proxy.place(VISITOR, place(1, null));
+        proxy.place(BUYER, place(1, null));
 
         assertThat(run.orders).hasSize(1);
         assertThat(run.orders.get(ORDER)).isSameAs(first);
@@ -245,7 +245,7 @@ class BuyerProxyTests {
                 .thenReturn(reply(200, "{\"status\":\"HELD\"}"), reply(200, "{\"status\":\"PAYING\"}"),
                         reply(200, "{\"status\":\"CONFIRMED\"}"));
 
-        proxy.place(VISITOR, place(1, null));
+        proxy.place(BUYER, place(1, null));
 
         await().atMost(Duration.ofSeconds(5)).until(() -> "CONFIRMED".equals(run.orders.get(ORDER).status()));
         assertThat(run.orders.get(ORDER).finalAtNanos()).isNotZero();
@@ -260,7 +260,7 @@ class BuyerProxyTests {
                 reply(200, "{\"status\":\"EXPIRED\"}"), reply(200, "{\"status\":\"REFUNDED\"}"));
         when(backend.charges()).thenReturn(Map.of(ORDER.toString(), "CHARGED"));
 
-        proxy.place(VISITOR, place(1, null));
+        proxy.place(BUYER, place(1, null));
 
         await().atMost(Duration.ofSeconds(5)).until(() -> "REFUNDED".equals(run.orders.get(ORDER).status()));
     }
@@ -270,7 +270,7 @@ class BuyerProxyTests {
         when(http.get(eq(GATEWAY + "/orders/" + ORDER), anyMap()))
                 .thenReturn(reply(200, "{\"orderId\":\"" + ORDER + "\",\"status\":\"HELD\",\"holdExpiresAt\":\"2026-11-24T10:10:00Z\"}"));
 
-        Proxied read = proxy.order(VISITOR, ORDER);
+        Proxied read = proxy.order(BUYER, ORDER);
 
         assertThat(read.status()).isEqualTo(200);
         assertThat(json.readTree(read.body()).path("status").asString()).isEqualTo("HELD");
@@ -281,7 +281,7 @@ class BuyerProxyTests {
     void anOrderThatIsNotThisVisitorsIsAnswered404ByTheGatewayAndPassedOn() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(404, "{\"detail\":\"not found\"}"));
 
-        assertThat(proxy.order(VISITOR, ORDER).status()).isEqualTo(404);
+        assertThat(proxy.order(BUYER, ORDER).status()).isEqualTo(404);
     }
 
     @Test
@@ -291,15 +291,15 @@ class BuyerProxyTests {
 
         for (Map.Entry<String, String> card : tokens.entrySet()) {
             UUID order = UUID.randomUUID();
-            proxy.pay(VISITOR, order, card.getKey());
+            proxy.pay(BUYER, order, card.getKey());
             verify(http).post(eq(GATEWAY + "/orders/" + order + "/pay"), contains(card.getValue()), eq(Map.of("X-Buyer-Id", BUYER)));
         }
     }
 
     @Test
     void anUnknownCardIsRefusedAndNothingIsSent() throws Exception {
-        assertThatThrownBy(() -> proxy.pay(VISITOR, ORDER, "tok_ok")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> proxy.pay(VISITOR, ORDER, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.pay(BUYER, ORDER, "tok_ok")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.pay(BUYER, ORDER, null)).isInstanceOf(IllegalArgumentException.class);
         verify(http, never()).post(contains("/pay"), anyString(), anyMap());
     }
 
@@ -307,9 +307,9 @@ class BuyerProxyTests {
     void aSecondPayForTheSameOrderIsRefusedAndNeverReachesTheGateway() throws Exception {
         when(http.post(contains("/pay"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
 
-        proxy.pay(VISITOR, ORDER, "ok");
+        proxy.pay(BUYER, ORDER, "ok");
 
-        assertThatThrownBy(() -> proxy.pay(VISITOR, ORDER, "decline")).isInstanceOf(IllegalStateException.class)
+        assertThatThrownBy(() -> proxy.pay(BUYER, ORDER, "decline")).isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("already");
         verify(http, times(1)).post(contains("/pay"), anyString(), anyMap());
     }
@@ -318,8 +318,8 @@ class BuyerProxyTests {
     void aPayThatTheGatewayDidNotAcceptCanBeTriedAgain() throws Exception {
         when(http.post(contains("/pay"), anyString(), anyMap())).thenReturn(new Reply(429, "{}", 2L), reply(202, accepted()));
 
-        assertThat(proxy.pay(VISITOR, ORDER, "ok").status()).isEqualTo(429);
-        assertThat(proxy.pay(VISITOR, ORDER, "ok").status()).isEqualTo(202);
+        assertThat(proxy.pay(BUYER, ORDER, "ok").status()).isEqualTo(429);
+        assertThat(proxy.pay(BUYER, ORDER, "ok").status()).isEqualTo(202);
     }
 
     @Test
@@ -327,8 +327,8 @@ class BuyerProxyTests {
         when(http.post(contains("/pay"), anyString(), anyMap())).thenThrow(new IOException("connection refused"))
                 .thenReturn(reply(202, accepted()));
 
-        assertThatThrownBy(() -> proxy.pay(VISITOR, ORDER, "ok")).isInstanceOf(IOException.class);
-        assertThat(proxy.pay(VISITOR, ORDER, "ok").status()).isEqualTo(202);
+        assertThatThrownBy(() -> proxy.pay(BUYER, ORDER, "ok")).isInstanceOf(IOException.class);
+        assertThat(proxy.pay(BUYER, ORDER, "ok").status()).isEqualTo(202);
     }
 
     private static final UUID OTHER_EVENT = UUID.randomUUID();
@@ -338,11 +338,29 @@ class BuyerProxyTests {
     void theStoreListsEventsAndCategoriesThroughTheGatewayAsTheVisitor() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "[]"));
 
-        proxy.events(VISITOR);
-        proxy.categories(VISITOR, OTHER_EVENT);
+        proxy.events(BUYER);
+        proxy.categories(BUYER, OTHER_EVENT);
 
         verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", BUYER));
         verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/categories", Map.of("X-Buyer-Id", BUYER));
+    }
+
+    @Test
+    void oneEventIsReadThroughTheGatewayAsTheVisitor() throws Exception {
+        when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"venue\":\"Hall\"}"));
+
+        Proxied event = proxy.event(BUYER, OTHER_EVENT);
+
+        assertThat(event.status()).isEqualTo(200);
+        assertThat(event.body()).contains("Hall");
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT, Map.of("X-Buyer-Id", BUYER));
+    }
+
+    @Test
+    void anUnknownEventKeepsTheGatewaysNotFound() throws Exception {
+        when(http.get(anyString(), anyMap())).thenReturn(reply(404, "{\"status\":404}"));
+
+        assertThat(proxy.event(BUYER, OTHER_EVENT).status()).isEqualTo(404);
     }
 
     @Test
@@ -351,8 +369,8 @@ class BuyerProxyTests {
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(200, "{\"status\":\"CLOSED\"}"));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"WAITING\"}"));
 
-        proxy.join(VISITOR, OTHER_EVENT);
-        proxy.queuePlace(VISITOR, OTHER_EVENT);
+        proxy.join(BUYER, OTHER_EVENT);
+        proxy.queuePlace(BUYER, OTHER_EVENT);
 
         verify(http).post(GATEWAY + "/events/" + OTHER_EVENT + "/queue", null, Map.of("X-Buyer-Id", BUYER));
         verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/me", Map.of("X-Buyer-Id", BUYER));
@@ -362,7 +380,7 @@ class BuyerProxyTests {
     void anOrderOnAnotherEventGoesToTheGatewayAndIsNotTrackedByTheRush() throws Exception {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
 
-        Proxied placed = proxy.place(VISITOR, OTHER_EVENT, new Place(FLOOR, 2, null, "key-2", null));
+        Proxied placed = proxy.place(BUYER, OTHER_EVENT, new Place(FLOOR, 2, null, "key-2", null));
 
         assertThat(placed.status()).isEqualTo(202);
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
@@ -378,7 +396,7 @@ class BuyerProxyTests {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"HELD\"}"));
 
-        proxy.place(VISITOR, EVENT, new Place(FLOOR, 1, null, "key-3", null));
+        proxy.place(BUYER, EVENT, new Place(FLOOR, 1, null, "key-3", null));
 
         assertThat(run.orders.get(ORDER).visitor).isTrue();
         assertThat(run.visitorOrders.view().accepted()).isEqualTo(1);
@@ -386,12 +404,10 @@ class BuyerProxyTests {
 
     @Test
     void theStoreOrderStillRefusesBadInputBeforeTheGateway() throws Exception {
-        assertThatThrownBy(() -> proxy.place(VISITOR, OTHER_EVENT, new Place(FLOOR, 5, null, "k", null)))
+        assertThatThrownBy(() -> proxy.place(BUYER, OTHER_EVENT, new Place(FLOOR, 5, null, "k", null)))
                 .hasMessageContaining("between 1 and 4");
-        assertThatThrownBy(() -> proxy.place(VISITOR, OTHER_EVENT, new Place(null, 1, null, "k", null)))
+        assertThatThrownBy(() -> proxy.place(BUYER, OTHER_EVENT, new Place(null, 1, null, "k", null)))
                 .isInstanceOf(IllegalStateException.class);
-        assertThatThrownBy(() -> proxy.place("short", OTHER_EVENT, new Place(FLOOR, 1, null, "k", null)))
-                .isInstanceOf(IllegalArgumentException.class);
         verify(http, never()).post(contains("/orders"), anyString(), anyMap());
     }
 
@@ -399,7 +415,7 @@ class BuyerProxyTests {
     void myOrdersAreReadFromTheGatewayUnderTheVisitorsBuyerId() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "[{\"orderId\":\"" + ORDER + "\",\"status\":\"HELD\"}]"));
 
-        Proxied mine = proxy.orders(VISITOR);
+        Proxied mine = proxy.orders(BUYER);
 
         assertThat(mine.status()).isEqualTo(200);
         assertThat(mine.body()).contains("HELD");
@@ -410,7 +426,7 @@ class BuyerProxyTests {
     void cancellingPostsToTheOrdersCancelAndPassesTheAnswerOn() throws Exception {
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(200, "{\"status\":\"CANCELLED\"}"));
 
-        Proxied cancelled = proxy.cancel(VISITOR, ORDER);
+        Proxied cancelled = proxy.cancel(BUYER, ORDER);
 
         assertThat(cancelled.status()).isEqualTo(200);
         assertThat(cancelled.body()).contains("CANCELLED");
@@ -421,7 +437,7 @@ class BuyerProxyTests {
     void aCancelThatCameTooLateKeepsTheGatewaysStatusAndMessage() throws Exception {
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(409, "{\"message\":\"Only a held order can be cancelled\"}"));
 
-        Proxied refused = proxy.cancel(VISITOR, ORDER);
+        Proxied refused = proxy.cancel(BUYER, ORDER);
 
         assertThat(refused.status()).isEqualTo(409);
         assertThat(refused.body()).contains("Only a held order");
@@ -431,6 +447,6 @@ class BuyerProxyTests {
     void aCancelOfAnotherBuyersOrderIs404FromTheGatewayAndPassedOn() throws Exception {
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(404, "{}"));
 
-        assertThat(proxy.cancel(VISITOR, ORDER).status()).isEqualTo(404);
+        assertThat(proxy.cancel(BUYER, ORDER).status()).isEqualTo(404);
     }
 }

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rebut Pay, a simulated bank</title>
+  <meta name="description" content="Rebut Pay is a simulated bank page. Enter the payment code of an order and pay it with a test card. No real money moves.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230f5a45' d='M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="store.css">
+  <script src="nav.js" defer></script>
+  <script type="module" src="pay.js"></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="rb-header">
+    <div class="rb-bar">
+      <a class="rb-brand" href="./">
+        <svg class="rb-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" width="32" height="32"><path class="ticket" d="M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z"/><path class="letter" d="M12.5 22V10h5a3.5 3.5 0 0 1 0 7h-5m5 0 3.5 5"/></svg>
+        <span>Rebut</span>
+      </a>
+      <nav aria-label="Pages">
+        <ul class="rb-links">
+          <li><a href="./">Buy tickets</a></li>
+          <li><a href="./#orders">My orders</a></li>
+          <li><a href="admin.html">Manage events</a></li>
+          <li><a href="rush.html">Load test</a></li>
+        </ul>
+      </nav>
+      <div class="rb-account" id="rb-account" role="group" aria-label="Account"></div>
+    </div>
+  </header>
+
+  <p id="sim-note" class="sim" hidden>Simulated data. Nothing here is real.</p>
+
+  <main id="main" tabindex="-1">
+    <p id="live" class="sr-only" role="status"></p>
+    <section class="wrap pay-page" aria-labelledby="pay-h">
+      <div class="pay-card">
+        <h1 id="pay-h" tabindex="-1">Rebut Pay</h1>
+        <p class="bank-tag">Simulated bank</p>
+        <p class="muted">Enter the payment code from an order and pay it with a test card, the way you would pay a bank virtual account. You need no login. No real money moves.</p>
+        <form id="code-form" novalidate>
+          <label for="code">Payment code</label>
+          <div class="code-field">
+            <input id="code" type="text" inputmode="numeric" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="24" placeholder="0000 0000 0000 0000" aria-describedby="code-hint">
+            <button type="submit" id="code-go" class="btn accent">Find payment</button>
+          </div>
+          <p id="code-hint" class="hint">16 digits. Spaces between the groups are fine, so you can paste it as the store shows it.</p>
+        </form>
+        <p id="pay-state" class="message" role="status"></p>
+
+        <section id="payment" class="payment" aria-labelledby="payment-h" hidden>
+          <h2 id="payment-h" tabindex="-1">Payment</h2>
+          <p id="pay-status-line"><span id="pay-chip" class="chip"></span></p>
+          <dl id="pay-facts" class="numbers"></dl>
+          <p id="pay-hold" class="hold-line" hidden><span>Pay within</span> <strong id="pay-timer" class="hold" role="timer">0:00</strong></p>
+          <p id="pay-note"></p>
+          <form id="pay-form" hidden>
+            <fieldset id="methods" class="methods">
+              <legend>Pay with a test card</legend>
+            </fieldset>
+            <button type="submit" id="pay-go" class="btn accent big">Pay</button>
+          </form>
+          <p id="pay-result" class="message" role="status"></p>
+        </section>
+
+        <p class="hint">Back to <a href="./">the store</a> to see the order. Rebut Pay and the store only share the payment code.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="rb-foot">
+    <p>Rebut Pay is part of the demo and is not a bank. The test cards are payment methods of a fake bank that runs next to the shop.</p>
+  </footer>
+</body>
+</html>
