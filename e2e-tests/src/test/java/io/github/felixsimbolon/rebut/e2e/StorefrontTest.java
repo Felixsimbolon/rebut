@@ -38,6 +38,44 @@ class StorefrontTest extends E2eTest {
     }
 
     @Test
+    void anEventKeepsItsDetailsThroughTheGatewayAndAPatchChangesOnlyWhatItCarries() throws IOException {
+        UUID plain = Api.createCategory(5).eventId();
+        JsonNode bare = Api.readEvent(plain);
+        assertThat(bare.path("name").asString()).startsWith("e2e-");
+        assertThat(bare.path("venue").isNull()).isTrue();
+        assertThat(bare.path("startsAt").isNull()).isTrue();
+
+        UUID event = Api.createEvent(Map.of("name", "e2e-details-" + UUID.randomUUID(), "venue", "Gedung Kesenian",
+                "city", "Jakarta", "startsAt", "2027-03-01T19:00:00Z", "description", "An evening of jazz."));
+        JsonNode read = Api.readEvent(event);
+        assertThat(read.path("id").asString()).isEqualTo(event.toString());
+        assertThat(read.path("venue").asString()).isEqualTo("Gedung Kesenian");
+        assertThat(read.path("city").asString()).isEqualTo("Jakarta");
+        assertThat(read.path("startsAt").asString()).isEqualTo("2027-03-01T19:00:00Z");
+        assertThat(read.path("description").asString()).isEqualTo("An evening of jazz.");
+        assertThat(read.path("createdAt").asString()).isNotBlank();
+
+        assertThat(Api.editEvent(event, "{\"city\":\"Bandung\",\"description\":null}").status()).isEqualTo(200);
+        JsonNode edited = Api.readEvent(event);
+        assertThat(edited.path("city").asString()).isEqualTo("Bandung");
+        assertThat(edited.path("venue").asString()).isEqualTo("Gedung Kesenian");
+        assertThat(edited.path("description").isNull()).isTrue();
+        assertThat(edited.path("startsAt").asString()).isEqualTo("2027-03-01T19:00:00Z");
+
+        JsonNode listed = null;
+        for (JsonNode candidate : Api.listEvents()) {
+            if (event.toString().equals(candidate.path("id").asString())) {
+                listed = candidate;
+            }
+        }
+        assertThat(listed).isNotNull();
+        assertThat(listed.path("city").asString()).isEqualTo("Bandung");
+
+        assertThat(Api.editEvent(event, "{\"name\":null}").status()).isEqualTo(400);
+        assertThat(Api.readEventOnce(UUID.randomUUID()).status()).isEqualTo(404);
+    }
+
+    @Test
     void aCategoryTotalMovesAvailableAndNeverCutsIntoHeldTickets() throws IOException {
         Api.Category category = Api.createCategory(10);
         Held held = holdTickets(category, 3);
