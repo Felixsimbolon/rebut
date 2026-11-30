@@ -17,3 +17,5 @@ create_service_db order "$ORDER_DB_PASSWORD"
 create_service_db payment "$PAYMENT_DB_PASSWORD"
 # Defaulted so an existing compose file that does not set it yet still starts.
 create_service_db notification "${NOTIFICATION_DB_PASSWORD:-notification_pw}"
+# The demo's accounts. Defaulted for the same reason.
+create_service_db demo "${DEMO_DB_PASSWORD:-demo_pw}"

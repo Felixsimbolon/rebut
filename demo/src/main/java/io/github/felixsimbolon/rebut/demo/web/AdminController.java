@@ -17,7 +17,7 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 
-/** The Manage events page's endpoints. There is no login: like the rest of the demo, it listens on localhost only. */
+/** The Manage events page's endpoints. SecurityConfig lets only an ADMIN account reach them. */
 @RestController
 @RequestMapping("/api/admin")
 class AdminController {
