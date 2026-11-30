@@ -111,7 +111,7 @@ export function poster(name) {
   const rand = generator(seed);
   const palette = PALETTES[seed % PALETTES.length];
   const compose = COMPOSITIONS[Math.floor(rand() * COMPOSITIONS.length)];
-  const svg = node("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, preserveAspectRatio: "xMidYMid slice", "aria-hidden": "true", focusable: "false", class: "poster" });
+  const svg = node("svg", { viewBox: `0 0 ${W} ${H}`, width: W, height: H, preserveAspectRatio: "xMidYMax slice", "aria-hidden": "true", focusable: "false", class: "poster" });
   const id = "poster-" + ++made;
   const defs = node("defs", {}, svg);
   const gradient = node("linearGradient", { id, x1: 0, y1: 0, x2: 1, y2: 1 }, defs);

@@ -98,7 +98,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .hero :focus-visible { outline-color: var(--r-accent); }
 .search label { color: var(--r-hero-muted); margin-bottom: 8px; }
 .search-row { display: flex; gap: 8px; padding: 8px; background: var(--r-surface); border-radius: 16px; max-width: 640px; }
-.search-row input { border: 1.5px solid transparent; background: var(--r-bg); flex: 1 1 auto; min-width: 0; min-height: 52px; }
+.search-row input { border: 1.5px solid var(--r-field); background: var(--r-bg); flex: 1 1 auto; min-width: 0; min-height: 52px; }
 .search-row input:focus-visible { outline-offset: 0; }
 .search-row .btn { min-height: 52px; flex: none; }
 .search :focus-visible { outline-color: var(--r-accent); }
@@ -358,3 +358,15 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 @media (hover: hover) {
   .ecard, .cat, .method, button { transition: border-color 0.12s, box-shadow 0.12s, background-color 0.12s; }
 }
+
+/* Fixes after the first visual pass */
+h1[tabindex="-1"], h2[tabindex="-1"] { width: fit-content; max-width: 100%; }
+h1[tabindex="-1"]:focus-visible, h2[tabindex="-1"]:focus-visible { outline-offset: 6px; border-radius: 4px; }
+.state-line:empty, .message:empty { margin: 0; min-height: 0; }
+.cat .name { grid-column: 2; grid-row: 1; align-self: end; }
+.cat .left { grid-column: 2; grid-row: 2; align-self: start; }
+.cat .cost { grid-column: 3; grid-row: 1 / span 2; }
+.cat input { grid-column: 1; }
+.resume { max-width: 1088px; margin: 12px auto; }
+@media (max-width: 1120px) { .resume { margin-left: 16px; margin-right: 16px; } }
+.hero h1[tabindex="-1"] { max-width: 15ch; }
