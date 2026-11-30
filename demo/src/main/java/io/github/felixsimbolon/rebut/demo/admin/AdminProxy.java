@@ -6,6 +6,7 @@ import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import java.io.IOException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Pattern;
@@ -21,6 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AdminProxy {
 
+    private static final List<String> EVENT_DETAILS = List.of("venue", "city", "startsAt", "description");
     private static final Pattern VISITOR_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
     /** The buyer id for the gateway's read calls when the page sent no visitor id. */
     private static final String ADMIN_BUYER = "demo-admin-page";
@@ -50,14 +52,37 @@ public class AdminProxy {
         return forward(http.get(props.inventoryUrl() + "/admin/events/" + eventId + "/summary", Map.of()));
     }
 
-    public Proxied createEvent(String name) throws IOException, InterruptedException {
-        String body = json.writeValueAsString(Map.of("name", requiredName(name)));
-        return forward(http.post(props.inventoryUrl() + "/admin/events", body, Map.of()));
+    /** The details are passed on as sent, null ones left out; Inventory checks their lengths and the start time. */
+    public Proxied createEvent(String name, JsonNode details) throws IOException, InterruptedException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("name", requiredName(name));
+        for (String field : EVENT_DETAILS) {
+            if (details != null && details.hasNonNull(field)) {
+                body.put(field, details.get(field));
+            }
+        }
+        return forward(http.post(props.inventoryUrl() + "/admin/events", json.writeValueAsString(body), Map.of()));
     }
 
-    public Proxied renameEvent(UUID eventId, String name) throws IOException, InterruptedException {
-        String body = json.writeValueAsString(Map.of("name", requiredName(name)));
-        return forward(http.patch(props.inventoryUrl() + "/admin/events/" + eventId, body, Map.of()));
+    /**
+     * Only the fields the page sent go on. A detail sent as null goes on as null because that clears it, which is why
+     * this reads the raw body and not a record whose missing fields are also null.
+     */
+    public Proxied editEvent(UUID eventId, JsonNode fields) throws IOException, InterruptedException {
+        Map<String, Object> body = new LinkedHashMap<>();
+        if (fields != null && fields.has("name")) {
+            body.put("name", requiredName(fields.get("name").isString() ? fields.get("name").stringValue() : null));
+        }
+        for (String field : EVENT_DETAILS) {
+            if (fields != null && fields.has(field)) {
+                body.put(field, fields.get(field));
+            }
+        }
+        if (body.isEmpty()) {
+            throw new IllegalArgumentException("Send at least one of name, venue, city, startsAt and description");
+        }
+        return forward(http.patch(props.inventoryUrl() + "/admin/events/" + eventId, json.writeValueAsString(body),
+                Map.of()));
     }
 
     /** Inventory refuses with 409 while a category of the event has a hold. */

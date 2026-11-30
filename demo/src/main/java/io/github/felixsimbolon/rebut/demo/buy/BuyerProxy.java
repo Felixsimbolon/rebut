@@ -100,6 +100,11 @@ public class BuyerProxy {
         return forward(http.get(props.gatewayUrl() + "/events", who(visitorId)));
     }
 
+    /** One event with its venue, city, start time and description, or the gateway's 404. */
+    public Proxied event(String visitorId, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId, who(visitorId)));
+    }
+
     public Proxied categories(String visitorId, UUID eventId) throws IOException, InterruptedException {
         return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", who(visitorId)));
     }

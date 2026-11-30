@@ -62,6 +62,20 @@ class BuyControllerTests {
     }
 
     @Test
+    void oneEventIsReadWithTheVisitorAndKeepsItsStatus() throws Exception {
+        UUID event = UUID.randomUUID();
+        when(proxy.event(VISITOR, event)).thenReturn(new Proxied(200, "{\"venue\":\"Hall\"}", null));
+        UUID unknown = UUID.randomUUID();
+        when(proxy.event(VISITOR, unknown)).thenReturn(new Proxied(404, "{\"status\":404}", null));
+
+        mvc.perform(get("/api/buy/events/" + event).header("X-Visitor-Id", VISITOR))
+                .andExpect(status().isOk())
+                .andExpect(content().json("{\"venue\":\"Hall\"}"));
+        mvc.perform(get("/api/buy/events/" + unknown).header("X-Visitor-Id", VISITOR))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
     void anAnswerWithoutRetryAfterHasNoSuchHeader() throws Exception {
         when(proxy.join(VISITOR)).thenReturn(new Proxied(200, "{\"status\":\"WAITING\"}", null));
 
