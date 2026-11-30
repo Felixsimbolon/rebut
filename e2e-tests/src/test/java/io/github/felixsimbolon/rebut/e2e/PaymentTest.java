@@ -29,6 +29,8 @@ import org.junit.jupiter.api.Test;
 class PaymentTest extends E2eTest {
 
     private static final Duration HOLD = Duration.ofSeconds(30);
+    private static final Duration CIRCUIT_CLOSE_LIMIT = Duration.ofSeconds(120);
+    private static final Set<String> SETTLED = Set.of("CONFIRMED", "PAYMENT_FAILED", "EXPIRED", "REFUNDED");
 
     @BeforeAll
     static void paymentAndBankAreUp() {
@@ -84,7 +86,7 @@ class PaymentTest extends E2eTest {
     }
 
     @Test
-    void bankDownUntilTheDeadlineEndsExpiredWithoutMoney() {
+    void bankDownUntilTheDeadlineEndsExpiredWithoutMoney() throws Exception {
         Api.Category category = Api.createCategory(10);
         Held held = holdTickets(category, 1);
         Api.bankMode("DOWN");
@@ -94,9 +96,8 @@ class PaymentTest extends E2eTest {
         Api.bankMode("NORMAL");
 
         Consistency.assertSettledAndConsistent(category.categoryId(), 10, 1);
-        // The circuit breaker opened while the bank was down; give it time to close for the next test.
-        sleep(Duration.ofSeconds(15));
-        summary("bank down", "order EXPIRED, no charge at the bank, tickets back");
+        closeBankCircuit();
+        summary("bank down", "order EXPIRED, no charge at the bank, tickets back, circuit closed again");
     }
 
     @Test
@@ -179,6 +180,34 @@ class PaymentTest extends E2eTest {
     }
 
     private record Held(UUID orderId, String buyer, Instant expiresAt) {
+    }
+
+    /**
+     * Waiting only takes the breaker from open to half open; it closes after enough trial calls succeed, and an idle
+     * stack makes none. So paid orders make them, or the next test to pay meets a breaker that refuses its charges.
+     */
+    private static void closeBankCircuit() throws Exception {
+        Api.Category category = Api.createCategory(500);
+        Instant giveUp = Instant.now().plus(CIRCUIT_CLOSE_LIMIT);
+        String state = Api.bankCircuitState();
+        while (!state.equals("closed")) {
+            if (Instant.now().isAfter(giveUp)) {
+                throw new AssertionError("Payment's bank circuit breaker is still " + state + " after paying orders for "
+                        + CIRCUIT_CLOSE_LIMIT + "; the next test to pay would have charges refused");
+            }
+            List<Callable<?>> orders = new ArrayList<>();
+            for (int i = 0; i < 5; i++) {
+                orders.add(() -> {
+                    Held held = holdTickets(category, 1);
+                    Api.pay(held.orderId(), held.buyer(), "tok_ok");
+                    await().atMost(HOLD.plusSeconds(60)).pollInterval(Duration.ofMillis(500)).until(() ->
+                            SETTLED.contains(Api.getOrder(held.orderId(), held.buyer()).path("status").asString()));
+                    return null;
+                });
+            }
+            runAtOnce(orders);
+            state = Api.bankCircuitState();
+        }
     }
 
     /** The bank's records for these orders, by order id. */
