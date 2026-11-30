@@ -4,115 +4,172 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rebut tickets</title>
-  <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="app.css">
+  <meta name="description" content="Pick an event, hold your tickets and pay with a test card. A demo store for the Rebut ticketing project.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%230f5a45' d='M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="site.css">
+  <link rel="stylesheet" href="store.css">
   <script src="nav.js" defer></script>
   <script type="module" src="store.js"></script>
 </head>
 <body>
-  <header class="site">
-    <nav class="site-nav" aria-label="Pages">
-      <a class="brand" href="./">Rebut</a>
-      <ul>
-        <li><a href="./" aria-current="page">Buy tickets</a></li>
-        <li><a href="admin.html">Manage events</a></li>
-        <li><a href="rush.html">Load test</a></li>
-      </ul>
-    </nav>
+  <a class="skip" href="#main">Skip to the page</a>
+  <header class="rb-header">
+    <div class="rb-bar">
+      <a class="rb-brand" href="./">
+        <svg class="rb-mark" viewBox="0 0 32 32" aria-hidden="true" focusable="false" width="32" height="32"><path class="ticket" d="M8 5h16a5 5 0 0 1 5 5v3a3 3 0 0 0 0 6v3a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5v-3a3 3 0 0 0 0-6v-3a5 5 0 0 1 5-5z"/><path class="letter" d="M12.5 22V10h5a3.5 3.5 0 0 1 0 7h-5m5 0 3.5 5"/></svg>
+        <span>Rebut</span>
+      </a>
+      <nav aria-label="Pages">
+        <ul class="rb-links">
+          <li><a href="./" data-nav="buy" aria-current="page">Buy tickets</a></li>
+          <li><a href="./#orders" data-nav="orders">My orders</a></li>
+          <li><a href="admin.html">Manage events</a></li>
+          <li><a href="rush.html">Load test</a></li>
+        </ul>
+      </nav>
+    </div>
   </header>
 
-  <main class="page">
-    <h1>Buy tickets</h1>
-    <p class="lede">Pick an event, choose your tickets and pay with a test card. No real money moves: the card is a token for the fake bank.</p>
-    <p id="sim-note" class="notice" hidden>Simulated data. No backend is running behind this page, so the events, orders and payments on it are made up by the page itself and kept only in this browser tab.</p>
+  <p id="sim-note" class="sim" hidden>Simulated data. No backend is running behind this page, so the events, orders and payments on it, and every name, venue and city, are invented by the page itself and kept only in this browser tab.</p>
 
-    <nav class="subnav" aria-label="Store">
-      <a href="#events" id="nav-events">Events</a>
-      <a href="#orders" id="nav-orders">My orders</a>
-      <a href="#checkout" id="nav-checkout" hidden>Checkout</a>
-    </nav>
+  <main id="main" tabindex="-1">
     <p id="live" class="sr-only" role="status"></p>
+    <div id="resume" class="resume" hidden>
+      <p>You have a checkout in progress.</p>
+      <a id="nav-checkout" href="#checkout" class="btn small">Continue checkout</a>
+    </div>
 
     <section id="view-events" class="view" aria-labelledby="events-h">
-      <div class="head-row">
-        <h2 id="events-h" tabindex="-1">Events</h2>
-        <button type="button" id="events-refresh">Refresh</button>
+      <div class="hero">
+        <svg class="hero-motif" viewBox="0 0 320 200" width="320" height="200" aria-hidden="true" focusable="false"><path d="M30 6h260a24 24 0 0 1 24 24v32a18 18 0 0 0 0 36v32a24 24 0 0 1-24 24H30A24 24 0 0 1 6 130v-32a18 18 0 0 0 0-36V30A24 24 0 0 1 30 6z"/><path d="M226 6v188" class="cut"/></svg>
+        <div class="hero-in">
+          <h1 id="events-h" tabindex="-1">Find an event and hold your tickets</h1>
+          <p class="hero-sub">Choose a category and the tickets are held for you while the timer runs. Pay with a test card: no real money moves.</p>
+          <form id="search-form" class="search" role="search">
+            <label for="search">Search by event name or city</label>
+            <div class="search-row">
+              <input id="search" type="search" autocomplete="off" placeholder="Event name or city" maxlength="100">
+              <button type="submit" class="btn accent">Find events</button>
+            </div>
+          </form>
+          <div id="city-chips" class="chips" role="group" aria-label="Filter by city" hidden></div>
+        </div>
       </div>
-      <p id="events-state" class="muted" role="status">Loading the events.</p>
-      <ul id="event-list" class="cards"></ul>
+      <div class="wrap results">
+        <div class="head-row">
+          <h2 id="results-h">Upcoming events</h2>
+          <button type="button" id="events-refresh" class="btn quiet small">Refresh</button>
+        </div>
+        <p id="events-state" class="state-line" role="status">Loading the events.</p>
+        <ul id="event-list" class="grid">
+          <li class="ecard skel" aria-hidden="true"><div class="poster-box"></div><div class="ecard-body"><span class="bar w70"></span><span class="bar w40"></span></div></li>
+          <li class="ecard skel" aria-hidden="true"><div class="poster-box"></div><div class="ecard-body"><span class="bar w70"></span><span class="bar w40"></span></div></li>
+          <li class="ecard skel" aria-hidden="true"><div class="poster-box"></div><div class="ecard-body"><span class="bar w70"></span><span class="bar w40"></span></div></li>
+        </ul>
+      </div>
     </section>
 
-    <section id="view-event" class="view" aria-labelledby="event-h" hidden>
+    <section id="view-event" class="view wrap" aria-labelledby="event-h" hidden>
       <a class="back" href="#events">All events</a>
-      <h2 id="event-h" tabindex="-1"></h2>
-      <p id="event-state" class="muted" role="status"></p>
-      <form id="choose" hidden>
-        <fieldset id="categories-box">
-          <legend>Category</legend>
-        </fieldset>
-        <label>Tickets <input id="qty" type="number" min="1" value="1" inputmode="numeric" required aria-describedby="qty-hint"></label>
-        <p id="qty-hint" class="muted"></p>
-        <p id="total-line" class="total-line"></p>
-        <label>Email, optional <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="email-hint"></label>
-        <p id="email-hint" class="muted">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
-        <p class="muted">If this event has a waiting room, you join the line first and the page shows your place.</p>
-        <div class="row">
-          <button type="submit" id="go" class="primary">Buy tickets</button>
+      <div id="event-banner" class="banner"></div>
+      <div class="event-layout">
+        <div class="event-main">
+          <h1 id="event-h" tabindex="-1"></h1>
+          <ul id="event-facts" class="facts"></ul>
+          <p id="event-state" class="state-line" role="status"></p>
+          <section class="about" aria-labelledby="about-h">
+            <h2 id="about-h">About this event</h2>
+            <p id="event-about"></p>
+          </section>
+          <form id="choose" hidden novalidate>
+            <fieldset id="categories-box" class="cats">
+              <legend>Choose a ticket category</legend>
+            </fieldset>
+            <div class="block">
+              <label for="qty">Number of tickets</label>
+              <div class="stepper">
+                <button type="button" id="qty-minus" aria-label="One ticket fewer"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 10h12"/></svg></button>
+                <input id="qty" type="number" min="1" value="1" inputmode="numeric" required aria-describedby="qty-hint">
+                <button type="button" id="qty-plus" aria-label="One ticket more"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 10h12M10 4v12"/></svg></button>
+              </div>
+              <p id="qty-hint" class="hint"></p>
+            </div>
+            <div class="block">
+              <label for="email">Email, optional</label>
+              <input id="email" type="email" autocomplete="email" maxlength="254" placeholder="email@example.com" aria-describedby="email-hint">
+              <p id="email-hint" class="hint">The email about how the order ended goes to the Mailpit inbox on this computer, <a href="http://localhost:8025" target="_blank" rel="noopener">http://localhost:8025</a>, and nowhere else. Leave it empty to get no email.</p>
+            </div>
+            <p class="hint">If this event has a waiting room, you join the line first and the page shows your place.</p>
+            <p id="choose-message" class="message" role="status"></p>
+          </form>
         </div>
-        <p id="choose-message" class="message" role="status"></p>
-      </form>
+        <aside id="summary" class="summary" aria-labelledby="summary-h" hidden>
+          <h2 id="summary-h">Your order</h2>
+          <p id="sum-event" class="sum-event"></p>
+          <p id="sum-line" class="sum-line"></p>
+          <p class="sum-total"><span>Total</span><strong id="total-line"></strong></p>
+          <button type="submit" form="choose" id="go" class="btn accent big">Buy tickets</button>
+          <p class="hint sum-hint">The tickets are held for you while you pay. Nothing is charged until you pay.</p>
+        </aside>
+      </div>
     </section>
 
-    <section id="view-checkout" class="view" aria-labelledby="checkout-h" hidden>
-      <h2 id="checkout-h" tabindex="-1">Checkout</h2>
+    <section id="view-checkout" class="view wrap" aria-labelledby="checkout-h" hidden>
+      <h1 id="checkout-h" tabindex="-1">Checkout</h1>
       <p id="checkout-what" class="muted"></p>
-
-      <div id="step-queue" hidden>
-        <h3>In the waiting room</h3>
-        <dl class="numbers">
-          <dt>Your place</dt><dd id="q-place"></dd>
-          <dt>Estimated wait</dt><dd id="q-wait"></dd>
-        </dl>
-        <p class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
-        <p id="q-limit" class="message error" role="status"></p>
-        <button type="button" id="q-stop">Stop waiting</button>
-      </div>
-
-      <div id="step-order" hidden>
-        <p id="o-status-line" tabindex="-1"><span id="o-status" class="state"></span></p>
-        <p id="o-explain"></p>
-        <p id="o-hold" class="hold-line" hidden>Hold ends in <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
-        <p id="o-details" class="muted"></p>
-        <form id="pay-form" hidden>
-          <fieldset id="cards-box">
-            <legend>Test card</legend>
-          </fieldset>
-          <div class="row">
-            <button type="submit" id="pay-go" class="primary">Pay with this card</button>
+      <ol id="steps" class="steps" aria-label="Checkout steps"></ol>
+      <div class="checkout-layout">
+        <div class="checkout-main">
+          <div id="step-queue" class="panel" hidden>
+            <h2>In the waiting room</h2>
+            <dl class="numbers">
+              <dt>Your place</dt><dd id="q-place"></dd>
+              <dt>Estimated wait</dt><dd id="q-wait"></dd>
+            </dl>
+            <p class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
+            <p id="q-limit" class="message error" role="status"></p>
+            <button type="button" id="q-stop" class="btn quiet">Stop waiting</button>
           </div>
-        </form>
-        <p id="o-limit" class="message error" role="status"></p>
-        <div class="row">
-          <button type="button" id="o-cancel" class="danger" hidden>Cancel this order</button>
-          <button type="button" id="o-again" hidden>Buy again</button>
-          <button type="button" id="o-leave" hidden>Stop following</button>
+
+          <div id="step-order" class="panel" hidden>
+            <p id="o-status-line" tabindex="-1"><span id="o-status" class="chip"></span></p>
+            <p id="o-explain"></p>
+            <p id="o-hold" class="hold-line" hidden><span>Hold ends in</span> <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
+            <p id="o-details" class="muted"></p>
+            <form id="pay-form" hidden>
+              <fieldset id="cards-box" class="methods">
+                <legend>Pay with a test card</legend>
+              </fieldset>
+              <div class="row">
+                <button type="submit" id="pay-go" class="btn accent big">Pay with this test card</button>
+              </div>
+            </form>
+            <p id="o-limit" class="message error" role="status"></p>
+            <div id="o-ticket" hidden></div>
+            <div class="row">
+              <button type="button" id="o-cancel" class="btn danger" hidden>Cancel this order</button>
+              <button type="button" id="o-again" class="btn quiet" hidden>Buy again</button>
+              <button type="button" id="o-leave" class="btn quiet" hidden>Stop following</button>
+            </div>
+          </div>
         </div>
+        <aside id="co-summary" class="summary flat" aria-labelledby="co-summary-h" hidden></aside>
       </div>
     </section>
 
-    <section id="view-orders" class="view" aria-labelledby="orders-h" hidden>
+    <section id="view-orders" class="view wrap" aria-labelledby="orders-h" hidden>
       <div class="head-row">
-        <h2 id="orders-h" tabindex="-1">My orders</h2>
-        <button type="button" id="orders-refresh">Refresh</button>
+        <h1 id="orders-h" tabindex="-1">My orders</h1>
+        <button type="button" id="orders-refresh" class="btn quiet small">Refresh</button>
       </div>
       <p class="muted">The orders made from this browser tab. A new tab is a new buyer.</p>
-      <p id="orders-state" class="muted" role="status">Loading your orders.</p>
-      <ul id="order-list" class="order-list"></ul>
+      <p id="orders-state" class="state-line" role="status">Loading your orders.</p>
+      <ul id="order-list" class="tickets"></ul>
     </section>
   </main>
 
-  <footer class="foot">
-    <p>Demo service for Rebut. It controls Docker containers on this machine, so it listens on localhost only.</p>
+  <footer class="rb-foot">
+    <p>Demo service for Rebut. It controls Docker containers on this machine, so it listens on localhost only. The artwork on the event posters is generated from each event's name.</p>
   </footer>
 </body>
 </html>
