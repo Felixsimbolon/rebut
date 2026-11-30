@@ -110,6 +110,35 @@ class RateLimitTests {
     }
 
     @Test
+    void payingAndReadingByPaymentCodeUseTheWriteAndReadBuckets() {
+        String buyer = "coder-" + UUID.randomUUID();
+        for (int i = 0; i < 3; i++) {
+            assertThat(http.post("/payments/1234567890123456/pay", "{}", "X-Buyer-Id", buyer,
+                    "Idempotency-Key", "k" + i, "Content-Type", "application/json").statusCode()).isEqualTo(200);
+        }
+
+        assertThat(http.post("/payments/1234567890123456/pay", "{}", "X-Buyer-Id", buyer,
+                "Idempotency-Key", "k3", "Content-Type", "application/json").statusCode()).isEqualTo(429);
+        assertThat(http.get("/payments/1234567890123456", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+
+        String reader = "code-reader-" + UUID.randomUUID();
+        for (int i = 0; i < 3; i++) {
+            assertThat(http.get("/payments/1234567890123456", "X-Buyer-Id", reader).statusCode()).isEqualTo(200);
+        }
+        assertThat(http.get("/payments/1234567890123456", "X-Buyer-Id", reader).statusCode()).isEqualTo(429);
+        assertThat(http.post("/payments/1234567890123456/pay", "{}", "X-Buyer-Id", reader,
+                "Idempotency-Key", "k", "Content-Type", "application/json").statusCode()).isEqualTo(200);
+    }
+
+    @Test
+    void aPaymentCodeCallWithoutABuyerIdIsRefusedBeforeReachingOrder() {
+        assertThat(http.get("/payments/1234567890123456").statusCode()).isEqualTo(400);
+        assertThat(http.post("/payments/1234567890123456/pay", "{}", "Idempotency-Key", "k",
+                "Content-Type", "application/json").statusCode()).isEqualTo(400);
+        assertThat(TestInfra.ORDER.received()).isEmpty();
+    }
+
+    @Test
     void listingOrdersAndEventsShareTheReadBucket() {
         String buyer = "lister-" + UUID.randomUUID();
         assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);

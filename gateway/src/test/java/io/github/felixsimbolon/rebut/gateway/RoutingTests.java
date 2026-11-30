@@ -86,6 +86,33 @@ class RoutingTests {
     }
 
     @Test
+    void readingAPaymentCodeReachesOrder() {
+        HttpResponse<String> response = http.get("/payments/1234567890123456", "X-Buyer-Id", "route-pat");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("GET");
+            assertThat(request.path()).isEqualTo("/payments/1234567890123456");
+        });
+    }
+
+    @Test
+    void payingByCodeReachesOrderWithTheKeyAndBodyIntact() {
+        HttpResponse<String> response = http.post("/payments/1234567890123456/pay", "{\"card\":\"tok_ok\"}",
+                "X-Buyer-Id", "route-quinn", "Idempotency-Key", "pay-key-1", "Content-Type", "application/json");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(TestInfra.ORDER.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("POST");
+            assertThat(request.path()).isEqualTo("/payments/1234567890123456/pay");
+            assertThat(request.headers()).containsEntry("Idempotency-Key", "pay-key-1");
+            assertThat(request.body()).isEqualTo("{\"card\":\"tok_ok\"}");
+        });
+    }
+
+    @Test
     void listingTheBuyersOrdersReachesOrderWithTheBuyerId() {
         HttpResponse<String> response = http.get("/orders", "X-Buyer-Id", "route-gina");
 
@@ -138,6 +165,9 @@ class RoutingTests {
                 .statusCode()).isEqualTo(404);
         assertThat(http.get("/admin/events", "X-Buyer-Id", "route-eve").statusCode()).isEqualTo(404);
         assertThat(http.get("/orders/abc/cancel", "X-Buyer-Id", "route-eve").statusCode()).isIn(404, 405);
+        assertThat(http.get("/payments/1234567890123456/pay", "X-Buyer-Id", "route-eve").statusCode()).isIn(404, 405);
+        assertThat(http.post("/payments/1234567890123456", "{}", "X-Buyer-Id", "route-eve",
+                "Content-Type", "application/json").statusCode()).isIn(404, 405);
         assertThat(http.post("/events", "{}", "X-Buyer-Id", "route-eve", "Content-Type", "application/json")
                 .statusCode()).isIn(404, 405);
 
