@@ -25,19 +25,58 @@ function uuid() {
   return hex(8) + "-" + hex(4) + "-4" + hex(3) + "-8" + hex(3) + "-" + hex(12);
 }
 
+// Every name, venue and city below is invented for the simulated view; none is a real act or a real venue.
 function seed() {
   const now = Date.now();
-  const event = (name, ago, categories, room) => ({
-    id: uuid(), name, createdAt: new Date(now - ago).toISOString(), room,
+  const at = (days, hour, minute) => {
+    const date = new Date(now);
+    date.setDate(date.getDate() + days);
+    date.setHours(hour, minute, 0, 0);
+    return date.toISOString();
+  };
+  const event = (name, ago, details, categories, room) => ({
+    id: uuid(), name, createdAt: new Date(now - ago).toISOString(), room, ...details,
     categories: categories.map(([n, total, price]) => ({ id: uuid(), name: n, total, price })),
   });
   return {
     events: [
-      event("Sample festival, with a waiting room", 3600000, [["General", 30, 60000]], { rate: 10 }),
-      event("Sample concert", 7200000, [["Floor", 40, 150000], ["Balcony", 60, 90000]], null),
+      event("Sunrise Valley Festival", 3600000,
+        { venue: "Padang Lembayung Grounds", city: "Yogyakarta", startsAt: at(21, 15, 0),
+          description: "Simulated event. A full day of invented bands on one open field, with food stalls and a quiet corner. This event has a waiting room, so buying starts in a line." },
+        [["General", 30, 60000]], { rate: 10 }),
+      event("Orchestra of the Seven Hills", 7200000,
+        { venue: "Balai Nada Concert Hall", city: "Jakarta", startsAt: at(12, 19, 30),
+          description: "Simulated event. An invented chamber orchestra plays an evening of short pieces. Doors open one hour before the music." },
+        [["Stalls", 80, 350000], ["Circle", 60, 225000], ["Gallery", 40, 120000]], null),
+      event("Late Shift Comedy Night", 10800000,
+        { venue: "Gudang Tawa Theatre", city: "Bandung", startsAt: at(6, 20, 0),
+          description: "Simulated event. Five invented comics, one stage, about two hours with a short break." },
+        [["Front row", 12, 175000], ["Standard", 50, 95000]], null),
+      event("Harbour Lights Open Air", 14400000,
+        { venue: "Dermaga Timur Field", city: "Surabaya", startsAt: at(34, 18, 0),
+          description: "Simulated event. An evening by the water with invented bands and a lantern walk at the end." },
+        [["Standing", 100, 85000], ["VIP deck", 20, 450000]], null),
+      event("Rooftop Short Films", 18000000,
+        { venue: "Atap Bintang Terrace", city: "Bandung", startsAt: at(3, 19, 15),
+          description: "Simulated event. Six invented short films under the sky. Only four beanbag seats, so it sells out fast." },
+        [["Beanbag seat", 4, 55000]], null),
     ],
     orders: [],
   };
+}
+
+const textOrNull = (value, limit) => (typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, limit) : null);
+
+function eventView(event) {
+  return {
+    id: event.id, name: event.name, createdAt: event.createdAt, venue: event.venue || null, city: event.city || null,
+    startsAt: event.startsAt || null, description: event.description || null,
+  };
+}
+
+// An ISO instant or nothing: a value that is not a date is refused like the real service refuses it.
+function validInstant(value) {
+  return value === null || value === undefined || (typeof value === "string" && !Number.isNaN(Date.parse(value)));
 }
 
 function load() {
@@ -114,7 +153,11 @@ const whole = (n) => Number.isInteger(n) && n >= 1;
 
 export function storeApi() {
   return {
-    events: () => reply(200, state.events.map((e) => ({ id: e.id, name: e.name, createdAt: e.createdAt }))),
+    events: () => reply(200, state.events.map(eventView)),
+    event(eventId) {
+      const event = findEvent(eventId);
+      return event ? reply(200, eventView(event)) : reply(404, { detail: "No such event" });
+    },
     categories(eventId) {
       const event = findEvent(eventId);
       return event ? reply(200, event.categories.map(categoryView)) : reply(404, { detail: "No such event" });
@@ -176,7 +219,11 @@ export function storeApi() {
 
 export function adminApi() {
   return {
-    events: () => reply(200, state.events.map((e) => ({ id: e.id, name: e.name, createdAt: e.createdAt }))),
+    events: () => reply(200, state.events.map(eventView)),
+    event(eventId) {
+      const event = findEvent(eventId);
+      return event ? reply(200, eventView(event)) : reply(404, { message: "No such event" });
+    },
     categories(eventId) {
       const event = findEvent(eventId);
       return event ? reply(200, event.categories.map(categoryView)) : reply(404, { message: "No such event" });
@@ -186,20 +233,31 @@ export function adminApi() {
       if (!event) return reply(404, { message: "No such event" });
       return reply(200, event.categories.map((c) => ({ id: c.id, name: c.name, total: c.total, ...counts(c) })));
     },
-    createEvent(name) {
-      if (!named(name)) return reply(400, { message: "The name cannot be empty" });
-      const event = { id: uuid(), name: name.trim(), createdAt: new Date().toISOString(), room: null, categories: [] };
+    createEvent(body) {
+      if (!named(body.name)) return reply(400, { message: "The name cannot be empty" });
+      if (!validInstant(body.startsAt)) return reply(400, { message: "The date and time are not a valid instant" });
+      const event = {
+        id: uuid(), name: body.name.trim(), createdAt: new Date().toISOString(), room: null, categories: [],
+        venue: textOrNull(body.venue, 200), city: textOrNull(body.city, 100), startsAt: body.startsAt || null,
+        description: textOrNull(body.description, 2000),
+      };
       state.events.unshift(event);
       save();
-      return reply(201, { id: event.id, name: event.name, createdAt: event.createdAt });
+      return reply(201, eventView(event));
     },
-    renameEvent(eventId, name) {
+    updateEvent(eventId, body) {
       const event = findEvent(eventId);
       if (!event) return reply(404, { message: "No such event" });
-      if (!named(name)) return reply(400, { message: "The name cannot be empty" });
-      event.name = name.trim();
+      if ("name" in body && !named(body.name)) return reply(400, { message: "The name cannot be empty" });
+      if ("startsAt" in body && !validInstant(body.startsAt)) return reply(400, { message: "The date and time are not a valid instant" });
+      // A key that is absent stays as it is; null clears it.
+      if ("name" in body) event.name = body.name.trim();
+      if ("venue" in body) event.venue = textOrNull(body.venue, 200);
+      if ("city" in body) event.city = textOrNull(body.city, 100);
+      if ("startsAt" in body) event.startsAt = body.startsAt || null;
+      if ("description" in body) event.description = textOrNull(body.description, 2000);
       save();
-      return reply(200, { id: event.id, name: event.name, createdAt: event.createdAt });
+      return reply(200, eventView(event));
     },
     deleteEvent(eventId) {
       const event = findEvent(eventId);
