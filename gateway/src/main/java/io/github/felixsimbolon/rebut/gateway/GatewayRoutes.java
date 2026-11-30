@@ -64,6 +64,7 @@ class GatewayRoutes {
     RouterFunction<ServerResponse> inventoryReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("inventory-read")
                 .GET("/events", http())
+                .GET("/events/{eventId}", http())
                 .GET("/events/**", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))

@@ -1,6 +1,9 @@
 package io.github.felixsimbolon.rebut.demo.web;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -17,9 +20,11 @@ import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import java.io.IOException;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import tools.jackson.databind.JsonNode;
 
 class AdminControllerTests {
 
@@ -49,8 +54,8 @@ class AdminControllerTests {
     void everyBodyReachesTheProxyWithItsFieldsSplitOut() throws Exception {
         when(proxy.createCategory(EVENT, "Floor", 50, 150000L)).thenReturn(new Proxied(201, "{}", null));
         when(proxy.updateCategory(CATEGORY, "VIP", null, 10)).thenReturn(new Proxied(200, "{}", null));
-        when(proxy.createEvent("Jazz")).thenReturn(new Proxied(201, "{}", null));
-        when(proxy.renameEvent(EVENT, "Blues")).thenReturn(new Proxied(200, "{}", null));
+        when(proxy.createEvent(eq("Jazz"), any())).thenReturn(new Proxied(201, "{}", null));
+        when(proxy.editEvent(eq(EVENT), any())).thenReturn(new Proxied(200, "{}", null));
 
         mvc.perform(post("/api/admin/events/" + EVENT + "/categories").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"name\":\"Floor\",\"total\":50,\"price\":150000}")).andExpect(status().isCreated());
@@ -63,8 +68,36 @@ class AdminControllerTests {
     }
 
     @Test
+    void theDetailsOfAnEventReachTheProxyAsTheRawBodySoNullStaysDifferentFromMissing() throws Exception {
+        ArgumentCaptor<JsonNode> created = ArgumentCaptor.forClass(JsonNode.class);
+        ArgumentCaptor<JsonNode> edited = ArgumentCaptor.forClass(JsonNode.class);
+        when(proxy.createEvent(eq("Jazz"), created.capture())).thenReturn(new Proxied(201, "{}", null));
+        when(proxy.editEvent(eq(EVENT), edited.capture())).thenReturn(new Proxied(200, "{}", null));
+
+        mvc.perform(post("/api/admin/events").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"name\":\"Jazz\",\"venue\":\"Hall\",\"startsAt\":\"2027-03-01T19:00:00Z\"}"))
+                .andExpect(status().isCreated());
+        mvc.perform(patch("/api/admin/events/" + EVENT).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"city\":null,\"description\":\"Loud\"}")).andExpect(status().isOk());
+
+        assertThat(created.getValue().path("venue").asString()).isEqualTo("Hall");
+        assertThat(created.getValue().path("startsAt").asString()).isEqualTo("2027-03-01T19:00:00Z");
+        assertThat(edited.getValue().has("city")).isTrue();
+        assertThat(edited.getValue().get("city").isNull()).isTrue();
+        assertThat(edited.getValue().has("venue")).isFalse();
+    }
+
+    @Test
+    void aNewEventWithoutANameIs400() throws Exception {
+        when(proxy.createEvent(isNull(), any())).thenThrow(new IllegalArgumentException("The name cannot be empty"));
+
+        mvc.perform(post("/api/admin/events").contentType(MediaType.APPLICATION_JSON).content("{\"venue\":\"Hall\"}"))
+                .andExpect(status().isBadRequest());
+    }
+
+    @Test
     void refusedInputIs400AndAnUnreachableServiceIs502() throws Exception {
-        when(proxy.createEvent(any())).thenThrow(new IllegalArgumentException("The name cannot be empty"));
+        when(proxy.createEvent(any(), any())).thenThrow(new IllegalArgumentException("The name cannot be empty"));
         when(proxy.summary(EVENT)).thenThrow(new IOException("connection refused"));
 
         mvc.perform(post("/api/admin/events").contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"\"}"))

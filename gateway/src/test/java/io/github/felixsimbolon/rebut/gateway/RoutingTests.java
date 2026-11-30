@@ -122,6 +122,19 @@ class RoutingTests {
     }
 
     @Test
+    void readingOneEventReachesInventory() {
+        HttpResponse<String> response = http.get("/events/e1", "X-Buyer-Id", "route-jo");
+
+        assertThat(response.statusCode()).isEqualTo(200);
+        assertThat(response.body()).contains("inventory");
+        assertThat(TestInfra.ORDER.received()).isEmpty();
+        assertThat(TestInfra.INVENTORY.received()).singleElement().satisfies(request -> {
+            assertThat(request.method()).isEqualTo("GET");
+            assertThat(request.path()).isEqualTo("/events/e1");
+        });
+    }
+
+    @Test
     void eventsReachInventory() {
         HttpResponse<String> response = http.get("/events/e1/categories", "X-Buyer-Id", "route-dave");
 

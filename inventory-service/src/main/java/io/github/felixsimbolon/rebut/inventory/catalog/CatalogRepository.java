@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -15,11 +16,25 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Repository
 public class CatalogRepository {
 
-    public record Event(UUID id, String name) {
+    /** An event as the storefront shows it; the details are null for events that never got any. */
+    public record EventListing(UUID id, String name, Instant createdAt, String venue, String city, Instant startsAt,
+            String description) {
     }
 
-    /** An event as the storefront lists it; Event stays as it was so the create response does not change. */
-    public record EventListing(UUID id, String name, Instant createdAt) {
+    /** What the admin sends when creating an event; a null field is stored as null. */
+    public record Details(String venue, String city, Instant startsAt, String description) {
+    }
+
+    /** One field of a patch. A Change holding null clears the column; a field that is null instead of a Change stays. */
+    public record Change<T>(T value) {
+    }
+
+    public record EventPatch(Change<String> name, Change<String> venue, Change<String> city, Change<Instant> startsAt,
+            Change<String> description) {
+
+        public boolean isEmpty() {
+            return name == null && venue == null && city == null && startsAt == null && description == null;
+        }
     }
 
     public record Category(UUID id, String name, int total, int available, long price) {
@@ -37,6 +52,9 @@ public class CatalogRepository {
     public record Summary(UUID id, String name, int total, int available, long held, long sold) {
     }
 
+    private static final String EVENT_COLUMNS =
+            "SELECT id, name, created_at, venue, city, starts_at, description FROM event";
+
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
 
@@ -45,10 +63,22 @@ public class CatalogRepository {
         this.tx = tx;
     }
 
-    public Event createEvent(String name) {
-        return jdbc.sql("INSERT INTO event (name) VALUES (:name) RETURNING id, name")
+    public EventListing createEvent(String name) {
+        return createEvent(name, new Details(null, null, null, null));
+    }
+
+    public EventListing createEvent(String name, Details details) {
+        return jdbc.sql("""
+                        INSERT INTO event (name, venue, city, starts_at, description)
+                        VALUES (:name, :venue, :city, :startsAt, :description)
+                        RETURNING id, name, created_at, venue, city, starts_at, description
+                        """)
                 .param("name", name)
-                .query(Event.class)
+                .param("venue", details.venue(), Types.VARCHAR)
+                .param("city", details.city(), Types.VARCHAR)
+                .param("startsAt", toOffset(details.startsAt()), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("description", details.description(), Types.VARCHAR)
+                .query(CatalogRepository::mapListing)
                 .single();
     }
 
@@ -60,15 +90,41 @@ public class CatalogRepository {
     }
 
     public List<EventListing> events() {
-        return jdbc.sql("SELECT id, name, created_at FROM event ORDER BY created_at DESC, id DESC")
+        return jdbc.sql(EVENT_COLUMNS + " ORDER BY created_at DESC, id DESC")
                 .query(CatalogRepository::mapListing)
                 .list();
     }
 
-    public Optional<EventListing> renameEvent(UUID eventId, String name) {
-        return jdbc.sql("UPDATE event SET name = :name WHERE id = :id RETURNING id, name, created_at")
-                .param("name", name)
+    public Optional<EventListing> event(UUID eventId) {
+        return jdbc.sql(EVENT_COLUMNS + " WHERE id = :id")
                 .param("id", eventId)
+                .query(CatalogRepository::mapListing)
+                .optional();
+    }
+
+    /** One statement, so a patch is all or nothing. Empty when the event does not exist. */
+    public Optional<EventListing> updateEvent(UUID eventId, EventPatch patch) {
+        return jdbc.sql("""
+                        UPDATE event SET
+                            name = CASE WHEN :setName THEN CAST(:name AS text) ELSE name END,
+                            venue = CASE WHEN :setVenue THEN CAST(:venue AS text) ELSE venue END,
+                            city = CASE WHEN :setCity THEN CAST(:city AS text) ELSE city END,
+                            starts_at = CASE WHEN :setStartsAt THEN CAST(:startsAt AS timestamptz) ELSE starts_at END,
+                            description = CASE WHEN :setDescription THEN CAST(:description AS text) ELSE description END
+                        WHERE id = :id
+                        RETURNING id, name, created_at, venue, city, starts_at, description
+                        """)
+                .param("id", eventId)
+                .param("setName", patch.name() != null)
+                .param("name", valueOf(patch.name()), Types.VARCHAR)
+                .param("setVenue", patch.venue() != null)
+                .param("venue", valueOf(patch.venue()), Types.VARCHAR)
+                .param("setCity", patch.city() != null)
+                .param("city", valueOf(patch.city()), Types.VARCHAR)
+                .param("setStartsAt", patch.startsAt() != null)
+                .param("startsAt", toOffset(valueOf(patch.startsAt())), Types.TIMESTAMP_WITH_TIMEZONE)
+                .param("setDescription", patch.description() != null)
+                .param("description", valueOf(patch.description()), Types.VARCHAR)
                 .query(CatalogRepository::mapListing)
                 .optional();
     }
@@ -184,8 +240,19 @@ public class CatalogRepository {
     }
 
     private static EventListing mapListing(ResultSet rs, int row) throws SQLException {
+        OffsetDateTime startsAt = rs.getObject("starts_at", OffsetDateTime.class);
         return new EventListing(rs.getObject("id", UUID.class), rs.getString("name"),
-                rs.getObject("created_at", OffsetDateTime.class).toInstant());
+                rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("venue"),
+                rs.getString("city"), startsAt == null ? null : startsAt.toInstant(), rs.getString("description"));
+    }
+
+    private static <T> T valueOf(Change<T> change) {
+        return change == null ? null : change.value();
+    }
+
+    /** The driver binds timestamptz from an offset date time, not from an Instant. */
+    private static OffsetDateTime toOffset(Instant instant) {
+        return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
     }
 
     private static EditedCategory mapEdited(ResultSet rs, int row) throws SQLException {

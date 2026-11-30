@@ -50,7 +50,7 @@ class AdminProxyTests {
     void creatingAnEventPostsTheTrimmedNameToInventoryAndPassesTheAnswerOn() throws Exception {
         when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{\"id\":\"" + EVENT + "\",\"name\":\"Jazz night\"}"));
 
-        Proxied created = proxy.createEvent("  Jazz night ");
+        Proxied created = proxy.createEvent("  Jazz night ", null);
 
         assertThat(created.status()).isEqualTo(201);
         assertThat(created.body()).contains("Jazz night");
@@ -61,9 +61,15 @@ class AdminProxyTests {
 
     @Test
     void anEmptyNameIsRefusedBeforeInventoryIsAsked() {
-        assertThatThrownBy(() -> proxy.createEvent("  ")).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> proxy.createEvent(null)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> proxy.renameEvent(EVENT, "")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.createEvent("  ", null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.createEvent(null, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.editEvent(EVENT, json.readTree("{\"name\":\"\"}")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.editEvent(EVENT, json.readTree("{\"name\":null}")))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.editEvent(EVENT, json.readTree("{}"))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.editEvent(EVENT, json.readTree("{\"other\":1}")))
+                .isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(http);
     }
 
@@ -71,11 +77,58 @@ class AdminProxyTests {
     void renamingAnEventPatchesIt() throws Exception {
         when(http.patch(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{}"));
 
-        assertThat(proxy.renameEvent(EVENT, "Renamed").status()).isEqualTo(200);
+        assertThat(proxy.editEvent(EVENT, json.readTree("{\"name\":\"Renamed\"}")).status()).isEqualTo(200);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(http).patch(eq(INVENTORY + "/admin/events/" + EVENT), body.capture(), eq(Map.of()));
         assertThat(sent(body).path("name").asString()).isEqualTo("Renamed");
+        assertThat(sent(body).size()).isEqualTo(1);
+    }
+
+    @Test
+    void theDetailsOfANewEventGoToInventoryAndNullOnesAreLeftOut() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{}"));
+
+        proxy.createEvent("Jazz night", json.readTree("""
+                {"name":"ignored","venue":"Gedung Kesenian","city":null,"startsAt":"2027-03-01T19:00:00Z",
+                 "description":"An evening of jazz.","unknown":1}"""));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(INVENTORY + "/admin/events"), body.capture(), eq(Map.of()));
+        JsonNode sent = sent(body);
+        assertThat(sent.path("name").asString()).isEqualTo("Jazz night");
+        assertThat(sent.path("venue").asString()).isEqualTo("Gedung Kesenian");
+        assertThat(sent.path("startsAt").asString()).isEqualTo("2027-03-01T19:00:00Z");
+        assertThat(sent.path("description").asString()).isEqualTo("An evening of jazz.");
+        assertThat(sent.has("city")).isFalse();
+        assertThat(sent.has("unknown")).isFalse();
+    }
+
+    @Test
+    void anEditSendsOnlyWhatThePageSentAndKeepsAnExplicitNullToClearAField() throws Exception {
+        when(http.patch(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{}"));
+
+        proxy.editEvent(EVENT, json.readTree("{\"city\":\"Bandung\",\"venue\":null,\"unknown\":1}"));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).patch(eq(INVENTORY + "/admin/events/" + EVENT), body.capture(), eq(Map.of()));
+        JsonNode sent = sent(body);
+        assertThat(sent.path("city").asString()).isEqualTo("Bandung");
+        assertThat(sent.has("venue")).isTrue();
+        assertThat(sent.get("venue").isNull()).isTrue();
+        assertThat(sent.has("name")).isFalse();
+        assertThat(sent.has("description")).isFalse();
+        assertThat(sent.has("unknown")).isFalse();
+    }
+
+    @Test
+    void inventorysRefusalOfALongDetailArrivesWithItsStatus() throws Exception {
+        when(http.patch(anyString(), anyString(), anyMap())).thenReturn(reply(400, "{\"detail\":\"too long\"}"));
+
+        Proxied refused = proxy.editEvent(EVENT, json.readTree("{\"description\":\"x\"}"));
+
+        assertThat(refused.status()).isEqualTo(400);
+        assertThat(refused.body()).contains("too long");
     }
 
     @Test

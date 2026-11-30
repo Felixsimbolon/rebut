@@ -346,6 +346,24 @@ class BuyerProxyTests {
     }
 
     @Test
+    void oneEventIsReadThroughTheGatewayAsTheVisitor() throws Exception {
+        when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"venue\":\"Hall\"}"));
+
+        Proxied event = proxy.event(VISITOR, OTHER_EVENT);
+
+        assertThat(event.status()).isEqualTo(200);
+        assertThat(event.body()).contains("Hall");
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT, Map.of("X-Buyer-Id", BUYER));
+    }
+
+    @Test
+    void anUnknownEventKeepsTheGatewaysNotFound() throws Exception {
+        when(http.get(anyString(), anyMap())).thenReturn(reply(404, "{\"status\":404}"));
+
+        assertThat(proxy.event(VISITOR, OTHER_EVENT).status()).isEqualTo(404);
+    }
+
+    @Test
     void theQueueOfAnyEventCanBeJoinedAndPolledWithoutARush() throws Exception {
         when(driver.current()).thenReturn(null);
         when(http.post(anyString(), isNull(), anyMap())).thenReturn(reply(200, "{\"status\":\"CLOSED\"}"));
