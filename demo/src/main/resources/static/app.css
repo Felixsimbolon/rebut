@@ -47,9 +47,9 @@
 
   /* Steps of the buyer funnel, from not yet arrived to done. */
   --step-1: #c9d3cd;
-  --step-2: #8fb9a6;
-  --step-3: #4f9b7f;
-  --step-4: #2a8a68;
+  --step-2: #a5c8b8;
+  --step-3: #74ae95;
+  --step-4: #479177;
 
   /* The 3D stadium reads these. Seats differ in brightness as well as hue: pale, middle, dark in light mode and the reverse order in dark mode. */
   --seat-available: #e4e2dc;
@@ -73,9 +73,9 @@
     --danger: #ea665d;
     --flash: #3d2c0a;
     --step-1: #3a4a42;
-    --step-2: #3f7a63;
-    --step-3: #34946f;
-    --step-4: #36ac83;
+    --step-2: #3a6a58;
+    --step-3: #3a8368;
+    --step-4: #3a9b79;
     --seat-available: #4b4f56;
     --seat-held: #c98c27;
     --seat-sold: #36ac83;
