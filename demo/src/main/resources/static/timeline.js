@@ -6,10 +6,19 @@ const NS = "http://www.w3.org/2000/svg";
 const PAD_L = 46;
 const PAD_R = 12;
 const A_TOP = 24;
-const A_H = 150;
-const B_TOP = 222;
-const B_H = 72;
-const HEIGHT = 342;
+// Labels and gaps outside the two plots: the top label, the bottom panel's label, the time axis and its title. A short
+// chart (a laptop window) drops the time axis title, which the tooltip and the summary also say.
+const CHROME = 120;
+const SHORT = 240;
+
+/** The two panels share whatever height the chart box has (app.css sets it), about two thirds to the tickets. */
+function layout(height) {
+  const short = height < SHORT;
+  const plots = height - CHROME + (short ? 24 : 0);
+  const bH = Math.round(plots * 0.32);
+  const aH = plots - bH;
+  return { HEIGHT: height, A_H: aH, B_TOP: A_TOP + aH + 48, B_H: bH, short };
+}
 
 function svg(tag, attrs, parent) {
   const node = document.createElementNS(NS, tag);
@@ -69,7 +78,7 @@ export function mount(host) {
   const wrap = html("div", "chart-wrap");
   wrap.tabIndex = 0;
   wrap.setAttribute("role", "img");
-  const canvas = svg("svg", { class: "chart-svg", height: HEIGHT, focusable: "false", "aria-hidden": "true" });
+  const canvas = svg("svg", { class: "chart-svg", focusable: "false", "aria-hidden": "true" });
   const tip = html("div", "chart-tip");
   tip.hidden = true;
   tip.setAttribute("aria-hidden", "true");
@@ -88,6 +97,7 @@ export function mount(host) {
   // The reader's position as a time in seconds; null when nobody points or focuses the chart.
   let cursor = null;
   let width = 0;
+  let height = 0;
   let geometry = null;
 
   function nearest(t) {
@@ -99,7 +109,10 @@ export function mount(host) {
 
   function draw() {
     width = Math.max(280, wrap.clientWidth);
+    height = Math.max(150, wrap.clientHeight);
+    const { HEIGHT, A_H, B_TOP, B_H, short } = layout(height);
     canvas.setAttribute("width", width);
+    canvas.setAttribute("height", HEIGHT);
     canvas.setAttribute("viewBox", "0 0 " + width + " " + HEIGHT);
     canvas.replaceChildren();
     const list = model.samples;
@@ -123,11 +136,12 @@ export function mount(host) {
 
     const grid = svg("g", { class: "chart-grid" }, canvas);
     const labels = svg("g", { class: "chart-axis" }, canvas);
-    for (const v of ticksFor(total, 3)) {
+    // Labels need about 16 px each, so a low plot gets only its bottom and top lines.
+    for (const v of ticksFor(total, A_H < 90 ? 1 : 3)) {
       svg("line", { x1: PAD_L, x2: width - PAD_R, y1: yA(v), y2: yA(v) }, grid);
       svg("text", { x: PAD_L - 8, y: yA(v) + 4, "text-anchor": "end" }, labels).textContent = whole(v);
     }
-    for (const v of ticksFor(topB, 2)) {
+    for (const v of ticksFor(topB, B_H < 48 ? 1 : 2)) {
       svg("line", { x1: PAD_L, x2: width - PAD_R, y1: yB(v), y2: yB(v) }, grid);
       svg("text", { x: PAD_L - 8, y: yB(v) + 4, "text-anchor": "end" }, labels).textContent = whole(v);
     }
@@ -138,7 +152,7 @@ export function mount(host) {
     }
     svg("text", { x: PAD_L, y: 14, class: "chart-label" }, labels).textContent = "Tickets, out of " + whole(model.total);
     svg("text", { x: PAD_L, y: B_TOP - 10, class: "chart-label" }, labels).textContent = "Accepted orders per second";
-    svg("text", { x: PAD_L + plotW / 2, y: HEIGHT - 6, "text-anchor": "middle", class: "chart-label" }, labels).textContent = "Seconds into the rush";
+    if (!short) svg("text", { x: PAD_L + plotW / 2, y: HEIGHT - 6, "text-anchor": "middle", class: "chart-label" }, labels).textContent = "Seconds into the rush";
 
     // Held sits on top of sold. The 2 px surface-coloured line between them is the gap that keeps the two fills apart.
     const first = list[0];
@@ -243,7 +257,8 @@ export function mount(host) {
   });
 
   new ResizeObserver(() => {
-    if (Math.abs(wrap.clientWidth - width) > 1 && wrap.clientWidth > 0) draw();
+    const moved = Math.abs(wrap.clientWidth - width) > 1 || Math.abs(wrap.clientHeight - height) > 1;
+    if (moved && wrap.clientWidth > 0) draw();
   }).observe(wrap);
 
   function fillTable() {

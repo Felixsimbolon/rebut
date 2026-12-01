@@ -4,12 +4,19 @@ const $ = (id) => document.getElementById(id);
 
 const PHASES = [
   ["scheduled", "Not arrived yet"],
-  ["queued", "In the waiting room"],
+  ["queued", "In waiting room"],
   ["ordering", "Ordering"],
   ["paying", "Paying"],
-  ["done", "Done"],
-  ["left", "Gave up or stopped"],
+  ["done", "Got tickets"],
+  ["left", "Left, no tickets"],
 ];
+// Plain words for the order statuses, short enough for a narrow column; the status itself is in the row's tooltip for
+// anyone matching it to the API.
+const ORDER_LABELS = {
+  PENDING: "Waiting for answer", HELD: "Held, not paid", PAYING: "Paying", PAYMENT_CHECKING: "Checking payment",
+  CONFIRMING: "Confirming", CONFIRMED: "Paid, confirmed", PAYMENT_FAILED: "Payment failed", REFUND_PENDING: "Refunding",
+  REFUNDED: "Refunded", EXPIRED: "Hold expired", SOLD_OUT: "Sold out", FAILED: "Failed",
+};
 const KINDS = { rush: "Rush", room: "Room", service: "Service", "sold-out": "Sold out", promise: "Promise", error: "Error" };
 const ORDER_STATUS_ORDER = ["PENDING", "HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING", "CONFIRMED", "PAYMENT_FAILED",
   "REFUND_PENDING", "REFUNDED", "EXPIRED", "SOLD_OUT", "FAILED"];
@@ -362,7 +369,7 @@ function announceEnd(s) {
 
 const standNodes = new Map();
 // A stand shows at most about this many tiles; a bigger one draws one tile for several tickets.
-const TILE_CAP = 300;
+const TILE_CAP = 120;
 
 function tileUnit(stands) {
   let biggest = 0;
@@ -437,7 +444,7 @@ function renderStands(s) {
   const scale = $("tile-scale");
   scale.hidden = unit === 1;
   if (unit > 1) {
-    scale.textContent = "One tile stands for " + unit + " tickets, in every stand. A tile shows the state of at least half of its tickets. The bar above each stand counts every ticket.";
+    scale.textContent = "One tile is " + unit + " tickets and shows what most of them are. The bar counts every ticket.";
   }
   for (const stand of stands) {
     const node = standNodes.get(stand.id);
@@ -494,6 +501,7 @@ function keyedRows(body, items, emptyText, of) {
       const label = document.createElement("td");
       if (item.cls) text(label, "span", "", "swatch " + item.cls);
       label.appendChild(document.createTextNode(item.label));
+      label.title = item.title ? item.label + " (" + item.title + ")" : item.label;
       const value = document.createElement("td");
       value.className = "n";
       text(value, "span", "", "num");
@@ -509,7 +517,9 @@ function keyedRows(body, items, emptyText, of) {
   body.dataset.keys = "1";
 }
 
-const PHASE_CLASS = { scheduled: "s-1", queued: "s-2", ordering: "s-3", paying: "s-4", done: "s-sold", left: "s-danger" };
+// Leaving without tickets is grey, not red: in a rush with more buyers than tickets most buyers leave because the tickets ran
+// out, which is the system working. Red is kept for failures, and Orders by status says which it was.
+const PHASE_CLASS = { scheduled: "s-1", queued: "s-2", ordering: "s-3", paying: "s-4", done: "s-sold", left: "s-gray" };
 const ORDER_CLASS = { CONFIRMED: "s-sold", PENDING: "s-held", HELD: "s-held", PAYING: "s-held", PAYMENT_CHECKING: "s-held",
   CONFIRMING: "s-held", PAYMENT_FAILED: "s-danger", FAILED: "s-danger" };
 
@@ -522,18 +532,21 @@ function renderBuyers(s) {
   const by = s.orders.byStatus;
   const known = ORDER_STATUS_ORDER.filter((k) => k in by);
   const others = Object.keys(by).filter((k) => !ORDER_STATUS_ORDER.includes(k));
-  const orderItems = known.concat(others).map((k) => ({ key: k, label: k, value: by[k], cls: ORDER_CLASS[k] || "s-gray" }));
+  const orderItems = known.concat(others).map((k) => ({ key: k, label: ORDER_LABELS[k] || k, title: k, value: by[k], cls: ORDER_CLASS[k] || "s-gray" }));
   const orderTotal = orderItems.reduce((n, item) => n + item.value, 0);
   renderBar($("order-bar"), orderItems.map((item) => ({ cls: item.cls, n: item.value })));
-  if (s.orders.soldOutInQueue > 0) orderItems.push({ key: "sold-out-queue", label: "Told sold out in the queue", value: s.orders.soldOutInQueue });
   keyedRows($("order-rows"), orderItems, "No orders yet.", orderTotal);
   const visitor = s.orders.visitor;
   const apart = visitor && visitor.tracked > 0
     ? " Orders from Buy it yourself are counted apart: " + visitor.tracked + (visitor.tracked === 1 ? " order, " : " orders, ")
       + visitor.confirmedTickets + (visitor.confirmedTickets === 1 ? " ticket" : " tickets") + " confirmed to you."
     : "";
-  $("orders-note").textContent = s.rush.state === "idle" ? "" : s.orders.confirmedTickets + " of " + s.rush.tickets
-    + " tickets confirmed to the simulated buyers and bots." + apart;
+  // These buyers never placed an order, so they are not a row of the order table, whose shares are of orders.
+  const queue = s.orders.soldOutInQueue > 0
+    ? " Another " + fmt(s.orders.soldOutInQueue) + " buyers were told sold out while still in the waiting room, so they never placed an order."
+    : "";
+  $("orders-note").textContent = s.rush.state === "idle" ? "" : fmt(s.orders.confirmedTickets) + " of " + fmt(s.rush.tickets)
+    + " tickets confirmed to the simulated buyers and bots." + queue + apart;
 }
 
 // Built once and updated in place, so an open "Rule checked" stays open.
@@ -594,7 +607,8 @@ function renderRoom(s) {
   data.forEach(([, value], i) => setNum(numbers.children[i * 2 + 1].firstChild, String(value)));
 }
 
-const GATEWAY_COLUMNS = [["accepted", "s-sold"], ["limited", "s-held"], ["forbidden", "s-danger"], ["noAnswer", "s-none"]];
+// A 403 is the room turning a bot away, the outcome the room is for, so it is grey; red is for no answer, a real failure.
+const GATEWAY_COLUMNS = [["accepted", "s-sold"], ["limited", "s-held"], ["forbidden", "s-gray"], ["noAnswer", "s-danger"]];
 const gatewayNodes = new Map();
 
 function renderGateway(s) {
@@ -666,11 +680,12 @@ function renderGateway(s) {
   if (g.metrics.status === "ok") {
     const m = g.metrics.data;
     note.textContent = "Gateway's own counters " + (m.sinceRushStart ? "since the rush began" : "since the gateway started") + ": "
-      + m.rateLimited + " limited, " + m.tokenRefused + " refused for a missing or bad token, " + m.joined + " joined the room, "
-      + m.admitted + " let in.";
+      + fmt(m.rateLimited) + " limited, " + fmt(m.tokenRefused) + " refused for a missing or bad pass, " + fmt(m.joined) + " joined the room, "
+      + fmt(m.admitted) + " let in.";
   } else {
     note.textContent = "The gateway's own counters are not answering (" + g.metrics.reason + ").";
   }
+  note.title = note.textContent;
 }
 
 async function serviceAction(name, action, button) {
@@ -747,6 +762,7 @@ function renderServices(s) {
     if (service.responding === false) bits.push("not answering");
     for (const [label, value] of Object.entries(service.numbers)) bits.push(label + " " + value);
     node.info.textContent = bits.join(", ");
+    node.info.title = node.info.textContent;
     node.info.hidden = bits.length === 0;
   }
 }
