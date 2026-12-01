@@ -45,7 +45,10 @@ function seconds(ms) {
 /* Form */
 
 async function loadConfig() {
-  const config = await (await fetch("/api/config")).json();
+  fillForm(await (await fetch("/api/config")).json());
+}
+
+function fillForm(config) {
   const { defaults, limits } = config;
   $("f-buyers").value = defaults.buyers;
   $("f-tickets").value = defaults.tickets;
@@ -106,6 +109,12 @@ async function post(url, body) {
   return response.json();
 }
 
+// Start rush and Stop rush. With ?fixture there is no demo service, so fixture.js answers them instead.
+let rushApi = {
+  start: (request) => post("/api/rush", request),
+  stop: () => post("/api/rush/stop"),
+};
+
 $("rush-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!formFilled) return;
@@ -114,7 +123,7 @@ $("rush-form").addEventListener("submit", async (event) => {
   $("start").disabled = true;
   let started = false;
   try {
-    await post("/api/rush", {
+    await rushApi.start({
       buyers: Number($("f-buyers").value),
       tickets: Number($("f-tickets").value),
       bots: Number($("f-bots").value),
@@ -135,7 +144,7 @@ $("rush-form").addEventListener("submit", async (event) => {
 
 $("stop").addEventListener("click", async () => {
   try {
-    const result = await post("/api/rush/stop");
+    const result = await rushApi.stop();
     message(result.stopped ? "Rush stopped." : "No rush is running.", false);
   } catch (error) {
     message(error.message, true);
@@ -589,6 +598,8 @@ function connect() {
 if (new URLSearchParams(location.search).has("fixture")) {
   document.querySelector(".notice").textContent = "Simulated data. No backend is running behind this page, so every number and every order on it is made up by the page itself.";
   import("./fixture.js").then((fixture) => {
+    rushApi = fixture.rushApi();
+    fillForm(fixture.config);
     startBuy(fixture.buyApi(), true);
     fixture.start(render);
   });
