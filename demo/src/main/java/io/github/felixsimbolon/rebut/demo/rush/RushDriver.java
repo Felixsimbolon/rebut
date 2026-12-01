@@ -96,10 +96,9 @@ public class RushDriver {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             run.workers(pool);
             RushRequest request = run.request;
-            long perBuyer = request.rampSeconds() * 1000L / request.buyers();
             for (int i = 0; i < request.buyers(); i++) {
                 int index = i;
-                pool.submit(() -> buyers.buyer(run, index, index * perBuyer));
+                pool.submit(() -> buyers.buyer(run, index, arrivalMillis(index, request)));
             }
             for (int i = 0; i < request.bots(); i++) {
                 int index = i;
@@ -120,6 +119,11 @@ public class RushDriver {
             }
             closeRoom(run);
         }
+    }
+
+    /** Spread over the ramp from the start of the first buyer; dividing the ramp by the buyers first would round 7 s over 5000 buyers down to 1 ms each. */
+    static long arrivalMillis(int index, RushRequest request) {
+        return index * request.rampSeconds() * 1000L / request.buyers();
     }
 
     private void closeRoom(RushRun run) {

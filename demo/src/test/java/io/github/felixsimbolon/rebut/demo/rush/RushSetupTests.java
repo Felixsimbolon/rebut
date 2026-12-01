@@ -12,11 +12,11 @@ class RushSetupTests {
 
     private static final DemoProperties PROPS = new DemoProperties(null, null, null, null, Map.of(), null, null, null,
             Duration.ofMinutes(10), Duration.ofSeconds(15), Duration.ofMillis(500), Duration.ofSeconds(20),
-            new DemoProperties.Limits(500, 1000, 20, 60, 100), new DemoProperties.Defaults(200, 60, 5, true, 20, 10), 4);
+            new DemoProperties.Limits(5000, 2000, 100, 120, 500), new DemoProperties.Defaults(200, 60, 5, true, 20, 10), 4);
 
     @Test
     void everyTicketLandsInAStandAndEveryStandGetsOne() {
-        for (int tickets : new int[] {8, 9, 31, 60, 250, 999, 1000}) {
+        for (int tickets : new int[] {8, 9, 31, 60, 250, 999, 2000}) {
             var stands = Stands.split(tickets);
 
             assertThat(stands).hasSize(4);
@@ -34,15 +34,15 @@ class RushSetupTests {
 
     @Test
     void valuesOverTheLimitsAreRefusedByName() {
-        assertThatThrownBy(() -> new RushRequest(501, null, null, null, null, null).resolved(PROPS))
+        assertThatThrownBy(() -> new RushRequest(5001, null, null, null, null, null).resolved(PROPS))
                 .hasMessageContaining("buyers");
-        assertThatThrownBy(() -> new RushRequest(null, 1001, null, null, null, null).resolved(PROPS))
+        assertThatThrownBy(() -> new RushRequest(null, 2001, null, null, null, null).resolved(PROPS))
                 .hasMessageContaining("tickets");
         assertThatThrownBy(() -> new RushRequest(null, 7, null, null, null, null).resolved(PROPS))
                 .hasMessageContaining("tickets");
-        assertThatThrownBy(() -> new RushRequest(null, null, 21, null, null, null).resolved(PROPS))
+        assertThatThrownBy(() -> new RushRequest(null, null, 101, null, null, null).resolved(PROPS))
                 .hasMessageContaining("bots");
-        assertThatThrownBy(() -> new RushRequest(null, null, null, true, 101, null).resolved(PROPS))
+        assertThatThrownBy(() -> new RushRequest(null, null, null, true, 501, null).resolved(PROPS))
                 .hasMessageContaining("admitRate");
         assertThatThrownBy(() -> new RushRequest(0, null, null, null, null, null).resolved(PROPS))
                 .hasMessageContaining("buyers");
@@ -84,5 +84,14 @@ class RushSetupTests {
 
         order.update("REFUND_PENDING");
         assertThat(order.finalAtNanos()).isZero();
+    }
+
+    @Test
+    void arrivalsSpreadOverTheWholeRampEvenWithMoreBuyersThanMilliseconds() {
+        RushRequest request = new RushRequest(5000, 60, 0, false, 1, 7);
+
+        assertThat(RushDriver.arrivalMillis(0, request)).isZero();
+        assertThat(RushDriver.arrivalMillis(2500, request)).isEqualTo(3500);
+        assertThat(RushDriver.arrivalMillis(4999, request)).isEqualTo(6998);
     }
 }
