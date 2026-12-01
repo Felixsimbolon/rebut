@@ -14,7 +14,7 @@ class StaticPagesTests {
     private static final List<String> PAGES = List.of("index.html", "admin.html", "rush.html");
     private static final List<String> OWN_FILES = List.of("index.html", "admin.html", "rush.html", "login.html", "signup.html", "pay.html",
             "store.js", "admin.js", "common.js", "nav.js", "fixture-store.js", "app.css", "app.js", "buy.js", "fixture.js", "site.css",
-            "store.css", "poster.js", "account.js", "auth.js", "pay.js", "cards.js");
+            "store.css", "poster.js", "account.js", "auth.js", "pay.js", "cards.js", "timeline.js");
 
     private static String read(String name) throws IOException {
         try (InputStream in = StaticPagesTests.class.getResourceAsStream("/static/" + name)) {

@@ -5,6 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rebut load test</title>
   <link rel="icon" href="data:,">
+  <link rel="preload" href="vendor/fonts/bricolage-grotesque/bricolage-grotesque-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="vendor/fonts/instrument-sans/instrument-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="site.css">
   <script type="importmap">
@@ -33,18 +35,84 @@
     </div>
   </header>
 
-  <header class="top">
-    <div>
-      <h1>Rebut: a ticket rush, live</h1>
-      <p class="lede">Buyers rush a small event through the real gateway. Watch tickets go from available to held to sold, and kill a service mid-rush.</p>
+  <section class="band controls" aria-labelledby="controls-h">
+    <div class="band-in">
+      <div class="band-top">
+        <div>
+          <h1>Rebut: a ticket rush, live</h1>
+          <p class="lede">Buyers rush a small event through the real gateway. Watch tickets go from available to held to sold, and kill a service mid-rush.</p>
+        </div>
+        <p class="notice">This page is a demo. Its numbers are not measurements. Measured results are in the README.</p>
+      </div>
+
+      <form id="rush-form" class="rush-form">
+        <h2 id="controls-h" tabindex="-1">Start a rush</h2>
+        <div class="fields">
+          <label><span class="lab">Buyers <span class="range" id="r-buyers"></span></span><input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
+          <label><span class="lab">Tickets <span class="range" id="r-tickets"></span></span><input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
+          <label><span class="lab">Bots <span class="range" id="r-bots"></span></span><input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
+          <label><span class="lab">Admit rate per second <span class="range" id="r-admit"></span></span><input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
+        </div>
+        <div class="form-row">
+          <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
+          <div class="row">
+            <button type="submit" id="start" class="primary">Start rush</button>
+            <button type="button" id="stop">Stop rush</button>
+          </div>
+        </div>
+        <p id="form-message" class="message" role="status"></p>
+        <p class="size-note">Sizes above the defaults may make a laptop stack swap. Measured sizes are in the README.</p>
+      </form>
+      <p id="run-line" class="run-line">No rush yet.</p>
+      <p id="rush-live" class="sr-only" role="status"></p>
+
+      <ul class="headline" aria-label="The rush right now">
+        <li class="stat">
+          <span class="stat-label">Time elapsed</span>
+          <span class="stat-value num" id="h-elapsed">0:00</span>
+          <span class="stat-sub" id="h-state">No rush yet</span>
+        </li>
+        <li class="stat stat-sold">
+          <span class="stat-label">Tickets sold</span>
+          <span class="stat-value"><span class="num" id="h-sold">0</span></span>
+          <span class="stat-sub" id="h-share">of 0, 0%</span>
+          <span class="meter" role="presentation"><span class="meter-fill" id="h-bar"></span></span>
+        </li>
+        <li class="stat">
+          <span class="stat-label">Held right now</span>
+          <span class="stat-value num" id="h-held">0</span>
+          <span class="stat-sub">waiting for payment</span>
+        </li>
+        <li class="stat">
+          <span class="stat-label">Accepted orders per second</span>
+          <span class="stat-value num" id="h-rate">none</span>
+          <span class="stat-sub" id="h-rate-sub">over the last 4 s</span>
+        </li>
+        <li class="stat">
+          <span class="stat-label">Time to sell out</span>
+          <span class="stat-value num" id="h-sellout">none</span>
+          <span class="stat-sub" id="h-sellout-sub">No rush yet</span>
+        </li>
+      </ul>
     </div>
-    <p class="notice">This page is a demo. Its numbers are not measurements. Measured results are in the README.</p>
-  </header>
+  </section>
 
   <div id="connection" class="banner" role="status" hidden>Stream lost. Trying again.</div>
 
   <main class="layout">
     <div class="col">
+    <section class="panel timeline" aria-labelledby="timeline-h">
+      <h2 id="timeline-h">How fast did the tickets go?</h2>
+      <ul class="legend" aria-label="Chart key">
+        <li><span class="tile sold"></span> Sold</li>
+        <li><span class="tile held"></span> Held, waiting for payment</li>
+        <li><span class="line-key"></span> Accepted orders per second</li>
+        <li class="muted">The blank space above the areas is still available.</li>
+      </ul>
+      <p id="timeline-state" class="muted">No rush yet. Start one to see how tickets sell over time.</p>
+      <div id="timeline-chart"></div>
+    </section>
+
     <section class="panel tickets" aria-labelledby="tickets-h">
       <h2 id="tickets-h">Tickets</h2>
       <div class="tabs" role="tablist" aria-label="Ticket views">
@@ -59,6 +127,7 @@
           <li class="yours-key" hidden><span class="tile yours-held"></span> Yours, held</li>
           <li class="yours-key" hidden><span class="tile yours-sold"></span> Yours, sold</li>
         </ul>
+        <p id="tile-scale" class="muted" hidden></p>
         <p class="muted yours-key" hidden>Inventory does not pick seats. Your tickets are shown as the last of the held or sold tiles of the stand, in a round tile.</p>
         <p id="tiles-state" class="muted">No rush yet. Start one to see its tickets.</p>
         <div id="stands"></div>
@@ -94,10 +163,12 @@
       <div class="two">
         <div>
           <h3>Buyers by step</h3>
+          <div class="seg" id="phase-bar" role="presentation"></div>
           <table><tbody id="phase-rows"></tbody></table>
         </div>
         <div>
           <h3>Orders by status</h3>
+          <div class="seg" id="order-bar" role="presentation"></div>
           <table><tbody id="order-rows"></tbody></table>
         </div>
       </div>
@@ -107,34 +178,18 @@
     <section class="panel gateway" aria-labelledby="gateway-h">
       <h2 id="gateway-h">Gateway</h2>
       <p class="muted">Answers to POST /orders, counted by this page. Bots and your own orders from Buy it yourself are counted apart.</p>
-      <table>
-        <thead><tr><th scope="col">Sender</th><th scope="col" class="n">Accepted</th><th scope="col" class="n">429 limited</th><th scope="col" class="n">403 refused</th><th scope="col" class="n">No answer or 5xx</th></tr></thead>
+      <ul id="gateway-bars" class="gw-bars" hidden></ul>
+      <div class="table-scroll">
+      <table id="gateway-table">
+        <thead><tr><th scope="col">Sender</th><th scope="col" class="n"><span class="swatch s-sold"></span>Accepted</th><th scope="col" class="n"><span class="swatch s-held"></span>429 limited</th><th scope="col" class="n"><span class="swatch s-danger"></span>403 refused</th><th scope="col" class="n"><span class="swatch s-none"></span>No answer or 5xx</th><th scope="col" class="n lat" hidden>Median</th><th scope="col" class="n lat" hidden>95th</th><th scope="col" class="n lat" hidden>Slowest</th></tr></thead>
         <tbody id="gateway-rows"></tbody>
       </table>
+      </div>
+      <p id="gateway-lat-note" class="muted" hidden>Median, 95th percentile and slowest are the time from sending POST /orders to the answer, in milliseconds, for answered requests.</p>
       <p id="gateway-metrics" class="muted"></p>
     </section>
     </div>
     <div class="col">
-    <section class="panel controls" aria-labelledby="controls-h">
-      <h2 id="controls-h" tabindex="-1">Rush</h2>
-      <form id="rush-form">
-        <div class="fields">
-          <label>Buyers <input id="f-buyers" type="number" min="1" inputmode="numeric" required></label>
-          <label>Tickets <input id="f-tickets" type="number" min="8" inputmode="numeric" required></label>
-          <label>Bots <input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
-          <label>Admit rate per second <input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
-        </div>
-        <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
-        <div class="row">
-          <button type="submit" id="start" class="primary">Start rush</button>
-          <button type="button" id="stop">Stop rush</button>
-        </div>
-        <p id="form-message" class="message" role="status"></p>
-      </form>
-      <p id="run-line" class="muted">No rush yet.</p>
-      <p id="rush-live" class="sr-only" role="status"></p>
-    </section>
-
     <section class="panel buy" aria-labelledby="buy-h">
       <h2 id="buy-h">Buy it yourself</h2>
       <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the card is a test token for the fake bank.</p>
@@ -201,12 +256,14 @@
     <section class="panel services" aria-labelledby="services-h">
       <h2 id="services-h">Services</h2>
       <p class="muted">Kill sends SIGKILL to the container. The rush keeps going.</p>
+      <p id="service-message" class="message" role="status"></p>
       <p id="services-state" class="muted">Waiting for Docker.</p>
       <ul id="service-list" class="service-list"></ul>
     </section>
     </div>
     <section class="panel events" aria-labelledby="events-h">
       <h2 id="events-h">Recent events</h2>
+      <div id="event-filters" class="chips" role="group" aria-label="Show events of kind" hidden></div>
       <p id="events-state" class="muted">Nothing has happened yet.</p>
       <ol id="event-list" class="event-list"></ol>
     </section>
