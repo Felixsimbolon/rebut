@@ -121,7 +121,7 @@ export function poster(name) {
   const shapes = node("g", {}, svg);
   compose(shapes, rand, palette);
   // The monogram gives a poster without any shapes in its corner a reading anchor, and tells two events apart at a glance.
-  const mono = node("text", { x: 20, y: H - 18, "font-size": 64, "font-weight": 800, fill: palette[3], opacity: 0.92, "font-family": "system-ui, sans-serif", "letter-spacing": -2 }, svg);
+  const mono = node("text", { x: 20, y: H - 18, "font-size": 64, "font-weight": 800, fill: palette[3], opacity: 0.92, "font-family": "Bricolage Grotesque, system-ui, sans-serif", "letter-spacing": -2 }, svg);
   mono.textContent = initials(name || "");
   return svg;
 }

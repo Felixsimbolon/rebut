@@ -8,6 +8,7 @@ import io.github.felixsimbolon.rebut.demo.docker.Containers;
 import io.github.felixsimbolon.rebut.demo.promise.Promises;
 import io.github.felixsimbolon.rebut.demo.promise.Promises.Promise;
 import io.github.felixsimbolon.rebut.demo.rush.EventLog;
+import io.github.felixsimbolon.rebut.demo.rush.Latency;
 import io.github.felixsimbolon.rebut.demo.rush.OrderRecord;
 import io.github.felixsimbolon.rebut.demo.rush.RushDriver;
 import io.github.felixsimbolon.rebut.demo.rush.RushRun;
@@ -214,7 +215,7 @@ public class SnapshotHub {
         logPromiseChanges(promises);
 
         Snapshot snapshot = new Snapshot(now.toEpochMilli(), rushView(run), inventory, buyersView(run), ordersView(run),
-                roomView(run), gatewayView(run), servicesView(), log.recent(40), promises);
+                roomView(run), gatewayView(run), servicesView(), log.recent(40), promises, latencyView(run));
         latestJson = json.writeValueAsString(snapshot);
         return latestJson;
     }
@@ -272,6 +273,11 @@ public class SnapshotHub {
         return new Snapshot.OrdersView(run.ordersByStatus(), run.soldOutInQueue.get(), run.simulatedConfirmedTickets(),
                 run.orders.size() - visitorOrders,
                 new Snapshot.VisitorOrdersView(visitorByStatus, run.visitorConfirmedTickets(), visitorOrders));
+    }
+
+    static Snapshot.LatencyView latencyView(RushRun run) {
+        return run == null ? new Snapshot.LatencyView(new Latency().view(), new Latency().view())
+                : new Snapshot.LatencyView(run.buyerLatency.view(), run.botLatency.view());
     }
 
     private Source<Backend.RoomView> roomView(RushRun run) {

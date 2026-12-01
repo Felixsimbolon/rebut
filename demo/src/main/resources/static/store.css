@@ -9,12 +9,12 @@ body {
   margin: 0;
   background: var(--r-bg);
   color: var(--r-ink);
-  font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font: 16px/1.5 var(--r-font);
   font-variant-numeric: tabular-nums;
 }
 
 [hidden] { display: none !important; }
-h1, h2, h3, h4 { line-height: 1.2; margin: 0; letter-spacing: -0.015em; }
+h1, h2, h3, h4 { font-family: var(--r-display); line-height: 1.2; margin: 0; letter-spacing: -0.015em; }
 h1 { font-size: 1.75rem; font-weight: 800; letter-spacing: -0.03em; }
 h2 { font-size: 1.25rem; font-weight: 700; }
 h3 { font-size: 1.0625rem; font-weight: 700; }
@@ -121,7 +121,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
   position: absolute; left: 12px; top: 12px; min-width: 52px; padding: 6px 10px; border-radius: 10px; background: var(--r-surface);
   color: var(--r-ink); text-align: center; line-height: 1.1; font-weight: 800;
 }
-.date-badge .day { display: block; font-size: 1.375rem; }
+.date-badge .day { font-family: var(--r-display); display: block; font-size: 1.375rem; }
 .date-badge .mon { display: block; font-size: 0.75rem; text-transform: uppercase; font-weight: 700; color: var(--r-muted); }
 .date-badge.tba { font-size: 0.8125rem; font-weight: 700; padding: 8px 10px; max-width: 80px; }
 .tags { position: absolute; right: 12px; top: 12px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
@@ -144,7 +144,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .perf::after { right: -25px; }
 .ecard-foot { padding: 12px 16px 14px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
 .from { color: var(--r-muted); font-size: 0.875rem; }
-.price { font-weight: 800; font-size: 1.1875rem; }
+.price { font-family: var(--r-display); font-weight: 800; font-size: 1.1875rem; }
 .price.none { font-weight: 500; font-size: 0.9375rem; color: var(--r-muted); }
 .skel .bar { display: block; height: 14px; border-radius: 6px; background: var(--r-sunk); }
 .skel .w70 { width: 70%; height: 20px; }
@@ -177,7 +177,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .cat:has(input:focus-visible) { outline: 3px solid var(--r-focus); outline-offset: 2px; }
 .cat input { width: 22px; height: 22px; margin: 0; accent-color: var(--r-brand); cursor: pointer; grid-row: 1 / span 2; }
 .cat .name { font-weight: 700; font-size: 1.0625rem; }
-.cat .cost { font-weight: 800; font-size: 1.0625rem; text-align: right; grid-row: 1 / span 2; }
+.cat .cost { font-family: var(--r-display); font-weight: 800; font-size: 1.0625rem; text-align: right; grid-row: 1 / span 2; }
 .cat .left { color: var(--r-muted); font-size: 0.875rem; grid-column: 2; }
 .cat .left strong { color: var(--r-hold); }
 .cat.off { background: var(--r-sunk); color: var(--r-muted); cursor: not-allowed; }

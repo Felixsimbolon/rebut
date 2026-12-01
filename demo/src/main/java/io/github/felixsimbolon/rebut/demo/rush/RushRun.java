@@ -29,6 +29,9 @@ public final class RushRun {
     /** POST /orders answers for the buyers and for the bots, kept apart. */
     public final Tally buyerOrders = new Tally();
     public final Tally botOrders = new Tally();
+    /** How long those POST /orders answers took, for the buyers and for the bots; the visitor's are not measured. */
+    public final Latency buyerLatency = new Latency();
+    public final Latency botLatency = new Latency();
     /** POST /orders answers for the visitor's own orders, kept apart from the buyers and the bots. */
     public final Tally visitorOrders = new Tally();
     public final AtomicInteger soldOutInQueue = new AtomicInteger();

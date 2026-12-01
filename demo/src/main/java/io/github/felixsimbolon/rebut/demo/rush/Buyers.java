@@ -78,7 +78,7 @@ final class Buyers {
             String key = "key-" + run.id + "-" + index;
             long giveUp = System.nanoTime() + GIVE_UP.toNanos();
             while (orderId == null) {
-                Reply reply = placeOrder(run.buyerOrders, who, key, category, quantity, token);
+                Reply reply = placeOrder(run.buyerOrders, run.buyerLatency, who, key, category, quantity, token);
                 if (reply != null && reply.status() == 202) {
                     orderId = UUID.fromString(json.readTree(reply.body()).path("orderId").asString());
                 } else if (reply != null && reply.status() == 403 && run.request.waitingRoom()) {
@@ -135,7 +135,7 @@ final class Buyers {
         Random random = ThreadLocalRandom.current();
         try {
             while (System.nanoTime() < end) {
-                placeOrder(run.botOrders, Map.of("X-Buyer-Id", botId), UUID.randomUUID().toString(), pick(run, random), 1, "");
+                placeOrder(run.botOrders, run.botLatency, Map.of("X-Buyer-Id", botId), UUID.randomUUID().toString(), pick(run, random), 1, "");
                 pause(BOT_PAUSE);
             }
         } catch (InterruptedException e) {
@@ -182,7 +182,7 @@ final class Buyers {
         }
     }
 
-    private Reply placeOrder(Tally tally, Map<String, String> who, String key, CategoryRef category, int quantity, String token)
+    private Reply placeOrder(Tally tally, Latency latency, Map<String, String> who, String key, CategoryRef category, int quantity, String token)
             throws InterruptedException {
         Map<String, String> headers = new HashMap<>(who);
         headers.put("Idempotency-Key", key);
@@ -190,7 +190,9 @@ final class Buyers {
             headers.put("X-Admission-Token", token);
         }
         String body = json.writeValueAsString(Map.of("categoryId", category.id(), "quantity", quantity));
+        long sent = System.nanoTime();
         Reply reply = tryPost(gateway + "/orders", body, headers);
+        latency.record(System.nanoTime() - sent);
         tally.record(reply == null ? 0 : reply.status());
         return reply;
     }
