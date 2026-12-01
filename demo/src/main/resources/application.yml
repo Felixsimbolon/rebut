@@ -66,11 +66,11 @@ demo:
   # Must match order.max-tickets-per-order; the Buy it yourself panel refuses a larger quantity before asking the gateway.
   max-tickets-per-order: 4
   limits:
-    buyers: 500
-    tickets: 1000
-    bots: 20
-    ramp-seconds: 60
-    admit-rate: 100
+    buyers: 5000
+    tickets: 2000
+    bots: 100
+    ramp-seconds: 120
+    admit-rate: 500
   defaults:
     buyers: 200
     tickets: 60

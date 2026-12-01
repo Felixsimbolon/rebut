@@ -4,6 +4,7 @@ import io.github.felixsimbolon.rebut.demo.Backend.CategoryView;
 import io.github.felixsimbolon.rebut.demo.Backend.RoomView;
 import io.github.felixsimbolon.rebut.demo.promise.Promises.Promise;
 import io.github.felixsimbolon.rebut.demo.rush.EventLog;
+import io.github.felixsimbolon.rebut.demo.rush.Latency;
 import io.github.felixsimbolon.rebut.demo.rush.Tally;
 import java.util.List;
 import java.util.Map;
@@ -11,7 +12,7 @@ import java.util.Map;
 /** What the page receives about twice a second. */
 public record Snapshot(long at, RushView rush, Source<List<CategoryView>> inventory, BuyersView buyers, OrdersView orders,
         Source<RoomView> room, GatewayView gateway, Source<List<ServiceView>> services, List<EventLog.Entry> events,
-        List<Promise> promises) {
+        List<Promise> promises, LatencyView latency) {
 
     /**
      * {@code status} is ok, none (nothing to show yet) or unavailable (the source did not answer); the page shows the
@@ -52,6 +53,10 @@ public record Snapshot(long at, RushView rush, Source<List<CategoryView>> invent
     /** The page's own counts of POST /orders answers, buyers, bots and the visitor apart, and what the gateway's metrics added. */
     public record GatewayView(Tally.View buyerOrders, Tally.View botOrders, Tally.View visitorOrders,
             Source<GatewayMetrics> metrics) {
+    }
+
+    /** How long the simulated buyers' and bots' POST /orders requests took to be answered, in milliseconds. */
+    public record LatencyView(Latency.View buyers, Latency.View bots) {
     }
 
     /** Counters of the gateway since the rush began, or since it started when the rush's start was not readable. */

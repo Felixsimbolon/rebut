@@ -22,7 +22,7 @@ class DemoConfigTests {
 
     private final DemoProperties props = new DemoProperties(null, null, null, null, Map.of(), null, null, null,
             Duration.ofMinutes(10), Duration.ofSeconds(15), Duration.ofMillis(500), Duration.ofSeconds(20),
-            new DemoProperties.Limits(500, 1000, 20, 60, 100), new DemoProperties.Defaults(200, 60, 5, true, 20, 10), 4);
+            new DemoProperties.Limits(5000, 2000, 100, 120, 500), new DemoProperties.Defaults(200, 60, 5, true, 20, 10), 4);
 
     @Test
     void theFollowLimitIsTheHoldPlusMarginPlusTwoMinutes() {
