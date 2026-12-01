@@ -370,6 +370,8 @@ th, td { text-align: left; padding: 6px 8px 6px 0; border-bottom: 1px solid var(
 th { font-weight: 600; color: var(--muted); font-size: 0.8125rem; }
 tbody th { color: var(--ink); font-size: 0.9375rem; }
 td.n, th.n { text-align: right; padding-right: 8px; }
+/* "782 ms" broke over two lines in the gateway table at 1280 px; a number and its unit stay together. */
+td.n { white-space: nowrap; }
 td.n:last-child, th.n:last-child { padding-right: 0; }
 tbody tr:hover { background: var(--sunk); }
 .two { display: grid; gap: 24px; grid-template-columns: 1fr; }
