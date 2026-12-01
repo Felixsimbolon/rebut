@@ -45,8 +45,19 @@ function visitorTickets(id, now) {
   return { sold, held };
 }
 
-function stands(progress, wave, now) {
-  return SIZES.map(([id, name, total], i) => {
+/** The stands split the tickets asked for in the same shares as SIZES, the last stand taking what rounding left. */
+function sizes(tickets) {
+  const whole = SIZES.reduce((n, size) => n + size[2], 0);
+  let left = tickets;
+  return SIZES.map(([id, name, share], i) => {
+    const total = i === SIZES.length - 1 ? left : Math.round((tickets * share) / whole);
+    left -= total;
+    return [id, name, total];
+  });
+}
+
+function stands(progress, wave, now, tickets) {
+  return sizes(tickets).map(([id, name, total], i) => {
     const mine = visitorTickets(id, now);
     const sold = Math.min(total - mine.held, Math.round(total * 0.88 * progress * (1 - i * 0.04)) + mine.sold);
     const held = Math.min(total - sold, Math.round(total * 0.14 * wave) + mine.held);
@@ -54,10 +65,30 @@ function stands(progress, wave, now) {
   });
 }
 
-function snapshot(now, started) {
-  const seconds = (now - started) / 1000;
+/** What the form starts with and the largest values it may send, like /api/config. */
+export const config = {
+  defaults: { buyers: 200, tickets: 300, bots: 5, waitingRoom: !params.has("noroom"), admitRate: 20, rampSeconds: 10 },
+  limits: { buyers: 500, tickets: 1000, bots: 20, admitRate: 100 },
+  maxTicketsPerOrder: 4,
+};
+
+// The pretend rush: the form's values plus when it started and when Stop rush was pressed. null before the first start.
+let run = null;
+
+function stateOf(now) {
+  if (!run) return "idle";
+  if (run.stoppedAt !== null) return "stopped";
+  return params.has("end") && now - run.startedAt >= RUSH_SECONDS * 1000 ? "finished" : "running";
+}
+
+function snapshot(now) {
+  const state = stateOf(now);
+  if (state === "idle") return idleSnapshot(now);
+  const started = run.startedAt;
+  const endedAt = state === "stopped" ? run.stoppedAt : state === "finished" ? started + RUSH_SECONDS * 1000 : null;
+  const seconds = ((endedAt ?? now) - started) / 1000;
   const progress = Math.min(1, seconds / RUSH_SECONDS);
-  const data = stands(progress * progress * (3 - 2 * progress), progress < 1 ? Math.sin(Math.PI * progress) : 0.2, now);
+  const data = stands(progress * progress * (3 - 2 * progress), progress < 1 ? Math.sin(Math.PI * progress) : 0.2, now, run.tickets);
   const confirmed = data.reduce((n, d) => n + d.sold, 0);
   const visitorStatuses = {};
   let visitorConfirmed = 0;
@@ -66,26 +97,11 @@ function snapshot(now, started) {
     visitorStatuses[status] = (visitorStatuses[status] || 0) + 1;
     if (status === "CONFIRMED") visitorConfirmed += order.quantity;
   }
-  if (params.has("idle")) {
-    return {
-      at: now,
-      rush: { state: "idle", id: null, eventId: null, buyers: 0, tickets: 0, bots: 0, waitingRoom: false, admitRate: 0, startedAt: 0, endedAt: null },
-      inventory: { status: "none", data: null, reason: null },
-      buyers: { phases: {}, total: 0 },
-      orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: 0, tracked: 0, visitor: { byStatus: {}, confirmedTickets: 0, tracked: 0 } },
-      room: { status: "none", data: null, reason: null },
-      gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
-      services: { status: "ok", data: [], reason: null },
-      events: [],
-      promises: [],
-    };
-  }
-  const over = params.has("end") && seconds >= RUSH_SECONDS;
-  const endedAt = over ? started + RUSH_SECONDS * 1000 : null;
+  const over = endedAt !== null;
   return {
     at: now,
-    rush: { state: over ? "finished" : "running", id: "fixture", eventId: "fixture", buyers: 200, tickets: 300, bots: 5,
-      waitingRoom: !params.has("noroom"), admitRate: 20, startedAt: started, endedAt },
+    rush: { state, id: "fixture", eventId: "fixture", buyers: run.buyers, tickets: run.tickets, bots: run.bots,
+      waitingRoom: run.waitingRoom, admitRate: run.admitRate, startedAt: started, endedAt },
     inventory: { status: "ok", data, reason: null },
     buyers: { phases: {}, total: 0 },
     orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: confirmed - visitorConfirmed, tracked: 0,
@@ -94,7 +110,22 @@ function snapshot(now, started) {
     gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
     services: { status: "ok", data: [], reason: null },
     events: [],
-    promises: params.has("end") ? promises(over, over && now - endedAt >= LAST_CHECK_MS) : [],
+    promises: params.has("end") || state === "stopped" ? promises(over, over && now - endedAt >= LAST_CHECK_MS) : [],
+  };
+}
+
+function idleSnapshot(now) {
+  return {
+    at: now,
+    rush: { state: "idle", id: null, eventId: null, buyers: 0, tickets: 0, bots: 0, waitingRoom: false, admitRate: 0, startedAt: 0, endedAt: null },
+    inventory: { status: "none", data: null, reason: null },
+    buyers: { phases: {}, total: 0 },
+    orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: 0, tracked: 0, visitor: { byStatus: {}, confirmedTickets: 0, tracked: 0 } },
+    room: { status: "none", data: null, reason: null },
+    gateway: { buyerOrders: null, botOrders: null, visitorOrders: null, metrics: { status: "none", data: null, reason: null } },
+    services: { status: "ok", data: [], reason: null },
+    events: [],
+    promises: [],
   };
 }
 
@@ -107,13 +138,41 @@ function promises(over, settled) {
   ];
 }
 
-/** ?fixture starts at 0 s; ?fixture&t=10 starts the rush as if it began 10 s ago. */
+/** ?fixture starts at 0 s; ?fixture&t=10 starts the rush as if it began 10 s ago. ?fixture&idle waits for Start rush. */
 export function start(render) {
   const offset = Number(params.get("t")) || 0;
-  const started = Date.now() - offset * 1000;
-  const tick = () => render(snapshot(Date.now(), started));
+  if (!params.has("idle")) run = { ...config.defaults, startedAt: Date.now() - offset * 1000, stoppedAt: null };
+  const tick = () => render(snapshot(Date.now()));
   tick();
   setInterval(tick, 500);
+}
+
+/** Start rush and Stop rush, answered by the page itself like POST /api/rush and /api/rush/stop. */
+export function rushApi() {
+  const later = (value) => new Promise((resolve) => setTimeout(() => resolve(value), LATENCY_MS));
+  return {
+    async start(request) {
+      await later();
+      if (stateOf(Date.now()) === "running") throw new Error("A rush is already running. Stop it first.");
+      // The same bounds as RushRequest on the demo service.
+      const mins = { buyers: 1, tickets: 8, bots: 0, admitRate: 1 };
+      for (const name of Object.keys(mins)) {
+        if (name === "admitRate" && !request.waitingRoom) continue;
+        const value = request[name];
+        if (!Number.isInteger(value) || value < mins[name] || value > config.limits[name]) {
+          throw new Error(name + " must be between " + mins[name] + " and " + config.limits[name]);
+        }
+      }
+      run = { ...request, startedAt: Date.now(), stoppedAt: null };
+      return { id: "fixture", eventId: "fixture" };
+    },
+    async stop() {
+      await later();
+      if (stateOf(Date.now()) !== "running") return { stopped: false };
+      run.stoppedAt = Date.now();
+      return { stopped: true };
+    },
+  };
 }
 
 /** The Buy it yourself calls, answered by the page itself after a short pause, like the demo service would. */
