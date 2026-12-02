@@ -17,8 +17,8 @@
    one thing that floats above the page. The ticket-stub notch of the store cards appears on the headline stat blocks only.
    Layout: the page is for watching a load test, so on a desktop screen the band and every load test panel share one
    viewport (.screen is exactly the window tall) and a panel that has more than fits scrolls inside itself, never the page.
-   Buy it yourself, the promises and the event log sit under the screen, in .more, because they are not needed to read
-   the rush. Red marks failures only: a buyer who left because tickets ran out and a bot turned away by the room are grey. */
+   Buy it yourself and the event log sit under the screen, in .more, as two tabs of one panel, because they are not
+   needed to read the rush. Red marks failures only: a buyer who left because tickets ran out and a bot turned away by the room are grey. */
 :root {
   /* The tokens only recolour page content; scrollbars and radio circles follow this. */
   color-scheme: light dark;
@@ -300,10 +300,8 @@ input:disabled { cursor: not-allowed; opacity: 0.6; }
 /* Under the screen: what is not needed to read the rush. */
 .more { padding-top: 24px; }
 .more-h { font-size: 1.25rem; margin-bottom: 12px; }
-.more-grid { display: grid; gap: 12px; }
-@media (min-width: 900px) { .more-grid { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; } }
-.checks h3 { color: var(--ink); font-size: 1rem; margin: 12px 0 8px; }
-.checks .events-h { margin-top: 20px; }
+/* One reading width for both tabs, so switching does not make the panel jump in width. */
+.more-panel { max-width: 860px; }
 
 /* Timeline chart: 342 px tall when the page scrolls, the height of its cell on the one-screen layout (timeline.js reads it). */
 .chart-wrap { position: relative; border-radius: var(--radius-s); height: 342px; }
@@ -431,18 +429,11 @@ legend { font-size: 0.875rem; color: var(--muted); padding: 0 4px; }
 #buy-again, #buy-cancel, #q-stop { margin-top: 4px; }
 .mine-note { color: var(--yours-text); font-weight: 600; }
 
-/* Promises */
-.promise-list { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
-.promise { border: 1px solid var(--line); border-radius: var(--radius-s); padding: 12px; }
-.promise-head { display: flex; justify-content: space-between; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.promise-head strong { font-size: 1rem; }
+/* Order status badge */
 .state { font-size: 0.8125rem; font-weight: 700; padding: 2px 8px; border-radius: 4px; border: 2px solid var(--muted); color: var(--muted); transition: background-color 200ms, color 200ms; }
 .state.pass { background: var(--sold-text); border-color: var(--sold-text); color: var(--surface); }
 .state.fail { background: var(--danger-text); border-color: var(--danger-text); color: var(--surface); }
 .state.pending { border-style: dashed; }
-.promise-detail { margin: 6px 0 0; }
-.promise details { margin-top: 6px; font-size: 0.875rem; color: var(--muted); }
-.promise summary { cursor: pointer; }
 
 /* Tables and numbers */
 .table-scroll { overflow-x: auto; }

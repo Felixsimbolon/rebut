@@ -6,7 +6,7 @@ const HELD_LIKE = new Set(["HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING"]);
 
 const EXPLAIN = {
   PENDING: "The order was accepted and Inventory is checking whether the tickets can be held.",
-  HELD: "The tickets are held for you and nobody else can buy them until the timer ends. Pick a card and pay before then.",
+  HELD: "The tickets are held for you and nobody else can buy them until the timer ends. Pay before then.",
   PAYING: "Payment is calling the fake bank.",
   PAYMENT_CHECKING: "The bank did not answer. Payment keeps asking it what happened, so this can take a while.",
   CONFIRMING: "The bank took the money and Inventory is asked to confirm the tickets.",
@@ -19,16 +19,8 @@ const EXPLAIN = {
   FAILED: "Inventory refused the order, for example because the stand is not in this event any more. No money moved.",
 };
 
-const CARDS = [
-  { id: "ok", name: "Approved", token: "tok_ok",
-    text: "The bank approves at once. The order should end CONFIRMED." },
-  { id: "decline", name: "Declined", token: "tok_decline",
-    text: "The bank refuses. No money moves, the tickets go back on sale and the order ends PAYMENT_FAILED." },
-  { id: "slow", name: "Slow bank", token: "tok_slow",
-    text: "The bank answers after 5 seconds, longer than the 2 seconds Payment waits. Payment then asks the bank what happened, so the order can sit in PAYMENT_CHECKING before it ends." },
-  { id: "no_reply", name: "Bank never answers", token: "tok_no_reply",
-    text: "The bank takes the money and never replies. Payment finds out by asking, so the order waits in PAYMENT_CHECKING. If the hold ran out first, the money is refunded." },
-];
+// This panel is for watching your own order inside a rush, so it always pays with the card the fake bank approves.
+const CARD = "ok";
 
 const STORAGE_KEY = "rebut-demo-visitor";
 
@@ -126,7 +118,6 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
   const steps = { choose: $("buy-choose"), queue: $("buy-queue"), order: $("buy-order") };
   const headings = { choose: null, queue: $("buy-queue-h"), order: $("buy-order-h") };
   const standsBox = $("buy-stands");
-  const cardsBox = $("buy-cards");
   const qty = $("buy-qty");
   const payButton = $("pay-go");
 
@@ -286,19 +277,6 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
     refreshChoose();
   }
 
-  function buildCards() {
-    for (const card of CARDS) {
-      const label = el("label", "choice");
-      const input = el("input");
-      input.type = "radio";
-      input.name = "buy-card";
-      input.value = card.id;
-      input.checked = card.id === "ok";
-      label.append(input, el("span", "", card.name), el("span", "note", card.token), el("span", "desc", card.text));
-      cardsBox.appendChild(label);
-    }
-  }
-
   /* Showing the order */
 
   function render() {
@@ -349,7 +327,6 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
 
     $("buy-pay").hidden = !(f.step === "order" && status === "HELD" && !f.paid);
     payButton.disabled = f.paying;
-    for (const input of cardsBox.querySelectorAll("input")) input.disabled = f.paying;
 
     const done = f.step === "done";
     $("buy-again").hidden = !done;
@@ -539,8 +516,7 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
     if (f.paying || f.paid) return;
     f.paying = true;
     render();
-    const card = cardsBox.querySelector("input:checked").value;
-    const res = await calls.pay(f.orderId, card);
+    const res = await calls.pay(f.orderId, CARD);
     if (!alive(f)) return;
     if (res.status === 202) {
       f.paid = true;
@@ -603,7 +579,7 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
   });
 
   $("buy-cancel").addEventListener("click", () => {
-    reset("You stopped following that order. It is still in the system and the three promises still check it.", false);
+    reset("You stopped following that order. It is still in the system and still counts in the panels above.", false);
     say("Stopped following the order.");
   });
 
@@ -613,7 +589,6 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
   });
 
   qty.addEventListener("input", refreshChoose);
-  buildCards();
 
   return {
     setMaxTickets(n) {
