@@ -16,22 +16,33 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Drives the already running compose stack. */
-final class Stack {
+public final class Stack {
 
     /** Buyer traffic goes through here. Everything below is a direct port the e2e override opens. */
-    static final String GATEWAY = "http://localhost:8080";
+    public static final String GATEWAY = url("gatewayUrl", "REBUT_GATEWAY_URL", "http://localhost:8080");
     /** The gateway's health and metrics are not on its public port; the e2e override publishes this one. */
-    static final String GATEWAY_MANAGEMENT = "http://localhost:9081";
-    static final String INVENTORY = "http://localhost:8081";
-    static final String ORDER = "http://localhost:8082";
-    static final String PAYMENT = "http://localhost:8083";
-    static final String NOTIFICATION = "http://localhost:8084";
-    static final String BANK = "http://localhost:8090";
+    public static final String GATEWAY_MANAGEMENT = url("gatewayManagementUrl", "REBUT_GATEWAY_MANAGEMENT_URL", "http://localhost:9081");
+    public static final String INVENTORY = url("inventoryUrl", "REBUT_INVENTORY_URL", "http://localhost:8081");
+    public static final String ORDER = url("orderUrl", "REBUT_ORDER_URL", "http://localhost:8082");
+    public static final String PAYMENT = url("paymentUrl", "REBUT_PAYMENT_URL", "http://localhost:8083");
+    public static final String NOTIFICATION = url("notificationUrl", "REBUT_NOTIFICATION_URL", "http://localhost:8084");
+    public static final String BANK = url("bankUrl", "REBUT_BANK_URL", "http://localhost:8090");
+    /** Only exists when the stack was started with the demo profile. */
+    public static final String DEMO = url("demoUrl", "REBUT_DEMO_URL", "http://localhost:8085");
 
     // Surefire runs with the module directory as working directory, and the compose files sit one level up.
     private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent();
 
     private Stack() {
+    }
+
+    /** A system property wins over the environment variable, so one run can aim at another host without touching the shell. */
+    private static String url(String property, String variable, String fallback) {
+        String value = System.getProperty("rebut." + property);
+        if (value == null || value.isBlank()) {
+            value = System.getenv(variable);
+        }
+        return value == null || value.isBlank() ? fallback : value.strip().replaceAll("/+$", "");
     }
 
     static String compose(String... args) {
