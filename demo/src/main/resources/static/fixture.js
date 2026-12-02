@@ -58,8 +58,10 @@ function sizes(tickets) {
 }
 
 /** What the form starts with and the largest values it may send, like /api/config. */
+// Far larger than the real stack's defaults, because nothing runs behind this model. An admit rate of 200 keeps buyers
+// coming long enough for released holds to be bought again, so the stands nearly sell out.
 export const config = {
-  defaults: { buyers: 200, tickets: 300, bots: 5, waitingRoom: !params.has("noroom"), admitRate: 20, rampSeconds: 10 },
+  defaults: { buyers: 20000, tickets: 2000, bots: 200, waitingRoom: !params.has("noroom"), admitRate: 200, rampSeconds: 10 },
   limits: { buyers: 100000, tickets: 10000, bots: 500, admitRate: 2000, rampSeconds: 120 },
   maxTicketsPerOrder: 4,
 };
