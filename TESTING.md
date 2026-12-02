@@ -102,4 +102,4 @@ These are the surefire reports of the last full `-Pe2e` run on a laptop, which r
 
 ## Bugs found
 
-None. No test was disabled for a bug.
+- **Manage events: a Create event submit right after the page opens is lost.** `admin.html` shows the create form at once, but `admin.js` sets its `api` only after `await apis()` in `start()`. A submit before that throws on `api.createEvent` and nothing is created, with no message. Found by the UI test on the CI runner, which clicks faster than a laptop. Not fixed here; the UI test waits for the event list, which fills only after the API is loaded. No API test was disabled for a bug.
