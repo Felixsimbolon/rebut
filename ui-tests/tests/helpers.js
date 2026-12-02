@@ -21,11 +21,17 @@ function newUser() {
   return { username: "ui-" + id, password: "pw-" + id + "-ok" };
 }
 
+// The header shows Log out before the page redirects, and a goto during that redirect aborts it.
+async function leaveAuthPage(page) {
+  await page.waitForURL((u) => !/\/(signup|login)\.html$/.test(u.pathname));
+}
+
 async function signUp(page, { username, password }) {
   await page.goto(url("/signup.html"));
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Create account" }).click();
+  await leaveAuthPage(page);
   await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
 }
 
@@ -34,6 +40,7 @@ async function logIn(page, { username, password }) {
   await page.getByLabel("Username").fill(username);
   await page.getByLabel("Password", { exact: true }).fill(password);
   await page.getByRole("button", { name: "Log in", exact: true }).click();
+  await leaveAuthPage(page);
   await expect(page.getByRole("button", { name: "Log out" })).toBeVisible();
 }
 
