@@ -4,10 +4,11 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
-    name: Build and test
+    name: Unit, component and integration tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -16,16 +17,16 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - name: Build and run tests (Testcontainers starts its own Postgres)
+      - name: Build and run tests (Testcontainers starts its own Postgres, Kafka, RabbitMQ and Redis)
         run: ./mvnw -B verify
 
-  compose-smoke:
-    name: Compose smoke test
+  system:
+    name: Smoke and API system tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Start everything and wait until every container is healthy
-        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait --wait-timeout 600
+      - name: Start everything, the demo service included, and wait until every container is healthy
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --build --wait --wait-timeout 900
       - name: Each service user can only open its own database
         run: |
           docker compose exec -T postgres psql -U order_user -d order_db -c 'select 1'
@@ -43,11 +44,60 @@ jobs:
           distribution: temurin
           java-version: "25"
           cache: maven
-      - name: End-to-end tests against the running stack
-        run: ./mvnw -B -Pe2e -pl e2e-tests -am verify
+      - name: Smoke tests
+        run: ./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=smoke
+      # Runs only when smoke passed: a broken stack would fail every system test for the same reason.
+      - name: API system tests
+        run: ./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=system
+      - name: Container logs
+        if: failure()
+        run: docker compose logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose --profile demo down -v
+
+  # The scenarios that kill services and run rushes take about 12 minutes and have failed now and then on a busy
+  # runner, so pull requests skip them; every push to main and a manual run still do.
+  e2e:
+    name: End-to-end scenarios (kills, rushes, outages)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Start everything and wait until every container is healthy
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait --wait-timeout 600
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+      - name: End-to-end scenarios against the running stack
+        run: ./mvnw -B -Pe2e -pl e2e-tests -am verify -DexcludedGroups=smoke,system
       - name: Container logs
         if: failure()
         run: docker compose logs --no-color
       - name: Stop
         if: always()
         run: docker compose down -v
+
+  ui:
+    name: UI tests (Playwright, simulated pages)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ui-tests
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui-tests/package-lock.json
+      - run: npm ci
+      # The config uses the installed Chrome (channel "chrome"), which GitHub's Ubuntu image already has.
+      - run: npx playwright test
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: playwright-report
+          path: ui-tests/playwright-report

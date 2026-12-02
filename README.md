@@ -577,7 +577,7 @@ The `e2e-tests` module drives the running compose stack and checks both database
 
 Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
 
-The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs the suite on every push.
+The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs these scenarios on every push to main and the smoke and API tests on every pull request; [TESTING.md](TESTING.md) has the full map of test levels and CI jobs.
 
 #### Payment scenarios
 
