@@ -10,3 +10,8 @@ target/
 .idea/
 *.iml
 .vscode/
+
+# UI tests
+ui-tests/node_modules/
+ui-tests/playwright-report/
+ui-tests/test-results/

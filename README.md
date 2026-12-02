@@ -231,6 +231,14 @@ load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
 load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
 ```
 
+The rush above is the spike scenario. The load, stress and soak scenarios, which have no targets decided yet, are in `load-tests/SCENARIOS.md`:
+
+```sh
+load-tests/run-scenario.sh load
+load-tests/run-scenario.sh stress
+load-tests/run-scenario.sh soak
+```
+
 ## The purchase flow
 
 An order is placed and its tickets held, then paid for, then confirmed. The sections below follow that path and say, at each step, what keeps the three promises true.
@@ -569,7 +577,7 @@ The `e2e-tests` module drives the running compose stack and checks both database
 
 Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
 
-The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs the suite on every push.
+The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs these scenarios on every push to main and the smoke and API tests on every pull request; [TESTING.md](TESTING.md) has the full map of test levels and CI jobs.
 
 #### Payment scenarios
 
@@ -584,6 +592,36 @@ End-to-end scenarios against the compose stack. After each one, every order is c
 | Payment succeeds after the hold expired | `REFUNDED`. |
 | Eight pay requests at once | One charge. |
 | Payment killed with SIGKILL during 40 payments | Half the charges take 5 seconds at the bank, and Payment is killed once the bank has recorded at least 10. Every order settles as `CONFIRMED`, `REFUNDED` or `EXPIRED`, and the bank holds money only for the confirmed ones. |
+
+#### API tests
+
+The `e2e-tests` module also holds API tests written with REST Assured and JUnit 5, in the package `io.github.felixsimbolon.rebut.e2e.api`. They call the gateway, Inventory's admin port and the demo service as a client would, one request at a time, and check the status code and body of each answer. Every class is tagged `system`, and the two that guard the purchase are also tagged `smoke`.
+
+| Class | Covers |
+| --- | --- |
+| `SmokeHealthTest` (smoke) | Actuator health of the gateway (management port), Inventory, Order, Payment, Notification and the fake bank. |
+| `SmokeCriticalFlowTest` (smoke) | Create an event and a category, place an order through the gateway, wait for `HELD`, pay with `tok_ok`, wait for `CONFIRMED`. |
+| `OrderFlowTest` | Place, read, list, pay, cancel, pay by payment code, event and category reads. |
+| `OrderValidationTest` | Quantity 0, negative, the maximum (read from `order.max-tickets-per-order`) and one above it, missing or malformed fields, unknown category, missing key, wrong content type. |
+| `OrderAccessTest` | No `X-Buyer-Id` (`400` at the gateway), another buyer's order (`404`, the same as an unknown one), unknown order, event and payment code. |
+| `OrderStateTest` | Cancel a confirmed order, pay a cancelled or expired one, pay twice, cancel twice. |
+| `InventoryAdminApiTest` | Event dates and size limits at the boundary, category totals and prices, conflicts and unknown ids. |
+| `DemoApiTest` | Sign up and login rules, CSRF, admin routes without login and as a plain user, the store as two different accounts. Skipped with a message when the demo service is not running. |
+
+```sh
+# smoke only
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=smoke
+# every API test (the expiry case waits for a 30 second hold)
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=system
+```
+
+Start the stack with `--profile demo` as well to run the demo cases: `docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --build --wait`. Without `-Dgroups` the whole e2e suite runs as before, API tests included.
+
+The tests aim at the local compose ports by default. To aim the whole e2e module at another host, set a system property or an environment variable (the property wins): `rebut.gatewayUrl` or `REBUT_GATEWAY_URL` (default `http://localhost:8080`), `rebut.gatewayManagementUrl` or `REBUT_GATEWAY_MANAGEMENT_URL` (9081), `rebut.inventoryUrl` or `REBUT_INVENTORY_URL` (8081), `rebut.orderUrl`, `rebut.paymentUrl`, `rebut.notificationUrl`, `rebut.bankUrl` (8082, 8083, 8084, 8090) and `rebut.demoUrl` or `REBUT_DEMO_URL` (8085). The ticket limit can be set with `rebut.maxTicketsPerOrder`, and the demo admin login with `rebut.demoAdminUsername` and `rebut.demoAdminPassword` (default `admin` and `admin-local-pw`).
+
+Nothing here needs WireMock. The only third parties are the bank and the mailbox, and both are sandboxes that run in the compose stack. The API tests pay through the fake bank; they do not read the mailbox: the fake bank (cards `tok_ok`, `tok_decline`, `tok_slow`, `tok_no_reply`) and Mailpit.
+
+Each test uses a new buyer id, because the gateway's write limit is five requests per buyer and then one every five seconds. The demo counts failed logins per address, so the wrong password cases are few on purpose, and a lock-out test is left out because it would block the logins of every test after it.
 
 ## Measured results
 

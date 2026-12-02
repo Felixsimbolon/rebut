@@ -1,0 +1,105 @@
+# Testing
+
+What is tested in Rebut, with which tools, how to run each suite, and what is not covered yet. The README explains what each scenario proves; this file is the map.
+
+## Test levels
+
+| Level | Tool | Where | Needs |
+| --- | --- | --- | --- |
+| Unit | JUnit 5, AssertJ, Mockito | `*/src/test` of every service module (`*UnitTests`, `MaskTests`, `EmailComposerTests` and others) | Java 25 |
+| Component | Spring Boot Test, MockMvc, hand-written HTTP stubs (`StubBank`, `StubUpstream`) | the same folders, `@SpringBootTest` and MockMvc classes | Java 25 |
+| Integration | Testcontainers with real Postgres, Kafka, RabbitMQ and Redis | the same folders (`ContainersTestConfig`, `KafkaTestBase`, `TestInfrastructure`) | Docker |
+| Smoke | REST Assured, JUnit 5 tag `smoke` | `e2e-tests`, package `e2e.api`: `SmokeHealthTest`, `SmokeCriticalFlowTest` | the compose stack running |
+| API system | REST Assured, JUnit 5 tag `system` | `e2e-tests`, package `e2e.api` | the compose stack, with `--profile demo` for `DemoApiTest` |
+| End-to-end scenarios | JUnit 5, `java.net.http`, Awaitility, direct database checks | `e2e-tests`, package `e2e` (untagged) | the compose stack (`docker-compose.e2e.yml`) |
+| UI | Playwright (Chrome) | `ui-tests/` | Node; Docker only for stack mode |
+| Performance | Gatling | `load-tests/` | the compose stack (`docker-compose.load.yml`) |
+
+Third parties: the bank is `fake-bank`, our own sandbox that runs in the compose stack (cards `tok_ok`, `tok_decline`, `tok_slow`, `tok_no_reply`), and email goes to Mailpit in the same stack. No WireMock is used. Inside the service modules, the bank and upstreams are replaced by small hand-written HTTP stubs.
+
+## How to run
+
+Unit, component and integration (Docker must be running for Testcontainers):
+
+```sh
+./mvnw verify
+```
+
+Smoke, API system tests and end-to-end scenarios need the stack first:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=smoke
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=system
+./mvnw -B -Pe2e -pl e2e-tests -am verify -DexcludedGroups=smoke,system   # the end-to-end scenarios, about 12 minutes
+docker compose --profile demo down -v
+```
+
+Base URLs default to the local compose ports. Point them elsewhere with a system property or an environment variable, for example `-Drebut.gatewayUrl=...` or `REBUT_GATEWAY_URL=...`; the full list is in the README under "API tests".
+
+UI tests. The default mode serves the static pages itself and runs them with `?fixture`, so no backend is needed:
+
+```sh
+cd ui-tests && npm ci && npx playwright test
+```
+
+Stack mode runs the same flows against the real demo service on port 8085 (compose profile `demo`): `UI_MODE=stack npx playwright test`. `BASE_URL`, `ADMIN_USER`, `ADMIN_PASSWORD` and `EVENT_NAME` override the defaults.
+
+Performance. Start `docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait`, then:
+
+| Scenario | Command |
+| --- | --- |
+| Spike (the ticket rush) | `load-tests/run.sh 700 140 10` |
+| Load | `load-tests/run-scenario.sh load` |
+| Stress | `load-tests/run-scenario.sh stress` |
+| Soak | `load-tests/run-scenario.sh soak` |
+
+Each simulation seeds its own event and categories through Inventory's admin API before it starts, so it never runs against an empty database. Knobs, short modes and what to watch (p95 and p99, throughput, error rate, CPU and memory, the Hikari pool) are in `load-tests/SCENARIOS.md`. The p95, p99 and error-rate thresholds are loose placeholders marked TODO: no targets are decided.
+
+## CI
+
+`.github/workflows/ci.yml`:
+
+| Job | When | What |
+| --- | --- | --- |
+| Unit, component and integration tests | every pull request and push to main | `./mvnw -B verify` |
+| Smoke and API system tests | every pull request and push to main | starts the stack with the demo profile, checks the database users, runs smoke, then the API system tests only if smoke passed. Any failure fails the pipeline. |
+| End-to-end scenarios | push to main and manual runs, not pull requests | the untagged kill, rush and outage scenarios |
+| UI tests | every pull request and push to main | Playwright in fixture mode |
+
+`.github/workflows/perf.yml` runs one Gatling scenario on a manual trigger only (`workflow_dispatch`, with the scenario and extra `-D` properties as inputs) and uploads the report. A shared runner's numbers are not measurements to compare.
+
+## Results of the run that added the smoke, API, UI and performance suites (2026-12-02)
+
+These are the surefire reports of the last full `-Pe2e` run on a laptop, which ran the tagged classes too.
+
+| Suite | Result |
+| --- | --- |
+| Smoke classes | 8 of 8 passed, against the local compose stack |
+| API system classes (tag `system`, smoke included) | 148 of 148 passed: `SmokeHealthTest` 7, `SmokeCriticalFlowTest` 1, `OrderValidationTest` 31, `OrderStateTest` 10, `OrderFlowTest` 13, `OrderAccessTest` 12, `InventoryAdminApiTest` 27, `DemoApiTest` 47 |
+| End-to-end scenarios, run once to check nothing broke | all passed except `CrashTest.orderKilledMidRushLosesAndDuplicatesNothing`: a buyer kept getting `503` for 2 minutes after Order was killed (see "Perlu dicek") |
+| UI, fixture mode | 8 tests, 24 of 24 passed when repeated 3 times; one earlier failure was fixed in the test helpers (they now wait for the login redirect) |
+| UI, stack mode | not run |
+| Load, stress, soak | compiled, not run yet. No numbers come from this work. |
+
+## Not covered yet
+
+- Load, stress and soak have never run; the first short run may show problems in the simulations themselves.
+- UI stack mode has never run against the real demo service.
+- No `data-testid` attributes in the pages. The UI tests use roles and labels where they can, and ids or text elsewhere. Where a `data-testid` should go: the My orders card and its status chip (`store.js`, `buildTicket()`), `#o-status`, `#code-value` and `#choose-gate` in `index.html`, `#pay-chip` and `#pay-note` in `pay.html`, `#auth-message` in `login.html` and `signup.html`, `#new-event` and `#event-list` in `admin.html`, and in `rush.html` the inputs `#f-buyers`, `#f-tickets`, `#f-bots`, `#f-room`, the live values `#run-line` and `#h-sold`, and the Buy it yourself `#o-status`, `#pay-go` and `#buy-choose`.
+- The login lock-out of the demo service is not tested through the API, because it would block the logins of every test after it.
+- Mailpit is not read by the API tests; the end-to-end scenarios check notifications in Notification's database instead.
+
+## Perlu dicek
+
+- **Identity at the gateway.** A buyer is whoever the `X-Buyer-Id` header says. A missing header gets `400`, not `401`, and nothing checks that the caller owns that id. The tests assert what the code does; whether the gateway should authenticate is a design question.
+- **Another buyer's order answers `404`**, the same as an unknown id. The tests assert it as intended (it hides whether the order exists), but this is not written down as a rule anywhere.
+- **`CrashTest` on a busy machine.** After Order was killed mid-rush, one buyer saw `503` for longer than the test's 2 minutes. The README already notes Order is slow to come back on a laptop. Whether that is the machine or a gap in the retry path was not looked into.
+- **`rush.html?fixture` starts a rush by itself** on load, and Start rush stays disabled until it ends. The UI test uses `?fixture&idle` to start one through the form. Whether the auto-start is wanted for the public demo.
+- **UI stack mode assumptions:** it picks the first event that has a price, which may have a waiting room, and its 10 second wait for `HELD` may then be too short.
+- **Performance targets:** p95, p99 and error-rate thresholds, the expected production rate (so the load and stress levels are guesses), and a pass or fail rule for soak drift are all undecided.
+- **Gateway read limit under load:** each simulated user is a new buyer, so the per-buyer limit should not cap the arrival rate; not confirmed by a run.
+
+## Bugs found
+
+- **Manage events: a Create event submit right after the page opens is lost.** `admin.html` shows the create form at once, but `admin.js` sets its `api` only after `await apis()` in `start()`. A submit before that throws on `api.createEvent` and nothing is created, with no message. Found by the UI test on the CI runner, which clicks faster than a laptop. Not fixed here; the UI test waits for the event list, which fills only after the API is loaded. No API test was disabled for a bug.
