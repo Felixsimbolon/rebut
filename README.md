@@ -231,6 +231,14 @@ load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
 load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
 ```
 
+The rush above is the spike scenario. The load, stress and soak scenarios, which have no targets decided yet, are in `load-tests/SCENARIOS.md`:
+
+```sh
+load-tests/run-scenario.sh load
+load-tests/run-scenario.sh stress
+load-tests/run-scenario.sh soak
+```
+
 ## The purchase flow
 
 An order is placed and its tickets held, then paid for, then confirmed. The sections below follow that path and say, at each step, what keeps the three promises true.
