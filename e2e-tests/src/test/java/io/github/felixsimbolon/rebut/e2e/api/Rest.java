@@ -16,6 +16,7 @@ import java.util.Map;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Request builders and small flows shared by the API tests. Every call that writes through the gateway takes a buyer
@@ -26,8 +27,14 @@ final class Rest {
 
     static final String BUYER = "X-Buyer-Id";
     static final String KEY = "Idempotency-Key";
+    private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private Rest() {
+    }
+
+    /** Jackson 3 is what the repo uses and REST Assured only maps with Jackson 2, so bodies are serialised here. */
+    static String json(Object value) {
+        return JSON.writeValueAsString(value);
     }
 
     static String newBuyer() {
@@ -68,7 +75,7 @@ final class Rest {
     }
 
     static Response pay(String buyer, UUID orderId, String card) {
-        return gatewayAs(buyer).contentType(ContentType.JSON).body(Map.of("paymentMethod", card))
+        return gatewayAs(buyer).contentType(ContentType.JSON).body(json(Map.of("paymentMethod", card)))
                 .post("/orders/{id}/pay", orderId);
     }
 
@@ -85,15 +92,15 @@ final class Rest {
         if (key != null) {
             request.header(KEY, key);
         }
-        return request.body(Map.of("card", card)).post("/payments/{code}/pay", code);
+        return request.body(json(Map.of("card", card))).post("/payments/{code}/pay", code);
     }
 
     /** Creates an event and one category through Inventory's admin port, which the gateway does not route. */
     static Category createCategory(int total) {
-        String eventId = inventory().contentType(ContentType.JSON).body(Map.of("name", "api-" + UUID.randomUUID()))
+        String eventId = inventory().contentType(ContentType.JSON).body(json(Map.of("name", "api-" + UUID.randomUUID())))
                 .post("/admin/events").then().statusCode(201).extract().path("id");
         String categoryId = inventory().contentType(ContentType.JSON)
-                .body(Map.of("name", "general", "total", total, "price", 150_000))
+                .body(json(Map.of("name", "general", "total", total, "price", 150_000)))
                 .post("/admin/events/{id}/categories", eventId).then().statusCode(201).extract().path("id");
         return new Category(UUID.fromString(eventId), UUID.fromString(categoryId));
     }
