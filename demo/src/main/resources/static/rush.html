@@ -206,10 +206,14 @@
 
   <section class="more" aria-labelledby="more-h">
     <h2 id="more-h" class="more-h">More about this rush</h2>
-    <div class="more-grid">
-    <section class="panel buy" aria-labelledby="buy-h">
-      <h2 id="buy-h">Buy it yourself</h2>
-      <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the card is a test token for the fake bank.</p>
+    <div class="panel more-panel">
+    <div class="tabs" role="tablist" aria-label="More about this rush">
+      <button role="tab" id="tab-buy" aria-selected="true" aria-controls="view-buy">Buy it yourself</button>
+      <button role="tab" id="tab-events" aria-selected="false" aria-controls="view-events" tabindex="-1">Recent events</button>
+    </div>
+    <section id="view-buy" class="buy" role="tabpanel" aria-labelledby="tab-buy">
+      <h3 id="buy-h" class="sr-only">Buy it yourself</h3>
+      <p class="muted">Buy tickets for the current event through the same gateway as the simulated buyers and bots. No real money moves: the payment goes to the fake bank, which approves it.</p>
       <p id="buy-state" class="muted"></p>
       <p id="buy-live" class="sr-only" role="status"></p>
 
@@ -245,11 +249,8 @@
         <p id="o-hold" class="hold-line" hidden>Hold ends in <strong id="o-timer" class="hold" role="timer">0:00</strong></p>
         <p id="o-details" class="muted"></p>
         <form id="buy-pay" hidden>
-          <fieldset id="buy-cards">
-            <legend>Test card</legend>
-          </fieldset>
           <div class="row">
-            <button type="submit" id="pay-go" class="primary">Pay with this card</button>
+            <button type="submit" id="pay-go" class="primary">Pay</button>
           </div>
         </form>
         <p id="o-limit" class="message error" role="status"></p>
@@ -258,12 +259,8 @@
       </div>
     </section>
 
-    <section class="panel checks" aria-labelledby="checks-h">
-      <h2 id="checks-h">Promises and events</h2>
-      <h3 id="promises-h">The three promises</h3>
-      <p id="promises-state" class="muted">Checked live once a rush starts.</p>
-      <ol id="promise-list" class="promise-list" aria-labelledby="promises-h"></ol>
-      <h3 id="events-h" class="events-h">Recent events</h3>
+    <section id="view-events" class="checks" role="tabpanel" aria-labelledby="tab-events" hidden>
+      <h3 id="events-h" class="sr-only">Recent events</h3>
       <div id="event-filters" class="chips" role="group" aria-label="Show events of kind" hidden></div>
       <p id="events-state" class="muted">Nothing has happened yet.</p>
       <ol id="event-list" class="event-list" aria-labelledby="events-h"></ol>

@@ -291,8 +291,8 @@ async function openStadium() {
   stadiumLoading = false;
 }
 
-function selectTab(selected) {
-  for (const tab of tabs) {
+function selectTab(group, selected) {
+  for (const tab of group) {
     const on = tab === selected;
     tab.setAttribute("aria-selected", String(on));
     tab.tabIndex = on ? 0 : -1;
@@ -305,18 +305,21 @@ function selectTab(selected) {
       panel.addEventListener("animationend", () => panel.classList.remove("enter"), { once: true });
     }
   }
+  if (group !== tabs) return;
   if (selected === tabs[1]) openStadium();
   else if (stadium) stadium.setActive(false);
 }
-tabs.forEach((tab, index) => {
-  tab.addEventListener("click", () => selectTab(tab));
-  tab.addEventListener("keydown", (event) => {
-    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
-    const next = tabs[(index + (event.key === "ArrowRight" ? 1 : tabs.length - 1)) % tabs.length];
-    selectTab(next);
-    next.focus();
+for (const group of [tabs, [$("tab-buy"), $("tab-events")]]) {
+  group.forEach((tab, index) => {
+    tab.addEventListener("click", () => selectTab(group, tab));
+    tab.addEventListener("keydown", (event) => {
+      if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+      const next = group[(index + (event.key === "ArrowRight" ? 1 : group.length - 1)) % group.length];
+      selectTab(group, next);
+      next.focus();
+    });
   });
-});
+}
 
 /* Rendering */
 
@@ -342,15 +345,7 @@ let sawSnapshot = false;
 
 function endedText(s) {
   const stopped = s.rush.state === "stopped";
-  let words = (stopped ? "Rush stopped after " : "Rush finished after ") + seconds((s.rush.endedAt || s.at) - s.rush.startedAt) + " s.";
-  const all = s.promises;
-  if (all.length === 0) return words;
-  const failed = all.filter((p) => p.status === "fail");
-  const waiting = all.filter((p) => p.status === "pending");
-  words += " Promises: " + (all.length - failed.length - waiting.length) + " of " + all.length + " pass";
-  if (failed.length > 0) words += ", " + failed.length + " failed (" + failed.map((p) => p.number + ". " + p.title).join(", ") + ")";
-  if (waiting.length > 0) words += ", " + waiting.length + " still being checked";
-  return words + ".";
+  return (stopped ? "Rush stopped after " : "Rush finished after ") + seconds((s.rush.endedAt || s.at) - s.rush.startedAt) + " s.";
 }
 
 function announceEnd(s) {
@@ -547,37 +542,6 @@ function renderBuyers(s) {
     : "";
   $("orders-note").textContent = s.rush.state === "idle" ? "" : fmt(s.orders.confirmedTickets) + " of " + fmt(s.rush.tickets)
     + " tickets confirmed to the simulated buyers and bots." + queue + apart;
-}
-
-// Built once and updated in place, so an open "Rule checked" stays open.
-const promiseNodes = new Map();
-
-function renderPromises(s) {
-  const list = $("promise-list");
-  $("promises-state").hidden = s.promises.length > 0;
-  for (const promise of s.promises) {
-    let node = promiseNodes.get(promise.number);
-    if (!node) {
-      const item = document.createElement("li");
-      item.className = "promise";
-      const head = document.createElement("div");
-      head.className = "promise-head";
-      const title = text(head, "strong", promise.number + ". " + promise.title);
-      const state = text(head, "span", "", "state");
-      const detail = text(item, "p", "", "promise-detail");
-      const details = document.createElement("details");
-      text(details, "summary", "Rule checked");
-      const rule = text(details, "p", "");
-      item.append(head, detail, details);
-      list.appendChild(item);
-      node = { title, state, detail, rule };
-      promiseNodes.set(promise.number, node);
-    }
-    node.state.textContent = promise.status.toUpperCase();
-    node.state.className = "state " + promise.status;
-    node.detail.textContent = promise.detail;
-    node.rule.textContent = promise.rule;
-  }
 }
 
 function renderRoom(s) {
@@ -929,7 +893,6 @@ function render(s) {
   if (stadium) stadium.update(ticketsView(s));
   if (buy) buy.update(s);
   renderBuyers(s);
-  renderPromises(s);
   renderRoom(s);
   renderGateway(s);
   renderServices(s);
