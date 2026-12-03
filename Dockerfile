@@ -3,9 +3,12 @@
 
 FROM eclipse-temurin:25-jdk AS build
 # Without unzip, mvnw fetches the .tar.gz instead, which fails the pinned SHA-256 of the .zip.
+# Without curl, mvnw downloads Maven with a small Java program that Maven Central answered with 429 on CI runners;
+# .curlrc makes curl retry those answers and dropped connections.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends unzip \
-    && rm -rf /var/lib/apt/lists/*
+    && apt-get install -y --no-install-recommends unzip curl \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf 'retry = 5\nretry-delay = 10\nretry-all-errors\n' > /root/.curlrc
 WORKDIR /src
 COPY . .
 ARG SERVICE
