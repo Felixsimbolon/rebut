@@ -25,8 +25,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Maven Central sometimes answers 429 or times out while several images download at once; the build cache
+      # stays on the runner, so a retry only fetches what is missing.
+      - name: Build the images, retrying when Maven Central refuses a download
+        run: |
+          for attempt in 1 2 3; do
+            docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo build && exit 0
+            echo "build attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          exit 1
       - name: Start everything, the demo service included, and wait until every container is healthy
-        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --build --wait --wait-timeout 900
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --wait --wait-timeout 900
       - name: Each service user can only open its own database
         run: |
           docker compose exec -T postgres psql -U order_user -d order_db -c 'select 1'
@@ -64,8 +74,18 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Maven Central sometimes answers 429 or times out while several images download at once; the build cache
+      # stays on the runner, so a retry only fetches what is missing.
+      - name: Build the images, retrying when Maven Central refuses a download
+        run: |
+          for attempt in 1 2 3; do
+            docker compose -f docker-compose.yml -f docker-compose.e2e.yml build && exit 0
+            echo "build attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          exit 1
       - name: Start everything and wait until every container is healthy
-        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait --wait-timeout 600
+        run: docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --wait --wait-timeout 600
       - uses: actions/setup-java@v6
         with:
           distribution: temurin

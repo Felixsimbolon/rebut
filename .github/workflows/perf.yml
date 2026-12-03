@@ -22,8 +22,18 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v7
+      # Maven Central sometimes answers 429 or times out while several images download at once; the build cache
+      # stays on the runner, so a retry only fetches what is missing.
+      - name: Build the images, retrying when Maven Central refuses a download
+        run: |
+          for attempt in 1 2 3; do
+            docker compose -f docker-compose.yml -f docker-compose.load.yml build && exit 0
+            echo "build attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          exit 1
       - name: Start the stack the load tests use
-        run: docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait --wait-timeout 900
+        run: docker compose -f docker-compose.yml -f docker-compose.load.yml up --wait --wait-timeout 900
       - name: Run the scenario
         env:
           STATS_OUT: perf-report
