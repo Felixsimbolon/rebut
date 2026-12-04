@@ -1,7 +1,7 @@
 package io.github.felixsimbolon.rebut.payment.jobs;
 
 import io.github.felixsimbolon.rebut.payment.PaymentProperties;
-import io.github.felixsimbolon.rebut.payment.PaymentProperties.Retrying;
+import io.github.felixsimbolon.rebut.payment.PaymentProperties.Spacing;
 import java.time.Duration;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -33,7 +33,7 @@ public class JobQueues {
 
     /** How long to wait before running the given attempt (1 is the first retry after the failure). */
     public Duration delay(JobKind kind, int attempt) {
-        Retrying schedule = schedule(kind);
+        Spacing schedule = schedule(kind);
         return switch (attempt) {
             case 1 -> schedule.firstDelay();
             case 2 -> schedule.secondDelay();
@@ -41,8 +41,13 @@ public class JobQueues {
         };
     }
 
+    /** A charge retry has no such limit: it stops at the hold deadline. */
     public Duration giveUpAfter(JobKind kind) {
-        return schedule(kind).giveUpAfter();
+        return switch (kind) {
+            case RECHECK -> properties.recheck().giveUpAfter();
+            case REFUND -> properties.refund().giveUpAfter();
+            case CHARGE -> throw new IllegalArgumentException("A charge retry stops at the hold deadline");
+        };
     }
 
     /**
@@ -65,9 +70,12 @@ public class JobQueues {
         }
     }
 
-
-    Retrying schedule(JobKind kind) {
-        return kind == JobKind.RECHECK ? properties.recheck() : properties.refund();
+    Spacing schedule(JobKind kind) {
+        return switch (kind) {
+            case CHARGE -> properties.chargeRetry();
+            case RECHECK -> properties.recheck();
+            case REFUND -> properties.refund();
+        };
     }
 
     /** Part of a wait queue's name, so a queue's delay is visible in the RabbitMQ console and never changes under its name. */
