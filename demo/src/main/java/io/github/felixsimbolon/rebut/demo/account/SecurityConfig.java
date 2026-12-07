@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.demo.account;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Clock;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
@@ -58,7 +59,8 @@ class SecurityConfig {
     }
 
     @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contexts) throws Exception {
+    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contexts,
+            @Value("${rebut.demo.lock-controls:false}") boolean lockControls) throws Exception {
         // The cookie is readable by the page's script on purpose: the script copies it into a header, which a page on
         // another site cannot do. The session cookie next to it is HttpOnly.
         CookieCsrfTokenRepository csrf = CookieCsrfTokenRepository.withHttpOnlyFalse();
@@ -68,12 +70,20 @@ class SecurityConfig {
                 .addFilterAfter(new CsrfCookieFilter(), BasicAuthenticationFilter.class)
                 .securityContext(c -> c.securityContextRepository(contexts))
                 .requestCache(c -> c.disable())
-                .authorizeHttpRequests(a -> a
+                .authorizeHttpRequests(a -> {
+                    // On a public deploy the load test page's controls (start or stop a rush, kill or start a
+                    // container through the Docker socket) are for the admin only; watching the page stays open.
+                    if (lockControls) {
+                        a.requestMatchers(HttpMethod.POST, "/api/rush", "/api/rush/stop",
+                                "/api/services/*/kill", "/api/services/*/start").hasRole("ADMIN");
+                    }
+                    a
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/store/events", "/api/store/events/*",
                                 "/api/store/events/*/categories").permitAll()
                         .requestMatchers("/api/store/**").authenticated()
-                        .anyRequest().permitAll())
+                        .anyRequest().permitAll();
+                })
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint((request, response, ex) ->
                                 json(response, HttpStatus.UNAUTHORIZED, "Log in to do this."))

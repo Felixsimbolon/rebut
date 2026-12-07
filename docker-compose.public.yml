@@ -1,0 +1,68 @@
+# The live demo on a public server, behind Caddy with HTTPS. Used by deploy/gcp/, see deploy/gcp/README.md.
+#   docker compose -f docker-compose.yml -f docker-compose.public.yml --profile demo up -d --build
+# Needs PUBLIC_HOST (the name Caddy gets a certificate for) and DEMO_ADMIN_PASSWORD in the environment or in .env.
+# Every service restarts after a crash (an out-of-memory kill under a big rush, for example), so a public demo does
+# not stay half down until someone logs in to the VM. The Kill button is not undone by this: Docker does not restart
+# a container that was killed through its API, so it stays down until Start is pressed, as on a laptop.
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  # Nothing but Caddy is published. The VM's firewall opens only 80 and 443 as well; this is the second lock.
+  postgres:
+    <<: *restart
+    ports: !reset []
+  kafka:
+    <<: *restart
+    ports: !reset []
+  rabbitmq:
+    <<: *restart
+    ports: !reset []
+  redis:
+    <<: *restart
+  mailpit:
+    <<: *restart
+  fake-bank:
+    <<: *restart
+  inventory-service:
+    <<: *restart
+  order-service:
+    <<: *restart
+  payment-service:
+    <<: *restart
+  notification-service:
+    <<: *restart
+  gateway:
+    <<: *restart
+    ports: !reset []
+
+  demo:
+    ports: !reset []
+    environment:
+      # Start rush, Stop rush, Kill and Start need the admin account: the demo holds the Docker socket.
+      REBUT_DEMO_LOCK_CONTROLS: "true"
+      # No public default here: compose stops if it is not set.
+      REBUT_DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
+      REBUT_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
+      # Caddy is on the compose network, which Tomcat trusts by default: the login limiter sees the visitor's
+      # address from X-Forwarded-For, and the session cookie is marked Secure because the visit is HTTPS.
+      SERVER_FORWARD_HEADERS_STRATEGY: native
+    restart: unless-stopped
+
+  caddy:
+    profiles: [demo]
+    image: caddy:2.11.9
+    mem_limit: 128m
+    restart: unless-stopped
+    command: ["caddy", "reverse-proxy", "--from", "${PUBLIC_HOST:?Set PUBLIC_HOST}", "--to", "demo:8085"]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    depends_on:
+      demo:
+        condition: service_started
+
+volumes:
+  caddy-data:
