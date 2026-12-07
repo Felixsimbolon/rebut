@@ -1,15 +1,39 @@
 # The live demo on a public server, behind Caddy with HTTPS. Used by deploy/gcp/, see deploy/gcp/README.md.
 #   docker compose -f docker-compose.yml -f docker-compose.public.yml --profile demo up -d --build
 # Needs PUBLIC_HOST (the name Caddy gets a certificate for) and DEMO_ADMIN_PASSWORD in the environment or in .env.
+# Every service restarts after a crash (an out-of-memory kill under a big rush, for example), so a public demo does
+# not stay half down until someone logs in to the VM. The Kill button is not undone by this: Docker does not restart
+# a container that was killed through its API, so it stays down until Start is pressed, as on a laptop.
+x-restart: &restart
+  restart: unless-stopped
+
 services:
   # Nothing but Caddy is published. The VM's firewall opens only 80 and 443 as well; this is the second lock.
   postgres:
+    <<: *restart
     ports: !reset []
   kafka:
+    <<: *restart
     ports: !reset []
   rabbitmq:
+    <<: *restart
     ports: !reset []
+  redis:
+    <<: *restart
+  mailpit:
+    <<: *restart
+  fake-bank:
+    <<: *restart
+  inventory-service:
+    <<: *restart
+  order-service:
+    <<: *restart
+  payment-service:
+    <<: *restart
+  notification-service:
+    <<: *restart
   gateway:
+    <<: *restart
     ports: !reset []
 
   demo:

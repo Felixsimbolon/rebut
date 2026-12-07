@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Starts a stopped VM and brings the whole stack back up (only the demo and Caddy have a restart policy).
+# Starts a stopped VM and brings the whole stack back up, including a service left down with the Kill button.
 set -euo pipefail
 # shellcheck source=settings.sh
 source "$(dirname "$0")/settings.sh"
