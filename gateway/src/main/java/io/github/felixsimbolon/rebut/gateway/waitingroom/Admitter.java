@@ -57,15 +57,14 @@ class Admitter {
             return;
         }
         metrics.rate(eventId, room.get().rate());
-        String seed = LotteryDraw.newSeed(random);
-        RoomStore.AdmitResult result = store.admit(eventId, freshTokens(room.get()), properties.sweepLimit(), seed);
+        RoomStore.AdmitResult result = store.admit(eventId, freshTokens(room.get()), properties.sweepLimit());
         metrics.queueLength(eventId, result.ran() ? result.queued() : room.get().queued());
         if (result.ran()) {
             metrics.admitted(result.admitted());
             metrics.skippedAbandoned(result.skipped());
             if (result.drawn() >= 0) {
                 log.info("Waiting room lottery of event {} drew {} buyers into the line with seed {}", eventId,
-                        result.drawn(), seed);
+                        result.drawn(), result.seed());
             }
             if (room.get().adaptive() != null) {
                 adjuster.adjustIfDue(eventId, room.get());

@@ -2,6 +2,7 @@ package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpStatus;
@@ -26,10 +27,44 @@ class QueueHandler {
      * @param admissionToken         sent as X-Admission-Token on POST /orders; only when ADMITTED
      * @param tokenExpiresAt         after this the token stops working and the place is lost
      * @param opensAt                when the lobby is drawn into a line; only in LOBBY
+     * @param drawCommitment         SHA-256 of the draw's seed, in LOBBY and in every answer after the draw
+     * @param drawSeed               the seed, only after the draw, as are lobbySize and drawnAt
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record View(String status, Long position, Long estimatedWaitSeconds, Long pollAfterSeconds, String admissionToken,
-            Instant tokenExpiresAt, Instant opensAt) {
+            Instant tokenExpiresAt, Instant opensAt, String drawCommitment, String drawSeed, Long lobbySize,
+            Instant drawnAt) {
+
+        private static View of(String status, Long position, Long estimatedWaitSeconds, Long pollAfterSeconds,
+                String admissionToken, Instant tokenExpiresAt, Instant opensAt) {
+            return new View(status, position, estimatedWaitSeconds, pollAfterSeconds, admissionToken, tokenExpiresAt,
+                    opensAt, null, null, null, null);
+        }
+
+        private View with(RoomStore.Draw draw) {
+            if (draw == null) {
+                return this;
+            }
+            boolean drawn = draw.seed() != null;
+            return new View(status, position, estimatedWaitSeconds, pollAfterSeconds, admissionToken, tokenExpiresAt,
+                    opensAt, draw.commitment(), draw.seed(), drawn ? draw.lobbySize() : null,
+                    drawn ? Instant.ofEpochMilli(draw.drawnAtMs()) : null);
+        }
+    }
+
+    /**
+     * The public record of a lottery, enough to redo it: hash the seed to compare it with the commitment, then
+     * shuffle the sorted buyer hashes with it.
+     *
+     * @param lobby the drawn buyers, first place first; left out before the draw, as are the seed and what follows it
+     */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    record DrawView(boolean drawn, Instant opensAt, String drawCommitment, String drawSeed, Long lobbySize,
+            Instant drawnAt, List<Place> lobby) {
+    }
+
+    /** @param you this is the buyer id the request was sent with */
+    record Place(String buyerHash, boolean you) {
     }
 
     private final RoomStore store;
@@ -72,24 +107,47 @@ class QueueHandler {
         return ServerResponse.ok()
                 .contentType(MediaType.APPLICATION_JSON)
                 .cacheControl(CacheControl.noStore())
-                .body(view(entry));
+                .body(view(entry).with(entry.draw()));
+    }
+
+    ServerResponse draw(ServerRequest request) {
+        String eventId = EventIds.canonical(request.pathVariable("eventId"));
+        if (eventId == null) {
+            return Problems.problem(HttpStatus.BAD_REQUEST, "The event id is not a valid id");
+        }
+        RoomStore.PublicDraw record = store.draw(eventId).orElse(null);
+        if (record == null) {
+            return Problems.problem(HttpStatus.NOT_FOUND, "This event has no lottery");
+        }
+        // Anyone may read the draw; a buyer id only marks the caller's own entry.
+        String buyerId = request.headers().firstHeader(BUYER_HEADER);
+        String own = buyerId == null || buyerId.length() > MAX_BUYER_ID_LENGTH ? null : LotteryDraw.sha256(buyerId);
+        RoomStore.Draw draw = record.draw();
+        boolean drawn = draw.seed() != null;
+        return ServerResponse.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noStore())
+                .body(new DrawView(drawn, Instant.ofEpochMilli(record.opensAtMs()), draw.commitment(), draw.seed(),
+                        drawn ? draw.lobbySize() : null, drawn ? Instant.ofEpochMilli(draw.drawnAtMs()) : null,
+                        drawn ? record.order().stream().map(hash -> new Place(hash, hash.equals(own))).toList()
+                                : null));
     }
 
     private View view(RoomStore.Entry entry) {
         return switch (entry.state()) {
-            case LOBBY -> new View("LOBBY", null, null,
+            case LOBBY -> View.of("LOBBY", null, null,
                     pollAfter(Math.ceilDiv(Math.max(0, entry.msUntilOpen()), 1000), properties.maxPollSeconds(),
                             entry.abandonMs()),
                     null, null, Instant.ofEpochMilli(entry.opensAtMs()));
             case WAITING -> {
                 long perSecond = Math.max(1, entry.rate());
                 long estimate = Math.ceilDiv(entry.position(), perSecond);
-                yield new View("WAITING", entry.position(), estimate,
+                yield View.of("WAITING", entry.position(), estimate,
                         pollAfter(estimate, Math.ceilDiv(estimate, 4), entry.abandonMs()), null, null, null);
             }
-            case ADMITTED -> new View("ADMITTED", null, null, null, entry.token(),
+            case ADMITTED -> View.of("ADMITTED", null, null, null, entry.token(),
                     Instant.ofEpochMilli(entry.expiresAtMs()), null);
-            default -> new View(entry.state().name(), null, null, null, null, null, null);
+            default -> View.of(entry.state().name(), null, null, null, null, null, null);
         };
     }
 

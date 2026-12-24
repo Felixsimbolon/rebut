@@ -41,6 +41,16 @@ public class RateLimitFilter {
                 limit(kind, "ip:" + request.headers().firstHeader(CLIENT_ADDRESS_HEADER), request, next);
     }
 
+    /** For a read anyone may make: counted against the buyer id when one is sent, the caller's address when not. */
+    public HandlerFilterFunction<ServerResponse, ServerResponse> forBuyerOrAddress(BucketKind kind) {
+        return (request, next) -> {
+            String buyerId = request.headers().firstHeader(BUYER_HEADER);
+            String caller = buyerId == null || buyerId.isBlank()
+                    ? "address:" + request.servletRequest().getRemoteAddr() : buyerId;
+            return limit(kind, caller, request, next);
+        };
+    }
+
     private ServerResponse limit(BucketKind kind, String key, ServerRequest request,
             HandlerFunction<ServerResponse> next) throws Exception {
         RateLimiter.Decision decision = limiter.check(kind, key);

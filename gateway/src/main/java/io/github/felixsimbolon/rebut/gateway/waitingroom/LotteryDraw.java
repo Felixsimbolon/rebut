@@ -1,10 +1,12 @@
 package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HexFormat;
 import java.util.List;
 
@@ -27,17 +29,30 @@ public final class LotteryDraw {
         return HEX.formatHex(bytes);
     }
 
+    /** What is published when the opening time is set, before anyone knows who will be in the lobby. */
+    public static String commitment(String seed) {
+        return sha256(seed);
+    }
+
+    /** Lower case hex, of the UTF-8 bytes. A buyer appears in the public draw as this of their id. */
+    public static String sha256(String text) {
+        try {
+            return HEX.formatHex(MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("Every Java runtime has SHA-256", e);
+        }
+    }
+
     /**
      * The order the lobby is let into the line, first place first.
      *
-     * @param lobby the buyer ids that were in the lobby, in any order
-     * @param seed  32 hex digits, as the room status reports it
+     * @param lobby the {@link #sha256} of each buyer id that was in the lobby, in any order
+     * @param seed  32 hex digits, as the draw reveals it
      */
     public static List<String> order(Collection<String> lobby, String seed) {
         List<String> buyers = new ArrayList<>(lobby);
-        // The byte order Redis sorts by, which is not Java's order for every non-ASCII id.
-        buyers.sort((a, b) -> Arrays.compareUnsigned(a.getBytes(StandardCharsets.UTF_8),
-                b.getBytes(StandardCharsets.UTF_8)));
+        // Hex digits sort the same here and in Redis.
+        Collections.sort(buyers);
         Xorshift128 random = new Xorshift128(seed);
         for (int i = buyers.size(); i > 1; i--) {
             int j = (int) (random.next() % i);

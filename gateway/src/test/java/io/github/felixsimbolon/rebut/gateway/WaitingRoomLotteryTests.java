@@ -10,10 +10,13 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -74,9 +77,13 @@ class WaitingRoomLotteryTests {
         Instant opensAt = Instant.now().plusSeconds(5);
         open(2, "60s", opensAt);
         List<String> early = buyers("early", 8);
+        String seedAtOpen = storedSeed();
+        String commitment = LotteryDraw.commitment(seedAtOpen);
         for (String buyer : early) {
             JsonNode view = RoomClient.json(client.join(eventId, buyer));
             assertThat(view.path("status").asString()).isEqualTo("LOBBY");
+            assertThat(view.path("drawCommitment").asString()).isEqualTo(commitment);
+            assertThat(view.has("drawSeed")).isFalse();
             assertThat(view.has("position")).isFalse();
             assertThat(Instant.parse(view.path("opensAt").asString())).isEqualTo(Instant.ofEpochMilli(opensAt.toEpochMilli()));
             assertThat(view.path("pollAfterSeconds").asInt()).isBetween(1, 5);
@@ -84,6 +91,18 @@ class WaitingRoomLotteryTests {
         assertThat(RoomClient.status(client.join(eventId, early.getFirst()))).isEqualTo("LOBBY");
         assertThat(roomStatus().path("lobby").asInt()).isEqualTo(early.size());
         assertThat(roomStatus().path("drawn").asBoolean()).isFalse();
+
+        // Nothing public or on the management port shows the seed before the draw.
+        assertThat(client.me(eventId, early.getFirst()).body()).doesNotContain(seedAtOpen);
+        assertThat(management.get("/actuator/waitingroom/" + eventId).body()).doesNotContain(seedAtOpen);
+        HttpResponse<String> before = readDraw();
+        assertThat(before.statusCode()).isEqualTo(200);
+        assertThat(before.body()).doesNotContain(seedAtOpen);
+        assertThat(RoomClient.json(before).path("drawCommitment").asString()).isEqualTo(commitment);
+        assertThat(RoomClient.json(before).has("lobby")).isFalse();
+        // Another opening time while buyers wait moves the time and nothing else.
+        open(2, "60s", opensAt.plusMillis(500));
+        assertThat(storedSeed()).isEqualTo(seedAtOpen);
 
         await().atMost(Duration.ofSeconds(20)).pollInterval(Duration.ofMillis(100))
                 .until(() -> roomStatus().path("drawn").asBoolean());
@@ -93,7 +112,12 @@ class WaitingRoomLotteryTests {
         assertThat(drawn.path("lobbySize").asInt()).isEqualTo(early.size());
         assertThat(drawn.path("lobby").asInt()).isZero();
         String seed = drawn.path("drawSeed").asString();
-        assertThat(seed).matches("[0-9a-f]{32}");
+        assertThat(seed).as("the seed that was committed to").isEqualTo(seedAtOpen).matches("[0-9a-f]{32}");
+        JsonNode afterDraw = RoomClient.json(client.me(eventId, early.getFirst()));
+        assertThat(afterDraw.path("drawSeed").asString()).isEqualTo(seed);
+        assertThat(afterDraw.path("drawCommitment").asString()).isEqualTo(commitment);
+        assertThat(afterDraw.path("lobbySize").asInt()).isEqualTo(early.size());
+        assertThat(afterDraw.has("drawnAt")).isTrue();
 
         List<String> everyone = new ArrayList<>(early);
         everyone.add(late);
@@ -103,11 +127,27 @@ class WaitingRoomLotteryTests {
                 .sorted(Comparator.comparingLong(buyer -> Long.parseLong(
                         (String) redis.opsForHash().get("wr:token:" + eventId + ":" + buyer, "tick"))))
                 .toList();
-        List<String> expected = new ArrayList<>(LotteryDraw.order(early, seed));
+        Map<String, String> byHash = early.stream()
+                .collect(Collectors.toMap(LotteryDraw::sha256, Function.identity()));
+        List<String> drawnHashes = LotteryDraw.order(byHash.keySet(), seed);
+        List<String> expected = new ArrayList<>(drawnHashes.stream().map(byHash::get).toList());
         expected.add(late);
         assertThat(admitted).isEqualTo(expected);
 
+        JsonNode record = RoomClient.json(new Http(port).get("/events/" + eventId + "/queue/draw",
+                "X-Buyer-Id", early.getFirst()));
+        List<String> listed = new ArrayList<>();
+        record.path("lobby").forEach(place -> {
+            listed.add(place.path("buyerHash").asString());
+            assertThat(place.path("you").asBoolean())
+                    .isEqualTo(place.path("buyerHash").asString().equals(LotteryDraw.sha256(early.getFirst())));
+        });
+        assertThat(listed).as("the public list, in drawn order").isEqualTo(drawnHashes);
+        assertThat(record.path("drawSeed").asString()).isEqualTo(seed);
+        assertThat(readDraw().body()).as("no buyer id in the public list").doesNotContain("early-");
+
         client.close(eventId);
+        assertThat(readDraw().statusCode()).isEqualTo(404);
         assertThat(redis.keys("wr:drawn:" + eventId)).isEmpty();
     }
 
@@ -160,6 +200,15 @@ class WaitingRoomLotteryTests {
                 "{\"rate\":" + rate + ",\"tokenWindow\":\"60s\",\"abandonAfter\":\"" + abandonAfter
                         + "\",\"opensAt\":\"" + opensAt + "\"}", "Content-Type", "application/json");
         assertThat(response.statusCode()).as(response.body()).isEqualTo(200);
+    }
+
+    private String storedSeed() {
+        return (String) redis.opsForHash().get("wr:config:" + eventId, "seed");
+    }
+
+    /** As anyone would ask for it: no buyer id. */
+    private HttpResponse<String> readDraw() {
+        return new Http(port).get("/events/" + eventId + "/queue/draw");
     }
 
     private JsonNode roomStatus() {

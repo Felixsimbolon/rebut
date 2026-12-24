@@ -140,6 +140,7 @@ class WaitingRoomEndpoint {
             view.put("opensAt", Instant.ofEpochMilli(room.opensAtMs()).toString());
             view.put("lobby", room.lobby());
             view.put("drawn", room.drawSeed() != null);
+            view.put("drawCommitment", room.drawCommitment());
             if (room.drawSeed() != null) {
                 view.put("drawSeed", room.drawSeed());
                 view.put("lobbySize", room.lobbySize());

@@ -24,6 +24,13 @@ class LotteryDrawTest {
                 .containsExactly("alice", "dewi", "farid", "gita", "eka", "carol", "bob", "hana");
     }
 
+    /** The expected digest was computed outside Java, over the seed's 32 characters and not the 16 bytes they spell. */
+    @Test
+    void theCommitmentIsTheSha256OfTheSeedsHexDigits() {
+        assertThat(LotteryDraw.commitment(SEED))
+                .isEqualTo("67212462231402852f818d095bb0c2bf1f422ede8b9025878ff2a89fc383f6ef");
+    }
+
     @Test
     void theSameSeedGivesTheSameOrderHoweverTheLobbyIsListed() {
         List<String> shuffled = new ArrayList<>(LOBBY);
