@@ -14,6 +14,7 @@ import static io.gatling.javaapi.core.CoreDsl.pause;
 import static io.gatling.javaapi.core.CoreDsl.rampUsers;
 import static io.gatling.javaapi.core.CoreDsl.scenario;
 import static io.gatling.javaapi.http.HttpDsl.http;
+import static io.gatling.javaapi.http.HttpDsl.sse;
 import static io.gatling.javaapi.http.HttpDsl.status;
 
 import io.gatling.javaapi.core.Assertion;
@@ -24,6 +25,8 @@ import io.gatling.javaapi.core.Session;
 import io.gatling.javaapi.core.Simulation;
 import io.gatling.javaapi.http.HttpProtocolBuilder;
 import io.gatling.javaapi.http.HttpRequestActionBuilder;
+import io.gatling.javaapi.http.SseMessageCheck;
+import io.gatling.http.action.sse.SseInboundMessage;
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
@@ -72,6 +75,10 @@ import java.util.stream.Stream;
  * <p>-Dreserved=true rushes numbered seats instead, 20 to a row: -DexactShare percent of the buyers (50 by default)
  * each name neighbouring seats among the first -DfrontSeats (40), so they fight for the same ones, and the rest ask
  * for the best available. A buyer who loses a seat ends as FAILED.
+ *
+ * <p>
+ * With -Dpush=true a buyer holds the order stream (GET /orders/{id}/stream) instead of reading the order every second.
+ * The default is polling. A buyer whose stream is refused (503 at the gateway's limit) counts it as failed and polls.
  */
 public class TicketRushSimulation extends Simulation {
 
@@ -95,6 +102,7 @@ public class TicketRushSimulation extends Simulation {
     private static final int EXACT_SHARE = Integer.getInteger("exactShare", 50);
     private static final int FRONT_SEATS = Integer.getInteger("frontSeats", 40);
     private static final int SEATS_PER_ROW = 20;
+    private static final boolean PUSH = Boolean.getBoolean("push");
 
     /** About how often a status page refreshes; faster polling turns the test into a read benchmark. */
     private static final Duration POLL = Duration.ofSeconds(1);
@@ -102,6 +110,10 @@ public class TicketRushSimulation extends Simulation {
     private static final int MAX_POLLS = 240;
     /** The queue is polled as the gateway says (1 to 5 s); this lets a buyer wait about ten minutes at most. */
     private static final int MAX_QUEUE_POLLS = 600;
+    /** How often a buyer holding a stream looks at what has arrived on it; this sends nothing. */
+    private static final Duration STREAM_LOOK = Duration.ofMillis(200);
+    /** The status in an order stream message, which Gatling hands over as the JSON of the whole event. */
+    private static final Pattern STREAM_STATUS = Pattern.compile("\"status\":\"([A-Z_]+)\"");
 
     private static final Set<String> IN_QUEUE = Set.of("LOBBY", "WAITING");
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
@@ -125,7 +137,8 @@ public class TicketRushSimulation extends Simulation {
     private final HttpProtocolBuilder protocol = http.baseUrl(GATEWAY)
             .contentTypeHeader("application/json")
             .acceptHeader("application/json")
-            .shareConnections();
+            .shareConnections()
+            .sseUnmatchedInboundMessageBufferSize(20);
 
     private final Iterator<Map<String, Object>> buyers = Stream.generate((Supplier<Map<String, Object>>) () -> {
         String buyer = "buyer-" + UUID.randomUUID();
@@ -201,6 +214,46 @@ public class TicketRushSimulation extends Simulation {
                                 .exec(session -> session.set("polls", session.getInt("polls") + 1))));
     }
 
+    // The first event is the order's status at the time of connecting; the check waits for it.
+    private final SseMessageCheck firstStatus = sse.checkMessage("first status")
+            .check(jsonPath("$.data.status").saveAs("status"));
+
+    private final ChainBuilder openOrderStream = doIf(session -> PUSH && session.contains("orderId")).then(
+            exec(sse("order stream").sseName("order")
+                    .get("/orders/#{orderId}/stream")
+                    .header("Authorization", "#{auth}")
+                    .header("Accept", "text/event-stream")
+                    .await(30).on(firstStatus))
+                    .exec(session -> session.set("streaming", !session.isFailed()).markAsSucceeded()));
+
+    private final ChainBuilder closeOrderStream = doIf(TicketRushSimulation::streaming).then(
+            exec(sse("order stream close").sseName("order").close()));
+
+    private static boolean streaming(Session session) {
+        return session.contains("streaming") && session.getBoolean("streaming");
+    }
+
+    private static Session latestStatus(List<SseInboundMessage> messages, Session session) {
+        for (SseInboundMessage message : messages) {
+            Matcher status = STREAM_STATUS.matcher(message.message());
+            if (status.find()) {
+                session = session.set("status", status.group(1));
+            }
+        }
+        return session;
+    }
+
+    /** Waits on the stream if the buyer holds one. Whoever is still waiting after that, or holds none, polls. */
+    private ChainBuilder waitWhile(Set<String> statuses) {
+        return doIf(TicketRushSimulation::streaming).then(
+                exec(session -> session.set("waitUntil", System.currentTimeMillis() + POLL.toMillis() * MAX_POLLS))
+                        .exec(asLongAs(session -> statuses.contains(session.getString("status"))
+                                && System.currentTimeMillis() < session.getLong("waitUntil"))
+                                .on(pause(STREAM_LOOK).exec(
+                                        sse.processUnmatchedMessages("order", TicketRushSimulation::latestStatus)))))
+                .exec(pollWhile(statuses));
+    }
+
     private HttpRequestActionBuilder placeOrder(boolean withToken) {
         HttpRequestActionBuilder request = http("place order")
                 .post("/orders")
@@ -231,7 +284,8 @@ public class TicketRushSimulation extends Simulation {
                         .exitHereIfFailed()
                         .exec(soldOutAtTheDoor)
                         .exec(stamp("orderDoneMs"))
-                        .exec(pollWhile(WAITING_FOR_TICKETS)))
+                        .exec(openOrderStream)
+                        .exec(waitWhile(WAITING_FOR_TICKETS)))
                 .exec(noteFrom("firstOutcome", "status"));
     }
 
@@ -242,7 +296,7 @@ public class TicketRushSimulation extends Simulation {
                             .header("Authorization", "#{auth}")
                             .body(StringBody("{\"paymentMethod\":\"#{paymentMethod}\"}"))
                             .check(status().is(202), jsonPath("$.status").saveAs("status")))
-                            .exec(pollWhile(WAITING_FOR_PAYMENT))));
+                            .exec(waitWhile(WAITING_FOR_PAYMENT))));
 
     private final ChainBuilder joinAndWait = group("queue wait").on(
             exec(session -> session.set("queuePolls", 0))
@@ -281,8 +335,8 @@ public class TicketRushSimulation extends Simulation {
             .exec(group("arrival to final outcome").on(
                     WAITING_ROOM
                             ? joinAndWait.exec(doIf(session -> "ADMITTED".equals(session.getString("queue")))
-                                    .then(orderToHeldOrSoldOut(true).exec(payAndFollow)))
-                            : orderToHeldOrSoldOut(false).exec(payAndFollow)))
+                                    .then(orderToHeldOrSoldOut(true).exec(payAndFollow).exec(closeOrderStream)))
+                            : orderToHeldOrSoldOut(false).exec(payAndFollow).exec(closeOrderStream)))
             .exec(noteFrom("finalStatus", "status"))
             .exec(stamp("endMs"));
 
@@ -327,9 +381,15 @@ public class TicketRushSimulation extends Simulation {
         String all = "arrival to final outcome";
         List<Assertion> assertions = new ArrayList<>(List.of(
                 details(all, "order to held or sold out", "place order").failedRequests().percent().lt(1.0),
-                details(all, "order to held or sold out", "read order").failedRequests().percent().lt(1.0),
-                details(all, "pay to final result", "pay").failedRequests().percent().lt(1.0),
-                details(all, "pay to final result", "read order").failedRequests().percent().lt(1.0)));
+                details(all, "pay to final result", "pay").failedRequests().percent().lt(1.0)));
+        // An assertion on a request that was never sent fails the run, and with push no order is read unless a stream
+        // gave nothing.
+        if (PUSH) {
+            assertions.add(details(all, "order to held or sold out", "order stream").failedRequests().percent().lt(1.0));
+        } else {
+            assertions.add(details(all, "order to held or sold out", "read order").failedRequests().percent().lt(1.0));
+            assertions.add(details(all, "pay to final result", "read order").failedRequests().percent().lt(1.0));
+        }
         if (WAITING_ROOM) {
             assertions.add(details(all, "queue wait", "join queue").failedRequests().percent().lt(1.0));
             assertions.add(details(all, "queue wait", "queue status").failedRequests().percent().lt(1.0));
