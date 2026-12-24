@@ -59,14 +59,17 @@ class WaitingRoomEndpoint {
      */
     @WriteOperation
     public WebEndpointResponse<Map<String, Object>> open(@Selector String eventId, @Nullable Integer rate,
-            @Nullable Duration tokenWindow, @Nullable Duration abandonAfter, @Nullable String opensAt) {
+            @Nullable Duration tokenWindow, @Nullable Duration abandonAfter, @Nullable String opensAt,
+            @Nullable String mode, @Nullable Integer minRate, @Nullable Integer maxRate, @Nullable Duration targetP95,
+            @Nullable Double maxErrorShare) {
         String event = EventIds.canonical(eventId);
         if (event == null) {
             return error(400, "The event id is not a valid id");
         }
         RoomSettings settings;
         try {
-            settings = RoomSettings.of(rate, tokenWindow, abandonAfter, opensAt, properties);
+            settings = RoomSettings.of(rate, tokenWindow, abandonAfter, opensAt, mode, minRate, maxRate, targetP95,
+                    maxErrorShare, properties);
         } catch (IllegalArgumentException e) {
             return error(400, e.getMessage());
         }
@@ -112,12 +115,27 @@ class WaitingRoomEndpoint {
         Map<String, Object> view = new LinkedHashMap<>();
         view.put("eventId", eventId);
         view.put("open", true);
+        view.put("mode", room.adaptive() == null ? "FIXED" : "ADAPTIVE");
         view.put("rate", room.rate());
         view.put("tokenWindowSeconds", room.tokenWindowMs() / 1000.0);
         view.put("abandonAfterSeconds", room.abandonMs() / 1000.0);
         view.put("queued", room.queued());
         view.put("admitted", room.admitted());
         view.put("soldOut", room.soldOut());
+        if (room.adaptive() != null) {
+            view.put("minRate", room.adaptive().minRate());
+            view.put("maxRate", room.adaptive().maxRate());
+            view.put("targetP95Ms", room.adaptive().targetP95().toMillis());
+            view.put("maxErrorShare", room.adaptive().maxErrorShare());
+            if (room.lastP95Ms() != null) {
+                view.put("lastP95Ms", room.lastP95Ms());
+                view.put("lastErrorShare", room.lastErrorShare());
+            }
+            if (room.lastAdjustAtMs() != null) {
+                view.put("lastAdjustedAt", Instant.ofEpochMilli(room.lastAdjustAtMs()).toString());
+                view.put("lastDirection", room.lastDirection());
+            }
+        }
         if (room.opensAtMs() != null) {
             view.put("opensAt", Instant.ofEpochMilli(room.opensAtMs()).toString());
             view.put("lobby", room.lobby());

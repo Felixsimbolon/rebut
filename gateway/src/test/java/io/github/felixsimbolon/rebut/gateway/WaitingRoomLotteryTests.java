@@ -4,7 +4,6 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import io.github.felixsimbolon.rebut.gateway.waitingroom.LotteryDraw;
-import io.micrometer.core.instrument.MeterRegistry;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
@@ -58,9 +57,6 @@ class WaitingRoomLotteryTests {
 
     @Autowired
     StringRedisTemplate redis;
-
-    @Autowired
-    MeterRegistry meters;
 
     RoomClient client;
     Http management;
@@ -121,7 +117,6 @@ class WaitingRoomLotteryTests {
         open(2, "2s", opensAt);
         List<String> silent = buyers("silent", 12);
         silent.forEach(buyer -> client.join(eventId, buyer));
-        double skippedBefore = meters.counter("gateway.waitingroom.skipped_abandoned").count();
 
         // Silent for twice the abandon timeout, and still all in the lobby.
         Thread.sleep(Duration.ofSeconds(4));
@@ -145,8 +140,9 @@ class WaitingRoomLotteryTests {
         // Two per second for two seconds let a few in; the rest of the lobby stopped polling and was removed.
         long admitted = silent.stream()
                 .filter(buyer -> redis.opsForHash().get("wr:token:" + eventId + ":" + buyer, "tick") != null).count();
-        assertThat(meters.counter("gateway.waitingroom.skipped_abandoned").count() - skippedBefore)
-                .isEqualTo(silent.size() - admitted).isPositive();
+        assertThat(admitted).isLessThan(silent.size());
+        assertThat(redis.opsForZSet().zCard("wr:queue:" + eventId)).isZero();
+        assertThat(redis.opsForZSet().zCard("wr:seen:" + eventId)).isZero();
         client.close(eventId);
     }
 

@@ -7,6 +7,7 @@ import static org.springframework.cloud.gateway.server.mvc.handler.HandlerFuncti
 import io.github.felixsimbolon.rebut.gateway.ratelimit.BucketKind;
 import io.github.felixsimbolon.rebut.gateway.ratelimit.RateLimitFilter;
 import io.github.felixsimbolon.rebut.gateway.waitingroom.OrderAdmission;
+import io.github.felixsimbolon.rebut.gateway.waitingroom.OrderHealth;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -22,12 +23,13 @@ class GatewayRoutes {
     /** The only route that needs an admission token, and only when the order is for a category with an open room. */
     @Bean
     RouterFunction<ServerResponse> orderPlaceRoute(GatewayProperties properties, RateLimitFilter rateLimit,
-            OrderAdmission admission) {
+            OrderAdmission admission, OrderHealth health) {
         return route("order-place")
                 .POST("/orders", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.WRITE))
                 .filter(admission.requireToken())
+                .filter(health.measure())
                 .before(uri(properties.orderUrl()))
                 .build();
     }

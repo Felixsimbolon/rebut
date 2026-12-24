@@ -18,9 +18,25 @@ import org.springframework.util.unit.DataSize;
  * @param maxPollSeconds          longest a waiting buyer is told to wait before polling again
  * @param sweepLimit              most abandoned buyers removed from one room in one tick, so one tick cannot hold Redis for long
  * @param maxOrderBody            largest POST body read while a room is open, to find the category in it
+ * @param healthWindow            length of the windows Order's answers are counted in, for adaptive rooms
+ * @param adjustInterval          least time between two looks at an adaptive room's rate; the health window when unset
+ * @param rateStep                added to an adaptive room's rate after a good window
+ * @param minSamples              orders a window needs before it may raise the rate
+ * @param defaultMinRate          lowest rate of an adaptive room when the admin does not say
+ * @param defaultMaxRate          highest rate of an adaptive room when the admin does not say
+ * @param defaultTargetP95        p95 of POST /orders an adaptive room aims to stay at or under, when the admin does not say
+ * @param defaultMaxErrorShare    share of failed orders, 0 to 1, an adaptive room accepts, when the admin does not say
  */
 @ConfigurationProperties("gateway.waiting-room")
 public record WaitingRoomProperties(Duration tick, int defaultRate, Duration defaultTokenWindow,
         Duration defaultAbandonAfter, Duration soldOutCheckInterval, Duration inventoryTimeout, Duration retryAfter,
-        Duration redisTimeout, int maxPollSeconds, int sweepLimit, DataSize maxOrderBody) {
+        Duration redisTimeout, int maxPollSeconds, int sweepLimit, DataSize maxOrderBody, Duration healthWindow,
+        Duration adjustInterval, int rateStep, int minSamples, int defaultMinRate, int defaultMaxRate,
+        Duration defaultTargetP95, double defaultMaxErrorShare) {
+
+    public WaitingRoomProperties {
+        if (adjustInterval == null) {
+            adjustInterval = healthWindow;
+        }
+    }
 }

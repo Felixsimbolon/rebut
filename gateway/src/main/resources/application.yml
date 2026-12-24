@@ -126,3 +126,17 @@ gateway:
     sweep-limit: 1000
     # While a room is open the gateway reads the order body to find the category; larger bodies get 413.
     max-order-body: 16KB
+    # The rest is for rooms opened with mode ADAPTIVE. All of it is starting values, not tuned from measurements.
+    # Each instance counts how Order answered POST /orders over windows of this length and adds them up in Redis.
+    health-window: 5s
+    # Least time between two changes of a room's rate; the health window when left out.
+    # adjust-interval: 5s
+    # Added to the rate after a good window; a bad one halves it.
+    rate-step: 2
+    # Fewer orders than this in a window do not raise the rate.
+    min-samples: 10
+    # Used when the admin opens an adaptive room without them.
+    default-min-rate: 1
+    default-max-rate: 100
+    default-target-p95: 1s
+    default-max-error-share: 0.05

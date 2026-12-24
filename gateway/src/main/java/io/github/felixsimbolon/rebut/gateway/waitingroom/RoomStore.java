@@ -53,9 +53,16 @@ class RoomStore {
      * @param lobby     buyers waiting for the draw
      * @param opensAtMs null for a room without a lottery
      * @param drawSeed  null until the draw has run, as are lobbySize and drawnAtMs
+     * @param adaptive  null for a room with a fixed rate
+     * @param lastP95Ms p95 and error share of the last window that was judged, null before the first
      */
     record RoomStatus(int rate, long tokenWindowMs, long abandonMs, long tickMs, long queued, long admitted,
-            boolean soldOut, long lobby, Long opensAtMs, String drawSeed, Long lobbySize, Long drawnAtMs) {
+            boolean soldOut, long lobby, Long opensAtMs, String drawSeed, Long lobbySize, Long drawnAtMs,
+            RoomSettings.Adaptive adaptive, Long lastP95Ms, Double lastErrorShare, Long lastAdjustAtMs,
+            String lastDirection) {
+    }
+
+    record ClaimedWindow(long startMs, OrderWindow window) {
     }
 
     /**
@@ -73,6 +80,11 @@ class RoomStore {
     private static final DefaultRedisScript<Long> CLOSE = script("close", Long.class);
     private static final DefaultRedisScript<List> STATUS = script("status");
     private static final DefaultRedisScript<Long> SOLD_OUT = script("soldout", Long.class);
+    private static final DefaultRedisScript<Long> HEALTH_ADD = script("health-add", Long.class);
+    private static final DefaultRedisScript<List> HEALTH_CLAIM = script("health-claim");
+    private static final DefaultRedisScript<Long> ADJUST = script("adjust", Long.class);
+    /** A window is read one window after it ends; the rest of the lifetime is slack for a late reader. */
+    private static final int HEALTH_WINDOWS_KEPT = 4;
 
     private final StringRedisTemplate redis;
     private final RoomMetrics metrics;
@@ -122,7 +134,19 @@ class RoomStore {
                 Long.parseLong(config.get("tokenWindowMs")), Long.parseLong(config.get("abandonMs")),
                 Long.parseLong(config.get("tickMs")), number(reply, 0), number(reply, 1), number(reply, 2) == 1,
                 number(reply, 3), optionalLong(config, "opensAtMs"), config.get("drawSeed"),
-                optionalLong(config, "lobbySize"), optionalLong(config, "drawnAtMs")));
+                optionalLong(config, "lobbySize"), optionalLong(config, "drawnAtMs"), adaptive(config),
+                optionalLong(config, "lastP95Ms"),
+                config.containsKey("lastErrorShare") ? Double.valueOf(config.get("lastErrorShare")) : null,
+                optionalLong(config, "lastAdjustAtMs"), config.get("lastDirection")));
+    }
+
+    private static RoomSettings.Adaptive adaptive(Map<String, String> config) {
+        if (!"ADAPTIVE".equals(config.get("mode"))) {
+            return null;
+        }
+        return new RoomSettings.Adaptive(Integer.parseInt(config.get("minRate")),
+                Integer.parseInt(config.get("maxRate")), Duration.ofMillis(Long.parseLong(config.get("targetP95Ms"))),
+                Double.parseDouble(config.get("maxErrorShare")));
     }
 
     void open(String eventId, RoomSettings settings, Duration tick, List<String> categoryIds) {
@@ -130,6 +154,11 @@ class RoomStore {
                 Long.toString(settings.tokenWindow().toMillis()), Long.toString(settings.abandonAfter().toMillis()),
                 Long.toString(tick.toMillis()),
                 settings.opensAt() == null ? "" : Long.toString(settings.opensAt().toEpochMilli())));
+        RoomSettings.Adaptive adaptive = settings.adaptive();
+        args.addAll(adaptive == null
+                ? List.of("FIXED", "", "", "", "")
+                : List.of("ADAPTIVE", Integer.toString(adaptive.minRate()), Integer.toString(adaptive.maxRate()),
+                        Long.toString(adaptive.targetP95().toMillis()), Double.toString(adaptive.maxErrorShare())));
         args.addAll(categoryIds);
         run(() -> redis.execute(OPEN, List.of(configKey(eventId), ROOMS, CATEGORIES), args.toArray()));
     }
@@ -138,7 +167,7 @@ class RoomStore {
         Long closed = run(() -> redis.execute(CLOSE,
                 List.of(configKey(eventId), ROOMS, CATEGORIES, queueKey(eventId), seenKey(eventId),
                         admittedKey(eventId), seqKey(eventId), soldOutKey(eventId), lobbyKey(eventId),
-                        drawnLobbyKey(eventId)),
+                        drawnLobbyKey(eventId), adjustKey(eventId)),
                 eventId, tokenPrefix(eventId)));
         return closed != null && closed == 1;
     }
@@ -161,6 +190,43 @@ class RoomStore {
                     number(reply, 3), number(reply, 4));
             default -> AdmitResult.NOT_RUN;
         };
+    }
+
+    /**
+     * Adds what one instance saw of Order to the current window. A failure is thrown as it is, not counted as a room
+     * failure: no buyer waits on this call.
+     */
+    void addHealth(OrderWindow seen, Duration window) {
+        List<String> args = new ArrayList<>(List.of(HEALTH_PREFIX, Long.toString(window.toMillis()),
+                Long.toString(window.toMillis() * HEALTH_WINDOWS_KEPT)));
+        seen.fields().forEach((field, count) -> {
+            args.add(field);
+            args.add(Long.toString(count));
+        });
+        redis.execute(HEALTH_ADD, List.of(), args.toArray());
+    }
+
+    /** The last complete window, for the one caller per interval that may move the room's rate. */
+    Optional<ClaimedWindow> claimAdjustment(String eventId, Duration interval, Duration window) {
+        List<?> reply = run(() -> redis.execute(HEALTH_CLAIM, List.of(configKey(eventId), adjustKey(eventId)),
+                Long.toString(interval.toMillis()), Long.toString(window.toMillis()), HEALTH_PREFIX));
+        if (reply == null || reply.isEmpty()) {
+            return Optional.empty();
+        }
+        Map<String, String> fields = new HashMap<>();
+        for (int i = 1; i + 1 < reply.size(); i += 2) {
+            fields.put(text(reply, i), text(reply, i + 1));
+        }
+        return Optional.of(new ClaimedWindow(Long.parseLong(text(reply, 0)), OrderWindow.of(fields)));
+    }
+
+    /** False when the room was changed or closed since its rate was read, so nothing was stored. */
+    boolean recordAdjustment(String eventId, int fromRate, Aimd.Decision decision, OrderWindow window,
+            long windowStartMs) {
+        Long stored = run(() -> redis.execute(ADJUST, List.of(configKey(eventId)), Integer.toString(fromRate),
+                Integer.toString(decision.rate()), Long.toString(windowStartMs), Long.toString(window.p95Ms()),
+                Double.toString(window.errorShare()), decision.direction().name()));
+        return stored != null && stored == 1;
     }
 
     Set<String> openRooms() {
@@ -218,6 +284,7 @@ class RoomStore {
 
     private static final String ROOMS = "wr:rooms";
     private static final String CATEGORIES = "wr:categories";
+    private static final String HEALTH_PREFIX = "wr:health:";
 
     private static String configKey(String eventId) {
         return "wr:config:" + eventId;
@@ -246,6 +313,10 @@ class RoomStore {
     /** The members of the last draw, kept until the room closes so the draw can be redone from its seed. */
     private static String drawnLobbyKey(String eventId) {
         return "wr:drawn:" + eventId;
+    }
+
+    private static String adjustKey(String eventId) {
+        return "wr:adjust:" + eventId;
     }
 
     private static String soldOutKey(String eventId) {
