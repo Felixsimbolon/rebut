@@ -237,25 +237,34 @@ public class Holds {
                         FROM hold WHERE order_id = :orderId
                         """)
                 .param("orderId", orderId)
-                .query(this::mapHold)
-                .optional();
+                .query(Holds::mapHold)
+                .optional()
+                .map(this::withSeats);
     }
 
-    private Hold mapHold(ResultSet rs, int row) throws SQLException {
-        UUID orderId = rs.getObject("order_id", UUID.class);
+    // A second query, after the first has given its connection back. Only a live or sold hold has seats.
+    private Hold withSeats(Hold hold) {
+        if (hold.status() != HoldStatus.HELD && hold.status() != HoldStatus.CONFIRMED) {
+            return hold;
+        }
+        return new Hold(hold.orderId(), hold.categoryId(), hold.quantity(), hold.status(), hold.expiresAt(), null,
+                seats.labelsOfOrder(hold.orderId()));
+    }
+
+    private static Hold mapHold(ResultSet rs, int row) throws SQLException {
         OffsetDateTime expiresAt = rs.getObject("expires_at", OffsetDateTime.class);
         HoldStatus status = HoldStatus.valueOf(rs.getString("status"));
         // Holds rejected before reserved seating have no stored reason: they were all sold out.
         String reason = rs.getString("reason");
         Reason rejection = status != HoldStatus.REJECTED ? null : reason == null ? Reason.SOLD_OUT : Reason.valueOf(reason);
         return new Hold(
-                orderId,
+                rs.getObject("order_id", UUID.class),
                 rs.getObject("category_id", UUID.class),
                 rs.getInt("quantity"),
                 status,
                 expiresAt == null ? null : expiresAt.toInstant(),
                 rejection,
-                seats.labelsOfOrder(orderId));
+                List.of());
     }
 
     static OffsetDateTime utc(Instant instant) {
