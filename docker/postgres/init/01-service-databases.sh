@@ -19,3 +19,5 @@ create_service_db payment "$PAYMENT_DB_PASSWORD"
 create_service_db notification "${NOTIFICATION_DB_PASSWORD:-notification_pw}"
 # The demo's accounts. Defaulted for the same reason.
 create_service_db demo "${DEMO_DB_PASSWORD:-demo_pw}"
+# Accounts and signing keys.
+create_service_db identity "${IDENTITY_DB_PASSWORD:-identity_pw}"

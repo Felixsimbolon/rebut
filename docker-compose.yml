@@ -25,6 +25,7 @@ services:
       PAYMENT_DB_PASSWORD: payment_pw
       NOTIFICATION_DB_PASSWORD: notification_pw
       DEMO_DB_PASSWORD: demo_pw
+      IDENTITY_DB_PASSWORD: identity_pw
     # The infrastructure ports stay open so a service can be run from the IDE against this stack.
     ports:
       - "5432:5432"
@@ -221,6 +222,34 @@ services:
       mailpit:
         condition: service_started
 
+  # Accounts and the signed tokens the gateway takes buyers from. No published port: buyers reach /auth/** through the
+  # gateway. Its management port 9086 has the key rotation call, and anything on this network can call it and the
+  # internal token endpoint.
+  identity-service:
+    <<: *spring-service
+    mem_limit: 384m
+    build:
+      context: .
+      args:
+        SERVICE: identity-service
+    environment:
+      <<: *spring-env
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/identity_db
+      SPRING_DATASOURCE_USERNAME: identity_user
+      SPRING_DATASOURCE_PASSWORD: identity_pw
+      # Local default so the Manage events page works at once. It is a public password: change it anywhere but your own machine.
+      IDENTITY_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
+      IDENTITY_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-admin-local-pw}
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:9086/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+      start_period: 180s
+    depends_on:
+      postgres:
+        condition: service_healthy
+
   # The only service with a published port. Buyers come in here and the rate limit is applied here.
   gateway:
     <<: *spring-service
@@ -235,6 +264,9 @@ services:
       SPRING_DATA_REDIS_HOST: redis
       GATEWAY_ORDERURL: http://order-service:8080
       GATEWAY_INVENTORYURL: http://inventory-service:8080
+      GATEWAY_IDENTITYURL: http://identity-service:8080
+      # The demo calls in for its visitors and names their address, which is what public routes are counted by.
+      GATEWAY_TRUSTEDPROXIES: demo
       # 60% like Order; see the comment there.
       MAX_RAM_PERCENTAGE: "60"
     # Health and metrics are on the management port 9081, which is not published; /actuator on 8080 is a 404.
@@ -250,6 +282,8 @@ services:
       order-service:
         condition: service_healthy
       inventory-service:
+        condition: service_healthy
+      identity-service:
         condition: service_healthy
       # Started is enough: the gateway lets requests through unlimited while Redis is down.
       redis:
@@ -274,9 +308,7 @@ services:
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/demo_db
       SPRING_DATASOURCE_USERNAME: demo_user
       SPRING_DATASOURCE_PASSWORD: demo_pw
-      # Local default so the Manage events page works at once. It is a public password: change it anywhere but your own machine.
-      REBUT_DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
-      REBUT_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-admin-local-pw}
+      DEMO_IDENTITY_URL: http://identity-service:8080
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8085/actuator/health"]
       interval: 5s
@@ -293,6 +325,8 @@ services:
       gateway:
         condition: service_healthy
       inventory-service:
+        condition: service_healthy
+      identity-service:
         condition: service_healthy
 
   # Metrics and dashboards. Only started with: docker compose --profile observability up

@@ -32,6 +32,12 @@ services:
     <<: *restart
   notification-service:
     <<: *restart
+  identity-service:
+    <<: *restart
+    environment:
+      # No public default here: compose stops if it is not set.
+      IDENTITY_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
+      IDENTITY_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
   gateway:
     <<: *restart
     ports: !reset []
@@ -41,11 +47,8 @@ services:
     environment:
       # Start rush, Stop rush, Kill and Start need the admin account: the demo holds the Docker socket.
       REBUT_DEMO_LOCK_CONTROLS: "true"
-      # No public default here: compose stops if it is not set.
-      REBUT_DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
-      REBUT_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
-      # Caddy is on the compose network, which Tomcat trusts by default: the login limiter sees the visitor's
-      # address from X-Forwarded-For, and the session cookie is marked Secure because the visit is HTTPS.
+      # Caddy is on the compose network, which Tomcat trusts by default: the demo passes the visitor's address from
+      # X-Forwarded-For on to identity and the gateway, and the session cookie is marked Secure because the visit is HTTPS.
       SERVER_FORWARD_HEADERS_STRATEGY: native
     restart: unless-stopped
 
