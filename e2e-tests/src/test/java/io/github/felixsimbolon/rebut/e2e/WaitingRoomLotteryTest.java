@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.e2e;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
+import io.github.felixsimbolon.rebut.gateway.waitingroom.LotteryDraw;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -11,6 +12,8 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -32,6 +35,10 @@ class WaitingRoomLotteryTest extends E2eTest {
         try {
             String run = UUID.randomUUID().toString().substring(0, 8);
             List<String> earlyBuyers = join(eventId, "early-" + run + "-", early, "LOBBY");
+            String commitment = Api.join(eventId, earlyBuyers.getFirst()).drawCommitment();
+            assertThat(commitment).as("commitment shown in the lobby").matches("[0-9a-f]{64}");
+            assertThat(Api.draw(eventId).body()).as("draw record before the sale opens").contains(commitment)
+                    .doesNotContain("drawSeed");
             JsonNode before = room(eventId);
             assertThat(before.path("lobby").asInt()).as("buyers in the lobby").isEqualTo(early);
             assertThat(before.path("drawn").asBoolean(true)).as("drawn before the sale opens").isFalse();
@@ -56,10 +63,27 @@ class WaitingRoomLotteryTest extends E2eTest {
             assertThat(earlyWaiting).as("the draw is not the order of arrival")
                     .isNotEqualTo(earlyBuyers.stream().filter(earlyWaiting::contains).toList());
 
+            Api.Answer answer = Api.draw(eventId);
+            assertThat(answer.status()).as("draw record: %s", answer.body()).isEqualTo(200);
+            JsonNode record = Api.JSON.readTree(answer.body());
+            String seed = record.path("drawSeed").asString();
+            assertThat(LotteryDraw.commitment(seed)).as("SHA-256 of the revealed seed").isEqualTo(commitment);
+            // Redone from nothing but the seed and who was in the lobby.
+            Map<String, String> byHash = earlyBuyers.stream()
+                    .collect(Collectors.toMap(LotteryDraw::sha256, Function.identity()));
+            List<String> redone = LotteryDraw.order(byHash.keySet(), seed);
+            List<String> listed = new ArrayList<>();
+            record.path("lobby").forEach(place -> listed.add(place.path("buyerHash").asString()));
+            assertThat(listed).as("the listed order").isEqualTo(redone);
+            List<String> drawnOrder = redone.stream().map(byHash::get).toList();
+            assertThat(earlyWaiting).as("the line stands in the redone order")
+                    .isEqualTo(drawnOrder.stream().filter(earlyWaiting::contains).toList());
+
             List<String> everyone = new ArrayList<>(earlyBuyers);
             everyone.addAll(lateBuyers);
             awaitAdmitted(eventId, everyone);
             Map<String, Long> ticks = admissionTicks(eventId, everyone);
+            assertThat(drawnOrder.stream().map(ticks::get).toList()).as("admission follows the redone order").isSorted();
             assertThat(earlyWaiting.stream().map(ticks::get).toList()).as("admission follows the drawn places").isSorted();
             long lastEarly = earlyBuyers.stream().mapToLong(ticks::get).max().orElseThrow();
             long firstLate = lateBuyers.stream().mapToLong(ticks::get).min().orElseThrow();
