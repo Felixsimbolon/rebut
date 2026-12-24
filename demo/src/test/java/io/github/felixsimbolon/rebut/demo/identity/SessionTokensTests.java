@@ -11,10 +11,11 @@ import static org.mockito.Mockito.when;
 
 import java.io.IOException;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.time.Instant;
 import java.util.List;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 
 class SessionTokensTests {
@@ -49,22 +50,67 @@ class SessionTokensTests {
         assertThat(tokens.value()).isEqualTo("access-3");
     }
 
-    @Test
-    void requestsOfOneSessionRefreshOnce() throws Exception {
-        when(identity.refresh("refresh-1")).thenReturn(refreshed("access-2", "refresh-2"));
-        clock.advance(Duration.ofMinutes(15));
+    /** One request of the session, started while another one is inside identity's refresh. */
+    private final class Request extends Thread {
+        private volatile String value;
+        private volatile Exception failure;
 
-        List<Future<String>> values = new ArrayList<>();
-        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            for (int i = 0; i < 20; i++) {
-                values.add(pool.submit(tokens::value));
+        @Override
+        public void run() {
+            try {
+                value = tokens.value();
+            } catch (Exception e) {
+                failure = e;
             }
         }
+    }
 
-        for (Future<String> value : values) {
-            assertThat(value.get()).isEqualTo("access-2");
+    /** Runs two requests so that the second arrives while the first one's refresh has not answered yet. */
+    private List<Request> twoRequestsDuringOneRefresh(Callable<IdentityClient.Answer> answer) throws Exception {
+        CountDownLatch refreshing = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        when(identity.refresh("refresh-1")).thenAnswer(call -> {
+            refreshing.countDown();
+            assertThat(release.await(10, TimeUnit.SECONDS)).isTrue();
+            return answer.call();
+        });
+        Request first = new Request();
+        Request second = new Request();
+        first.start();
+        assertThat(refreshing.await(10, TimeUnit.SECONDS)).isTrue();
+        second.start();
+        // Waiting for the first: for its lock, or, were there no lock, inside the same held-back identity call.
+        Instant deadline = Instant.now().plusSeconds(10);
+        while (second.getState() == Thread.State.NEW || second.getState() == Thread.State.RUNNABLE) {
+            assertThat(Instant.now()).isBefore(deadline);
+            Thread.onSpinWait();
         }
-        verify(identity, times(1)).refresh("refresh-1");
+        release.countDown();
+        first.join(10_000);
+        second.join(10_000);
+        return List.of(first, second);
+    }
+
+    @Test
+    void aRequestThatArrivesDuringARefreshWaitsForItAndUsesItsToken() throws Exception {
+        clock.advance(Duration.ofMinutes(15));
+
+        List<Request> requests = twoRequestsDuringOneRefresh(() -> refreshed("access-2", "refresh-2"));
+
+        assertThat(requests).extracting(request -> request.value).containsExactly("access-2", "access-2");
+        verify(identity, times(1)).refresh(anyString());
+    }
+
+    @Test
+    void aRequestThatWaitedForAFailedRefreshDoesNotSendTheSameTokenAgain() throws Exception {
+        clock.advance(Duration.ofMinutes(15));
+
+        List<Request> requests = twoRequestsDuringOneRefresh(() -> {
+            throw new IOException("the answer got lost");
+        });
+
+        assertThat(requests).allSatisfy(request -> assertThat(request.failure).isInstanceOf(IOException.class));
+        verify(identity, times(1)).refresh(anyString());
     }
 
     @Test
@@ -73,6 +119,8 @@ class SessionTokensTests {
         clock.advance(Duration.ofMinutes(15));
 
         assertThatThrownBy(tokens::value).isInstanceOf(SessionExpired.class);
+        assertThatThrownBy(tokens::value).isInstanceOf(SessionExpired.class);
+        verify(identity, times(1)).refresh(anyString());
     }
 
     @Test
