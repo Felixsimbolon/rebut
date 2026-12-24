@@ -68,13 +68,17 @@ class WaitingRoomLotteryTest extends E2eTest {
             JsonNode record = Api.JSON.readTree(answer.body());
             String seed = record.path("drawSeed").asString();
             assertThat(LotteryDraw.commitment(seed)).as("SHA-256 of the revealed seed").isEqualTo(commitment);
-            // Redone from nothing but the seed and who was in the lobby.
+            // Redone from nothing but the seed and who was in the lobby, each known by the subject of their token.
             Map<String, String> byHash = earlyBuyers.stream()
-                    .collect(Collectors.toMap(LotteryDraw::sha256, Function.identity()));
+                    .collect(Collectors.toMap(WaitingRoomLotteryTest::buyerHash, Function.identity()));
             List<String> redone = LotteryDraw.order(byHash.keySet(), seed);
             List<String> listed = new ArrayList<>();
             record.path("lobby").forEach(place -> listed.add(place.path("buyerHash").asString()));
             assertThat(listed).as("the listed order").isEqualTo(redone);
+            assertThat(ownEntries(record)).as("entries marked when nobody says who is asking").isEmpty();
+            String asking = earlyBuyers.getFirst();
+            assertThat(ownEntries(Api.JSON.readTree(Api.drawAs(eventId, asking).body())))
+                    .as("entries marked for %s", asking).containsExactly(buyerHash(asking));
             List<String> drawnOrder = redone.stream().map(byHash::get).toList();
             assertThat(earlyWaiting).as("the line stands in the redone order")
                     .isEqualTo(drawnOrder.stream().filter(earlyWaiting::contains).toList());
@@ -92,6 +96,20 @@ class WaitingRoomLotteryTest extends E2eTest {
         } finally {
             Api.closeRoom(eventId);
         }
+    }
+
+    private static String buyerHash(String buyer) {
+        return LotteryDraw.sha256(TestTokens.subject(TestTokens.forBuyer(buyer)));
+    }
+
+    private static List<String> ownEntries(JsonNode record) {
+        List<String> own = new ArrayList<>();
+        record.path("lobby").forEach(place -> {
+            if (place.path("you").asBoolean()) {
+                own.add(place.path("buyerHash").asString());
+            }
+        });
+        return own;
     }
 
     private static List<String> join(UUID eventId, String prefix, int buyers, String expected) {

@@ -130,9 +130,21 @@ final class Api {
 
     /** The public record of an event's lottery, asked for as anyone could: without saying who is asking. */
     static Answer draw(UUID eventId) {
+        return readDraw(eventId, HttpRequest.newBuilder(URI.create(drawUrl(eventId))));
+    }
+
+    /** The same record asked for with a buyer's token, which marks their own entry. */
+    static Answer drawAs(UUID eventId, String buyerId) {
+        return readDraw(eventId, asBuyer(buyerId, drawUrl(eventId)));
+    }
+
+    private static String drawUrl(UUID eventId) {
+        return Stack.GATEWAY + "/events/" + eventId + "/queue/draw";
+    }
+
+    private static Answer readDraw(UUID eventId, HttpRequest.Builder request) {
         try {
-            return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId + "/queue/draw"))
-                    .timeout(Duration.ofSeconds(10)).GET().build());
+            return exchange(request.timeout(Duration.ofSeconds(10)).GET().build());
         } catch (IOException e) {
             throw new AssertionError("Could not read the draw of event " + eventId, e);
         }
