@@ -10,10 +10,15 @@ public record InventoryProperties(
         @DefaultValue("4") int maxTicketsPerOrder,
         @DefaultValue("10m") Duration holdDuration,
         @DefaultValue Sweeper sweeper,
-        @DefaultValue CategoryCache categoryCache) {
+        @DefaultValue CategoryCache categoryCache,
+        @DefaultValue SeatMapCache seatMapCache) {
 
     /** How long the event page may show a remaining count from Redis instead of the database. */
     public record CategoryCache(@DefaultValue("5s") Duration ttl) {
+    }
+
+    /** The same for a seat map. Shorter, because a buyer picks seats by it. */
+    public record SeatMapCache(@DefaultValue("1s") Duration ttl) {
     }
 
     public record Sweeper(

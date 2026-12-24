@@ -49,7 +49,10 @@ class CatalogController {
             Instant startsAt, @Size(max = MAX_DESCRIPTION) String description) {
     }
 
-    /** With a layout the category is reserved and its total is the number of seats; without one total is needed. */
+    /**
+     * With a layout the category is reserved and its total is the number of seats: every seat of the layout, or the
+     * total sent, which may leave the last row short. Without a layout total is needed.
+     */
     record CreateCategory(@NotBlank String name, @Positive Integer total, @Positive long price,
             @Valid SeatLayout layout) {
     }
@@ -103,20 +106,23 @@ class CatalogController {
         if (layout == null && request.total() == null) {
             throw badRequest("Send a total, or a layout for reserved seats");
         }
+        int seats = 0;
         if (layout != null) {
-            int seats = layout.rows() * layout.seatsPerRow();
+            int places = layout.rows() * layout.seatsPerRow();
+            seats = request.total() != null ? request.total() : places;
+            if (seats > places || seats <= places - layout.seatsPerRow()) {
+                throw badRequest("A layout of " + layout.rows() + " rows of " + layout.seatsPerRow() + " holds "
+                        + (places - layout.seatsPerRow() + 1) + " to " + places + " seats, not " + seats);
+            }
             if (seats > MAX_SEATS) {
                 throw badRequest("A reserved category can have at most " + MAX_SEATS + " seats");
-            }
-            if (request.total() != null && request.total() != seats) {
-                throw badRequest("The total of a reserved category is its number of seats, " + seats);
             }
         }
         try {
             Category category = layout == null
                     ? catalog.createCategory(eventId, request.name(), request.total(), request.price())
                     : catalog.createReservedCategory(eventId, request.name(), request.price(), new Layout(layout.rows(),
-                            layout.seatsPerRow(), layout.section() == null ? "" : layout.section().strip()));
+                            layout.seatsPerRow(), layout.section() == null ? "" : layout.section().strip(), seats));
             // The insert has committed (no surrounding transaction), so a reader that misses now sees it.
             cache.evict(eventId);
             return ResponseEntity.created(URI.create("/events/" + eventId + "/categories")).body(category);

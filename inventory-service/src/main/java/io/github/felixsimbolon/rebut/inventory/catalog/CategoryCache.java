@@ -35,6 +35,7 @@ class CategoryCache {
     private final StringRedisTemplate redis;
     private final JsonMapper json;
     private final Duration ttl;
+    private final Duration seatMapTtl;
     private final Counter hit;
     private final Counter miss;
     private final Counter seatHit;
@@ -46,6 +47,7 @@ class CategoryCache {
         this.redis = redis;
         this.json = json;
         this.ttl = properties.categoryCache().ttl();
+        this.seatMapTtl = properties.seatMapCache().ttl();
         this.hit = outcome(metrics, "inventory.category_cache", "hit");
         this.miss = outcome(metrics, "inventory.category_cache", "miss");
         this.error = outcome(metrics, "inventory.category_cache", "error");
@@ -54,14 +56,15 @@ class CategoryCache {
     }
 
     List<Category> getOrLoad(UUID eventId, Supplier<List<Category>> loader) {
-        return getOrLoad(key(eventId), CATEGORIES, hit, miss, loader);
+        return getOrLoad(key(eventId), CATEGORIES, ttl, hit, miss, loader);
     }
 
     List<SeatView> seatMap(UUID eventId, UUID categoryId, Supplier<List<SeatView>> loader) {
-        return getOrLoad(seatKey(eventId, categoryId), SEATS, seatHit, seatMiss, loader);
+        return getOrLoad(seatKey(eventId, categoryId), SEATS, seatMapTtl, seatHit, seatMiss, loader);
     }
 
-    private <T> T getOrLoad(String key, TypeReference<T> type, Counter hits, Counter misses, Supplier<T> loader) {
+    private <T> T getOrLoad(String key, TypeReference<T> type, Duration lifetime, Counter hits, Counter misses,
+            Supplier<T> loader) {
         try {
             String cached = redis.opsForValue().get(key);
             if (cached != null) {
@@ -76,7 +79,7 @@ class CategoryCache {
         misses.increment();
         T fresh = loader.get();
         try {
-            redis.opsForValue().set(key, json.writeValueAsString(fresh), ttl);
+            redis.opsForValue().set(key, json.writeValueAsString(fresh), lifetime);
         } catch (RuntimeException e) {
             failed("write", e);
         }

@@ -46,11 +46,14 @@ public class CatalogRepository {
         }
     }
 
-    /** Rows A, B, C and on, each numbered 1 to seatsPerRow. Row A is the nearest to the stage. */
-    public record Layout(int rows, int seatsPerRow, String section) {
+    /**
+     * Rows A, B, C and on, each numbered 1 to seatsPerRow. Row A is the nearest to the stage. seats may be fewer
+     * than rows times seatsPerRow, which leaves the last row short.
+     */
+    public record Layout(int rows, int seatsPerRow, String section, int seats) {
 
-        public int seats() {
-            return rows * seatsPerRow;
+        public Layout(int rows, int seatsPerRow, String section) {
+            this(rows, seatsPerRow, section, rows * seatsPerRow);
         }
     }
 
@@ -207,11 +210,13 @@ public class CatalogRepository {
                                    n, r * 10000 + abs(2 * n - (CAST(:perRow AS integer) + 1))
                             FROM generate_series(1, CAST(:rows AS integer)) r
                             CROSS JOIN generate_series(1, CAST(:perRow AS integer)) n
+                            WHERE (r - 1) * CAST(:perRow AS integer) + n <= CAST(:seats AS integer)
                             """)
                     .param("categoryId", category.id())
                     .param("section", layout.section())
                     .param("rows", layout.rows())
                     .param("perRow", layout.seatsPerRow())
+                    .param("seats", layout.seats())
                     .update();
             return category;
         });

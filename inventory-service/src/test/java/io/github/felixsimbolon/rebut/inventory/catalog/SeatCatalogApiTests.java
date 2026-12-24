@@ -52,6 +52,18 @@ class SeatCatalogApiTests {
     }
 
     @Test
+    void aTotalBelowTheLayoutLeavesTheLastRowShort() throws Exception {
+        String eventId = createEvent();
+
+        assertThat(post("/admin/events/" + eventId + "/categories",
+                "{\"name\":\"Stalls\",\"price\":1,\"total\":7,\"layout\":{\"rows\":2,\"seatsPerRow\":5}}"))
+                .hasStatus(HttpStatus.CREATED);
+
+        assertThat(jdbc.sql("SELECT row_label || number FROM seat ORDER BY row_label, number").query(String.class).list())
+                .containsExactly("A1", "A2", "A3", "A4", "A5", "B1", "B2");
+    }
+
+    @Test
     void countsComeFromTheSeats() throws Exception {
         String eventId = createEvent();
         String categoryId = createReserved(eventId, "{\"rows\":1,\"seatsPerRow\":4}");
@@ -85,6 +97,8 @@ class SeatCatalogApiTests {
         assertThat(post(categories, "{\"name\":\"A\",\"price\":1,\"layout\":{\"rows\":100,\"seatsPerRow\":100}}"))
                 .hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(post(categories, "{\"name\":\"A\",\"price\":1,\"total\":5,\"layout\":{\"rows\":1,\"seatsPerRow\":4}}"))
+                .hasStatus(HttpStatus.BAD_REQUEST);
+        assertThat(post(categories, "{\"name\":\"A\",\"price\":1,\"total\":4,\"layout\":{\"rows\":2,\"seatsPerRow\":4}}"))
                 .hasStatus(HttpStatus.BAD_REQUEST);
         assertThat(post(categories, "{\"name\":\"A\",\"price\":1}")).hasStatus(HttpStatus.BAD_REQUEST);
     }
