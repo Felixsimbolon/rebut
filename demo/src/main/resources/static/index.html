@@ -88,7 +88,29 @@
             <fieldset id="categories-box" class="cats">
               <legend>Choose a ticket category</legend>
             </fieldset>
-            <div class="block">
+            <div id="seat-box" class="block" hidden>
+              <fieldset class="seat-mode">
+                <legend>How to choose seats</legend>
+                <label class="check"><input type="radio" name="seat-mode" value="map" checked> Pick seats on the map</label>
+                <label class="check"><input type="radio" name="seat-mode" value="best"> Best available seats</label>
+              </fieldset>
+              <label id="together-field" class="check" hidden><input type="checkbox" id="together" checked> Seats next to each other in one row</label>
+              <div id="seat-picker">
+                <p id="seat-hint" class="hint"></p>
+                <p id="seat-state" class="state-line" role="status"></p>
+                <div class="seat-scroll">
+                  <p class="stage" aria-hidden="true">Stage</p>
+                  <div id="seat-map" role="group" aria-label="Seat map, the stage is at the top" aria-describedby="seat-hint"></div>
+                </div>
+                <ul class="seat-legend" aria-label="Seat colours">
+                  <li><span class="swatch free" aria-hidden="true"></span>Free</li>
+                  <li><span class="swatch picked" aria-hidden="true"></span>Yours</li>
+                  <li><span class="swatch taken" aria-hidden="true"></span>Taken</li>
+                </ul>
+                <p id="seat-chosen" class="hint" role="status"></p>
+              </div>
+            </div>
+            <div id="qty-block" class="block">
               <label for="qty">Number of tickets</label>
               <div class="stepper">
                 <button type="button" id="qty-minus" aria-label="One ticket fewer"><svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false"><path d="M4 10h12"/></svg></button>
