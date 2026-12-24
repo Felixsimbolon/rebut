@@ -23,6 +23,14 @@ a { color: var(--r-brand); }
 a:hover { text-decoration-thickness: 2px; }
 .muted { color: var(--r-muted); }
 .hint { color: var(--r-muted); font-size: 0.875rem; margin: 6px 0 0; }
+.hex { font-family: ui-monospace, Consolas, monospace; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.draw-check { border: 1px solid var(--r-line); border-radius: 16px; padding: 0 20px; margin-top: 12px; }
+.draw-check > summary { min-height: 44px; display: list-item; padding: 10px 0; font-weight: 600; cursor: pointer; }
+.draw-check[open] { padding-bottom: 16px; }
+.draw-check .numbers { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.draw-check .numbers dd { font-weight: 400; margin-bottom: 8px; }
+.draw-order { max-height: 15rem; overflow-y: auto; padding-left: 3.5em; }
+.draw-order .own { font-weight: 700; }
 .wrap { max-width: 1120px; margin: 0 auto; padding-left: 16px; padding-right: 16px; }
 main { padding-bottom: 32px; }
 main:focus { outline: none; }

@@ -95,6 +95,11 @@ public class BuyerProxy {
         return forward(http.get(queueUrl(eventId) + "/me", who(buyer)));
     }
 
+    /** The public record of the event's lottery; the buyer id only lets the gateway mark this buyer's entry. */
+    public Proxied draw(String buyerId, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(queueUrl(eventId) + "/draw", who(buyerId)));
+    }
+
     /** Every event, newest first, as the gateway lists them. */
     public Proxied events(String address) throws IOException, InterruptedException {
         return forward(http.get(props.gatewayUrl() + "/events", from(address)));

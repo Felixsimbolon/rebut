@@ -114,9 +114,34 @@ const reply = (status, body = null, retryAfter = null) =>
 
 const inLobby = (room) => Boolean(room.opensAt) && Date.now() < Date.parse(room.opensAt);
 
+const toHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+const sha256 = async (text) => toHex(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text))));
+
+// The same shuffle as the gateway's (xorshift128 and Fisher-Yates over the sorted hashes), so a simulated draw checks out.
+function drawOrder(hashes, seed) {
+  const list = [...hashes].sort();
+  let [x, y, z, w] = [0, 8, 16, 24].map((at) => parseInt(seed.slice(at, at + 8), 16) | 0);
+  for (let i = list.length; i > 1; i--) {
+    const t = x ^ (x << 11);
+    x = y;
+    y = z;
+    z = w;
+    w = w ^ (w >>> 19) ^ t ^ (t >>> 8);
+    const j = (w >>> 0) % i;
+    [list[i - 1], list[j]] = [list[j], list[i - 1]];
+  }
+  return list;
+}
+
+// What every answer of a drawn room carries.
+const drawFields = (room) => room.opensAt && !inLobby(room)
+  ? { drawCommitment: room.drawCommitment, drawSeed: room.seed, lobbySize: room.lobby.length, drawnAt: room.opensAt }
+  : {};
+
 function lobbyReply(room) {
   const wait = Math.ceil((Date.parse(room.opensAt) - Date.now()) / 1000);
-  return reply(200, { status: "LOBBY", opensAt: room.opensAt, pollAfterSeconds: Math.max(1, Math.min(5, wait)) });
+  return reply(200, { status: "LOBBY", opensAt: room.opensAt, pollAfterSeconds: Math.max(1, Math.min(5, wait)),
+    drawCommitment: room.drawCommitment });
 }
 
 // Simulated: one check per five seconds, judging this file's own made-up latency against the room's target.
@@ -324,20 +349,21 @@ export function storeApi() {
       const event = findEvent(eventId);
       return event ? reply(200, event.categories.map(categoryView)) : reply(404, { detail: "No such event" });
     },
-    join(eventId) {
+    async join(eventId) {
       if (!who()) return noLogin();
       const event = findEvent(eventId);
       if (!event) return reply(404, { detail: "No such event" });
       if (!event.room) return reply(200, { status: "CLOSED" });
       if (inLobby(event.room)) {
-        const me = who().username;
+        const me = await sha256(who().username);
         if (!event.room.lobby.includes(me)) event.room.lobby.push(me);
         save();
         places.set(eventId, "lobby");
         return lobbyReply(event.room);
       }
       places.set(eventId, QUEUE_STEPS);
-      return reply(200, { status: "WAITING", position: QUEUE_STEPS, estimatedWaitSeconds: 2, pollAfterSeconds: 1 });
+      return reply(200, { status: "WAITING", position: QUEUE_STEPS, estimatedWaitSeconds: 2, pollAfterSeconds: 1,
+        ...drawFields(event.room) });
     },
     me(eventId) {
       if (!who()) return noLogin();
@@ -350,8 +376,17 @@ export function storeApi() {
       }
       place -= 1;
       places.set(eventId, place);
-      if (place > 0) return reply(200, { status: "WAITING", position: place, estimatedWaitSeconds: 1, pollAfterSeconds: 1 });
-      return reply(200, { status: "ADMITTED", admissionToken: "fixture-token" });
+      const drawn = drawFields(findEvent(eventId)?.room || {});
+      if (place > 0) return reply(200, { status: "WAITING", position: place, estimatedWaitSeconds: 1, pollAfterSeconds: 1, ...drawn });
+      return reply(200, { status: "ADMITTED", admissionToken: "fixture-token", ...drawn });
+    },
+    async draw(eventId) {
+      const room = findEvent(eventId)?.room;
+      if (!room || !room.opensAt) return reply(404, { detail: "This event has no lottery" });
+      if (inLobby(room)) return reply(200, { drawn: false, opensAt: room.opensAt, drawCommitment: room.drawCommitment });
+      const own = who() ? await sha256(who().username) : "";
+      return reply(200, { drawn: true, opensAt: room.opensAt, ...drawFields(room),
+        lobby: drawOrder(room.lobby, room.seed).map((buyerHash) => ({ buyerHash, you: buyerHash === own })) });
     },
     order(eventId, body) {
       if (!who()) return noLogin();
@@ -508,7 +543,7 @@ export function adminApi() {
       if (!event) return reply(404, { message: "No such event" });
       return reply(200, event.room ? roomView(event.room) : { open: false });
     },
-    setRoom(eventId, body) {
+    async setRoom(eventId, body) {
       const event = findEvent(eventId);
       if (!event) return reply(404, { message: "No such event" });
       if (!body.open) {
@@ -527,12 +562,17 @@ export function adminApi() {
         return reply(400, { message: "An adaptive room needs 1 <= lowest rate <= starting rate <= highest rate <= " + MAX_RATE });
       }
       const before = event.room || {};
-      // As the gateway does it: leaving the time out keeps the room's, and a new time starts a new lobby draw.
-      const newTime = body.opensAt && body.opensAt !== before.opensAt;
+      // As the gateway does it: leaving the time out keeps the room's. A new time starts a new draw, with a new seed
+      // unless buyers are already waiting and have been shown the commitment to the old one.
+      const newTime = Boolean(body.opensAt) && body.opensAt !== before.opensAt;
+      const waiting = inLobby(before) ? before.lobby : [];
+      const seed = newTime && waiting.length === 0 ? toHex(crypto.getRandomValues(new Uint8Array(16))) : before.seed;
       event.room = {
         rate: body.rate,
         opensAt: body.opensAt || before.opensAt || null,
-        lobby: newTime ? [] : before.lobby || [],
+        lobby: newTime ? waiting : before.lobby || [],
+        seed,
+        drawCommitment: seed ? await sha256(seed) : undefined,
         adaptive: body.adaptive
           ? { minRate: body.minRate, maxRate: body.maxRate, targetP95Ms: body.targetP95Ms || 1000, checkedAt: Date.now() }
           : null,

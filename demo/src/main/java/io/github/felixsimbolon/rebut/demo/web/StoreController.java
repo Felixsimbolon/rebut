@@ -68,6 +68,13 @@ class StoreController {
         return Forwarded.call(() -> proxy.queuePlace(buyer(who), eventId));
     }
 
+    /** Open like the events themselves: a draw is there for anyone to check. */
+    @GetMapping("/events/{eventId}/queue/draw")
+    ResponseEntity<String> draw(@AuthenticationPrincipal AccountPrincipal who,
+            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId) {
+        return Forwarded.call(() -> proxy.draw(reader(who, visitor), eventId));
+    }
+
     @PostMapping("/events/{eventId}/orders")
     ResponseEntity<String> place(@AuthenticationPrincipal AccountPrincipal who, @PathVariable UUID eventId,
             @RequestBody Place place) {

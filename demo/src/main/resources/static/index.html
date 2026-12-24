@@ -134,6 +134,7 @@
           <div id="step-queue" class="panel" hidden>
             <h2>In the waiting room</h2>
             <p id="q-lobby" role="status" hidden></p>
+            <p id="q-commit" class="hint" hidden>The draw's seed is already fixed. This is its SHA-256, so it can be checked after the draw: <span id="q-commit-value" class="hex"></span></p>
             <dl id="q-numbers" class="numbers">
               <dt>Your place</dt><dd id="q-place"></dd>
               <dt>Estimated wait</dt><dd id="q-wait"></dd>
@@ -142,6 +143,20 @@
             <p id="q-limit" class="message error" role="status"></p>
             <button type="button" id="q-stop" class="btn quiet">Stop waiting</button>
           </div>
+
+          <details id="draw-check" class="draw-check" hidden>
+            <summary>Check the draw</summary>
+            <p id="draw-state" role="status"></p>
+            <div id="draw-record" hidden>
+              <dl class="numbers">
+                <dt>Commitment, set before the draw</dt><dd id="draw-commitment" class="hex"></dd>
+                <dt id="draw-seen-label">Commitment this page showed while you waited</dt><dd id="draw-seen" class="hex"></dd>
+                <dt>Seed, revealed by the draw</dt><dd id="draw-seed" class="hex"></dd>
+              </dl>
+              <p class="hint">The SHA-256 of the seed's 32 characters has to equal the commitment. The list is the SHA-256 of each buyer id in the order drawn; sorting it and shuffling with the seed gives that order again.</p>
+              <ol id="draw-order" class="draw-order" tabindex="0" aria-label="Drawn order"></ol>
+            </div>
+          </details>
 
           <div id="step-order" class="panel" hidden>
             <p id="o-status-line" tabindex="-1"><span id="o-status" class="chip"></span></p>

@@ -64,7 +64,7 @@ class SecurityConfig {
                     a
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")
                         .requestMatchers(HttpMethod.GET, "/api/store/events", "/api/store/events/*",
-                                "/api/store/events/*/categories").permitAll()
+                                "/api/store/events/*/categories", "/api/store/events/*/queue/draw").permitAll()
                         .requestMatchers("/api/store/**").authenticated()
                         .anyRequest().permitAll();
                 })

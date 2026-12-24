@@ -150,6 +150,7 @@ export function storeApi(id) {
     categories: (eventId) => send("GET", "/events/" + eventId + "/categories"),
     join: (eventId) => send("POST", "/events/" + eventId + "/queue"),
     me: (eventId) => send("GET", "/events/" + eventId + "/queue"),
+    draw: (eventId) => send("GET", "/events/" + eventId + "/queue/draw"),
     order: (eventId, body) => send("POST", "/events/" + eventId + "/orders", body),
     orders: () => send("GET", "/orders"),
     get: (orderId) => send("GET", "/orders/" + orderId),

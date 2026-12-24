@@ -766,6 +766,7 @@ function renderFlow() {
   showResume();
   renderSteps(f);
   renderSummary(f);
+  showDrawCheck(f);
   const queue = $("step-queue");
   const order = $("step-order");
   if (!f) {
@@ -903,10 +904,13 @@ function clear() {
 }
 
 // Before the sale opens there is no place to show, so the lobby's sentence stands in for the numbers.
-function showLobby(opensAt) {
-  const text = opensAt
-    ? "The sale opens at " + opening(opensAt) + "; everyone who joins before then gets a random place in line. Keep this page open, it asks again by itself."
+function showLobby(view) {
+  const text = view
+    ? "The sale opens at " + opening(view.opensAt) + "; everyone who joins before then gets a random place in line. Keep this page open, it asks again by itself."
     : "";
+  const commitment = (view && view.drawCommitment) || "";
+  $("q-commit-value").textContent = commitment;
+  $("q-commit").hidden = !commitment;
   const node = $("q-lobby");
   // Setting the same words again would have a screen reader read them at every poll.
   if (node.textContent !== text) node.textContent = text;
@@ -914,6 +918,46 @@ function showLobby(opensAt) {
   $("q-numbers").hidden = !!text;
   $("q-guess").hidden = !!text;
 }
+
+/* Checking the draw */
+
+// There once an answer has carried the seed, and emptied for each new purchase.
+function showDrawCheck(f) {
+  const box = $("draw-check");
+  const key = f && f.draw ? f.key : "";
+  if ((box.dataset.flow || "") !== key) {
+    box.dataset.flow = key;
+    box.open = false;
+    $("draw-record").hidden = true;
+    $("draw-state").textContent = "";
+  }
+  box.hidden = !key;
+}
+
+$("draw-check").addEventListener("toggle", async () => {
+  const f = flow;
+  if (!f || !$("draw-check").open) return;
+  const state = $("draw-state");
+  $("draw-record").hidden = true;
+  state.textContent = "Reading the draw.";
+  const res = await api.draw(f.eventId);
+  if (flow !== f) return;
+  if (res.status !== 200 || !res.body || !res.body.drawn) {
+    state.textContent = res.status === 404
+      ? "The draw can be read only while the waiting room is open, and it has been closed."
+      : "Could not read the draw (" + problem(res) + "). Close this and open it again to retry.";
+    return;
+  }
+  const draw = res.body;
+  $("draw-commitment").textContent = draw.drawCommitment;
+  $("draw-seen").textContent = f.commitment || "";
+  $("draw-seen").hidden = $("draw-seen-label").hidden = !f.commitment;
+  $("draw-seed").textContent = draw.drawSeed;
+  $("draw-order").replaceChildren(...draw.lobby.map((place) =>
+    el("li", place.you ? "hex own" : "hex", place.buyerHash + (place.you ? " (your entry)" : ""))));
+  state.textContent = plural(draw.lobbySize, "buyer") + " in the draw.";
+  $("draw-record").hidden = false;
+});
 
 // True once a token is in hand, or none is needed because the event has no room.
 async function queue(f) {
@@ -924,7 +968,10 @@ async function queue(f) {
     if (res.status === 200 && res.body) {
       const view = res.body;
       $("q-limit").textContent = "";
-      showLobby(view.status === "LOBBY" ? view.opensAt : null);
+      showLobby(view.status === "LOBBY" ? view : null);
+      // Kept, so the draw can be compared with what was promised before it.
+      if (view.status === "LOBBY") f.commitment = view.drawCommitment;
+      if (view.drawSeed) f.draw = true;
       if (view.status === "ADMITTED") {
         f.token = view.admissionToken;
         f.room = true;
