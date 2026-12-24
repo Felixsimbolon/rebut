@@ -67,6 +67,13 @@ export function dateParts(iso) {
   return date ? { day: DAY.format(date), month: MONTH.format(date), long: LONG.format(date), time: CLOCK.format(date) } : null;
 }
 
+/** "14:00", with the day added when it is not today, for the time a sale opens. */
+export function opening(iso) {
+  const parts = dateParts(iso);
+  if (!parts) return "";
+  return parts.long === LONG.format(new Date()) ? parts.time : parts.time + " on " + parts.long;
+}
+
 /** The value a datetime-local field takes for an instant. */
 export function localInput(iso) {
   const date = instant(iso);
@@ -143,6 +150,7 @@ export function storeApi(id) {
     categories: (eventId) => send("GET", "/events/" + eventId + "/categories"),
     join: (eventId) => send("POST", "/events/" + eventId + "/queue"),
     me: (eventId) => send("GET", "/events/" + eventId + "/queue"),
+    draw: (eventId) => send("GET", "/events/" + eventId + "/queue/draw"),
     order: (eventId, body) => send("POST", "/events/" + eventId + "/orders", body),
     orders: () => send("GET", "/orders"),
     get: (orderId) => send("GET", "/orders/" + orderId),

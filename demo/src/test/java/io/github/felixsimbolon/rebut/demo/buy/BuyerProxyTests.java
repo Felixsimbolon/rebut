@@ -377,6 +377,11 @@ class BuyerProxyTests {
 
         verify(http).post(GATEWAY + "/events/" + OTHER_EVENT + "/queue", null, WHO);
         verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/me", WHO);
+
+        proxy.draw(BUYER, OTHER_EVENT);
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/draw", WHO);
+        proxy.draw(ADDRESS, OTHER_EVENT);
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/draw", FROM);
     }
 
     @Test

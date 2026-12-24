@@ -41,6 +41,18 @@ public class RateLimitFilter {
                 limit(kind, "ip:" + request.headers().firstHeader(CLIENT_ADDRESS_HEADER), request, next);
     }
 
+    /**
+     * For a public read a buyer may also make with a token: the buyer's own bucket then, the client address's if not.
+     * The identity filter removes a client's own X-Buyer-Id first, so a caller cannot choose which bucket is charged.
+     */
+    public HandlerFilterFunction<ServerResponse, ServerResponse> forBuyerOrAddress(BucketKind kind) {
+        return (request, next) -> {
+            String buyerId = request.headers().firstHeader(BUYER_HEADER);
+            String caller = buyerId != null ? buyerId : "ip:" + request.headers().firstHeader(CLIENT_ADDRESS_HEADER);
+            return limit(kind, caller, request, next);
+        };
+    }
+
     private ServerResponse limit(BucketKind kind, String key, ServerRequest request,
             HandlerFunction<ServerResponse> next) throws Exception {
         RateLimiter.Decision decision = limiter.check(kind, key);

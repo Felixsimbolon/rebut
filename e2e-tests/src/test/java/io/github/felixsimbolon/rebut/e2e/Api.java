@@ -59,9 +59,10 @@ final class Api {
 
     /**
      * One answer of a queue call. The gateway leaves out what does not apply, so {@code position}, {@code token} and
-     * {@code retryAfter} can be null, and {@code pollAfterSeconds} is 0 unless the buyer is WAITING.
+     * {@code retryAfter} can be null, and {@code pollAfterSeconds} is 0 unless the buyer is WAITING or in the LOBBY.
      */
-    record QueueView(int httpStatus, String status, Long position, long pollAfterSeconds, String token, Long retryAfter) {
+    record QueueView(int httpStatus, String status, Long position, long pollAfterSeconds, String token, Long retryAfter,
+            String drawCommitment) {
 
         boolean unavailable() {
             return httpStatus == 503;
@@ -82,8 +83,13 @@ final class Api {
 
     /** Opens the room through the management port, which the e2e override publishes; no docker exec needed. */
     static void openRoom(UUID eventId, int rate, Duration tokenWindow, Duration abandonAfter) {
-        String body = JSON.writeValueAsString(Map.of("rate", rate, "tokenWindow", tokenWindow.toSeconds() + "s",
+        openRoom(eventId, Map.of("rate", rate, "tokenWindow", tokenWindow.toSeconds() + "s",
                 "abandonAfter", abandonAfter.toSeconds() + "s"));
+    }
+
+    /** Opens the room, or changes an open one, with any of the management port's settings. */
+    static void openRoom(UUID eventId, Map<String, Object> settings) {
+        String body = JSON.writeValueAsString(settings);
         send(HttpRequest.newBuilder(URI.create(roomUrl(eventId))).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), 200);
@@ -120,6 +126,28 @@ final class Api {
     static QueueView queueStatus(UUID eventId, String buyerId) {
         return queueCall(asBuyer(buyerId, Stack.GATEWAY + "/events/" + eventId + "/queue/me")
                 .timeout(Duration.ofSeconds(10)).GET().build());
+    }
+
+    /** The public record of an event's lottery, asked for as anyone could: without saying who is asking. */
+    static Answer draw(UUID eventId) {
+        return readDraw(eventId, HttpRequest.newBuilder(URI.create(drawUrl(eventId))));
+    }
+
+    /** The same record asked for with a buyer's token, which marks their own entry. */
+    static Answer drawAs(UUID eventId, String buyerId) {
+        return readDraw(eventId, asBuyer(buyerId, drawUrl(eventId)));
+    }
+
+    private static String drawUrl(UUID eventId) {
+        return Stack.GATEWAY + "/events/" + eventId + "/queue/draw";
+    }
+
+    private static Answer readDraw(UUID eventId, HttpRequest.Builder request) {
+        try {
+            return exchange(request.timeout(Duration.ofSeconds(10)).GET().build());
+        } catch (IOException e) {
+            throw new AssertionError("Could not read the draw of event " + eventId, e);
+        }
     }
 
     /** One POST /orders carrying an admission token (or none, when the token is null), with no retry. */
@@ -389,13 +417,14 @@ final class Api {
                         + ": " + answer.body());
             }
             if (answer.status() == 503) {
-                return new QueueView(503, "UNAVAILABLE", null, 0, null, answer.retryAfter());
+                return new QueueView(503, "UNAVAILABLE", null, 0, null, answer.retryAfter(), null);
             }
             JsonNode view = JSON.readTree(answer.body());
             return new QueueView(200, view.path("status").asString(),
                     view.has("position") ? view.path("position").asLong() : null,
                     view.path("pollAfterSeconds").asLong(0),
-                    view.has("admissionToken") ? view.path("admissionToken").asString() : null, null);
+                    view.has("admissionToken") ? view.path("admissionToken").asString() : null, null,
+                    view.has("drawCommitment") ? view.path("drawCommitment").asString() : null);
         } catch (IOException e) {
             throw new AssertionError(request.method() + " " + request.uri() + " failed", e);
         }

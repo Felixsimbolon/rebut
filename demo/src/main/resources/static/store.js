@@ -2,7 +2,7 @@
 // It talks only to the demo service, or with ?fixture to fixture-store.js. The checkout flow follows the Buy it yourself
 // panel in buy.js, which stays as it is for the load test page.
 import { onSession, refresh as recheckSession, session, withSearch } from "./account.js";
-import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
+import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, opening, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
 import { CARDS } from "./cards.js";
 import { demoBars, poster } from "./poster.js";
 
@@ -609,6 +609,7 @@ $("choose").addEventListener("submit", async (event) => {
     categoryName: category.name, quantity: count, token: "", email: email || null, paying: false,
     paid: false, status: null, skew: 0, placedAt: 0, stopped: false, amount: null, estimate: category.price * count,
     holdEnds: 0, orderId: null, room: null };
+  showLobby(null);
   $("q-place").textContent = "Joining the line";
   $("q-wait").textContent = "";
   say("Joining the waiting room.");
@@ -765,6 +766,7 @@ function renderFlow() {
   showResume();
   renderSteps(f);
   renderSummary(f);
+  showDrawCheck(f);
   const queue = $("step-queue");
   const order = $("step-order");
   if (!f) {
@@ -901,6 +903,63 @@ function clear() {
   if (current) refreshChoose();
 }
 
+// Before the sale opens there is no place to show, so the lobby's sentence stands in for the numbers.
+function showLobby(view) {
+  const text = view
+    ? "The sale opens at " + opening(view.opensAt) + "; everyone who joins before then gets a random place in line. Keep this page open, it asks again by itself."
+    : "";
+  const commitment = (view && view.drawCommitment) || "";
+  $("q-commit-value").textContent = commitment;
+  $("q-commit").hidden = !commitment;
+  const node = $("q-lobby");
+  // Setting the same words again would have a screen reader read them at every poll.
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+  $("q-numbers").hidden = !!text;
+  $("q-guess").hidden = !!text;
+}
+
+/* Checking the draw */
+
+// There once an answer has carried the seed, and emptied for each new purchase.
+function showDrawCheck(f) {
+  const box = $("draw-check");
+  const key = f && f.draw ? f.key : "";
+  if ((box.dataset.flow || "") !== key) {
+    box.dataset.flow = key;
+    box.open = false;
+    $("draw-record").hidden = true;
+    $("draw-state").textContent = "";
+  }
+  box.hidden = !key;
+}
+
+$("draw-check").addEventListener("toggle", async () => {
+  const f = flow;
+  if (!f || !$("draw-check").open) return;
+  const state = $("draw-state");
+  $("draw-record").hidden = true;
+  state.textContent = "Reading the draw.";
+  const res = await api.draw(f.eventId);
+  if (flow !== f) return;
+  if (res.status === 401) recheckSession();
+  if (res.status !== 200 || !res.body || !res.body.drawn) {
+    state.textContent = res.status === 404
+      ? "The draw can be read only while the waiting room is open, and it has been closed."
+      : "Could not read the draw (" + problem(res) + "). Close this and open it again to retry.";
+    return;
+  }
+  const draw = res.body;
+  $("draw-commitment").textContent = draw.drawCommitment;
+  $("draw-seen").textContent = f.commitment || "";
+  $("draw-seen").hidden = $("draw-seen-label").hidden = !f.commitment;
+  $("draw-seed").textContent = draw.drawSeed;
+  $("draw-order").replaceChildren(...draw.lobby.map((place) =>
+    el("li", place.you ? "hex own" : "hex", place.buyerHash + (place.you ? " (your entry)" : ""))));
+  state.textContent = plural(draw.lobbySize, "buyer") + " in the draw.";
+  $("draw-record").hidden = false;
+});
+
 // True once a token is in hand, or none is needed because the event has no room.
 async function queue(f) {
   let joining = true;
@@ -910,6 +969,10 @@ async function queue(f) {
     if (res.status === 200 && res.body) {
       const view = res.body;
       $("q-limit").textContent = "";
+      showLobby(view.status === "LOBBY" ? view : null);
+      // Kept, so the draw can be compared with what was promised before it.
+      if (view.status === "LOBBY") f.commitment = view.drawCommitment;
+      if (view.drawSeed) f.draw = true;
       if (view.status === "ADMITTED") {
         f.token = view.admissionToken;
         f.room = true;
@@ -924,7 +987,12 @@ async function queue(f) {
         finish(f, "SOLD_OUT");
         return false;
       }
-      if (view.status === "WAITING") {
+      if (view.status === "LOBBY") {
+        f.room = true;
+        renderFlow();
+        joining = false;
+        await pause(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
+      } else if (view.status === "WAITING") {
         f.room = true;
         renderFlow();
         $("q-place").textContent = view.position === 1 ? "Next to be let in" : "Number " + view.position + " in line";

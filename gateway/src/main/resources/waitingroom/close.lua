@@ -1,4 +1,4 @@
--- KEYS: config, rooms, categories, queue, seen, admitted, seq, soldout
+-- KEYS: config, rooms, categories, queue, seen, admitted, seq, soldout, lobby, drawn lobby, adjust guard
 -- ARGV: event id, token key prefix
 if redis.call('EXISTS', KEYS[1]) == 0 then
   return 0
@@ -14,5 +14,5 @@ for i = 1, #mapped, 2 do
   end
 end
 redis.call('SREM', KEYS[2], ARGV[1])
-redis.call('DEL', KEYS[1], KEYS[4], KEYS[5], KEYS[6], KEYS[7], KEYS[8])
+redis.call('DEL', KEYS[1], KEYS[4], KEYS[5], KEYS[6], KEYS[7], KEYS[8], KEYS[9], KEYS[10], KEYS[11])
 return 1

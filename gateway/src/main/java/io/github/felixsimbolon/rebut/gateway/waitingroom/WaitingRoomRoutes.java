@@ -29,4 +29,16 @@ class WaitingRoomRoutes {
                 .filter(Problems.unavailableAs503(properties))
                 .build();
     }
+
+    /** Public, so that anyone can check a draw, not only a buyer; also ahead of {@code GET /events/**}. */
+    @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    RouterFunction<ServerResponse> drawRoute(QueueHandler handler, RateLimitFilter rateLimit,
+            WaitingRoomProperties properties) {
+        return RouterFunctions.route()
+                .GET("/events/{eventId}/queue/draw", handler::draw)
+                .filter(rateLimit.forBuyerOrAddress(BucketKind.READ))
+                .filter(Problems.unavailableAs503(properties))
+                .build();
+    }
 }

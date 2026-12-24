@@ -136,13 +136,45 @@ public class AdminProxy {
         return fromManagement(reply);
     }
 
-    /** Opens the room, or changes the rate of an open one. The gateway fixes the room's categories at this moment. */
-    public Proxied openRoom(UUID eventId, Integer rate) throws IOException, InterruptedException {
+    /**
+     * What the page asks of an open room. For {@code opensAt} and {@code targetP95Ms} null means not sent, so the
+     * gateway keeps the room's opening time and picks its own target.
+     */
+    public record RoomRequest(Integer rate, String opensAt, boolean adaptive, Integer minRate, Integer maxRate,
+            Long targetP95Ms) {
+    }
+
+    /** Opens the room, or changes the settings of an open one. The gateway fixes the room's categories at this moment. */
+    public Proxied openRoom(UUID eventId, RoomRequest room) throws IOException, InterruptedException {
         int most = props.limits().admitRate();
+        Integer rate = room.rate();
         if (rate == null || rate < 1 || rate > most) {
             throw new IllegalArgumentException("The admit rate must be between 1 and " + most + " per second");
         }
-        return fromManagement(http.post(roomUrl(eventId), json.writeValueAsString(Map.of("rate", rate)), Map.of()));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("rate", rate);
+        if (room.opensAt() != null && !room.opensAt().isBlank()) {
+            body.put("opensAt", room.opensAt());
+        }
+        if (room.adaptive()) {
+            // Both ends are required here: the gateway's default ceiling could be above what this demo allows.
+            Integer min = room.minRate();
+            Integer max = room.maxRate();
+            if (min == null || max == null || min < 1 || min > rate || max < rate || max > most) {
+                throw new IllegalArgumentException("An adaptive room needs 1 <= lowest rate <= starting rate"
+                        + " <= highest rate <= " + most);
+            }
+            body.put("mode", "ADAPTIVE");
+            body.put("minRate", min);
+            body.put("maxRate", max);
+            if (room.targetP95Ms() != null) {
+                if (room.targetP95Ms() < 1) {
+                    throw new IllegalArgumentException("The target p95 must be at least 1 millisecond");
+                }
+                body.put("targetP95", room.targetP95Ms() + "ms");
+            }
+        }
+        return fromManagement(http.post(roomUrl(eventId), json.writeValueAsString(body), Map.of()));
     }
 
     /** Closing a room that is already closed is fine. */

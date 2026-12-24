@@ -41,6 +41,7 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
     private static final PathPattern ORDERS = pattern("/orders/**");
     private static final PathPattern QUEUE = pattern("/events/{eventId}/queue");
     private static final PathPattern QUEUE_ME = pattern("/events/{eventId}/queue/me");
+    private static final PathPattern DRAW = pattern("/events/{eventId}/queue/draw");
 
     private final TokenVerifier tokens;
     private final ClientAddresses addresses;
@@ -61,7 +62,9 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
         Map<String, String> headers = new TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         headers.put(RateLimitFilter.BUYER_HEADER, null);
         headers.put(RateLimitFilter.CLIENT_ADDRESS_HEADER, addresses.of(request));
-        if (isBuyerRoute(request)) {
+        PathContainer path = RequestPath.parse(request.getRequestURI(), request.getContextPath())
+                .pathWithinApplication();
+        if (isBuyerRoute(request.getMethod(), path)) {
             String token = bearerToken(request);
             if (token == null) {
                 refuse(response, HttpStatus.UNAUTHORIZED, "A bearer token is required", "Bearer");
@@ -81,16 +84,29 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
             }
             // The services go by X-Buyer-Id, so the token stops here.
             headers.put(HttpHeaders.AUTHORIZATION, null);
+        } else if (HttpMethod.GET.matches(request.getMethod()) && DRAW.matches(path)) {
+            headers.put(RateLimitFilter.BUYER_HEADER, subjectIfValid(bearerToken(request)));
+            headers.put(HttpHeaders.AUTHORIZATION, null);
         }
         chain.doFilter(new RewrittenHeaders(request, headers), response);
     }
 
-    private static boolean isBuyerRoute(HttpServletRequest request) {
-        PathContainer path = RequestPath.parse(request.getRequestURI(), request.getContextPath())
-                .pathWithinApplication();
+    private static boolean isBuyerRoute(String method, PathContainer path) {
         return ORDERS.matches(path)
-                || HttpMethod.POST.matches(request.getMethod()) && QUEUE.matches(path)
-                || HttpMethod.GET.matches(request.getMethod()) && QUEUE_ME.matches(path);
+                || HttpMethod.POST.matches(method) && QUEUE.matches(path)
+                || HttpMethod.GET.matches(method) && QUEUE_ME.matches(path);
+    }
+
+    /** For a public read: a missing or unusable token means the caller is nobody in particular, not a refusal. */
+    private String subjectIfValid(String token) {
+        if (token == null) {
+            return null;
+        }
+        try {
+            return tokens.subject(token);
+        } catch (TokenVerifier.InvalidToken | IssuerKeys.Unavailable e) {
+            return null;
+        }
     }
 
     private static String bearerToken(HttpServletRequest request) {

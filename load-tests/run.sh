@@ -20,7 +20,11 @@
 #                  With Pattern B the stock gate keeps most buyers from writing a row, and one run had only 151 orders for
 #                  700 buyers, so the default of 175 was never reached and the run waited for the kill indefinitely.
 #   WAITING_ROOM   1 opens a waiting room for the run's event; buyers then queue, and bots (no token) must get no order
-#   ADMIT_RATE     buyers let in per second, needed with WAITING_ROOM=1
+#   ADMIT_RATE     buyers let in per second, needed with WAITING_ROOM=1 unless ADAPTIVE=1, where it is the starting rate
+#   OPENS_AT_DELAY with WAITING_ROOM=1, the sale opens this many seconds after the run creates the room; buyers who
+#                  arrive earlier wait in the lobby and are drawn in random order. The queue wait then includes it.
+#   ADAPTIVE       1, with WAITING_ROOM=1, lets the gateway move the rate between MIN_RATE and MAX_RATE to keep the p95
+#                  of Order's answers under TARGET_P95 (a duration such as 500ms); those left out take its defaults
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and
 #                  simulation.log) and the per-buyer buyers.csv into, with report.txt from load-tests/report.sh;
 #                  without it the report's location is printed.
@@ -36,8 +40,14 @@ run_file="$PWD/load-tests/target/load-run.properties"
 verify_log="$PWD/load-tests/target/verify.log"
 buyers_csv="$PWD/load-tests/target/buyers.csv"
 waiting_room=${WAITING_ROOM:-0}
+adaptive=${ADAPTIVE:-0}
 if [[ "$waiting_room" == 1 ]]; then
-  : "${ADMIT_RATE:?ADMIT_RATE is needed with WAITING_ROOM=1}"
+  if [[ "$adaptive" != 1 ]]; then
+    : "${ADMIT_RATE:?ADMIT_RATE is needed with WAITING_ROOM=1}"
+  fi
+elif [[ "$adaptive" == 1 || -n "${OPENS_AT_DELAY:-}" ]]; then
+  echo "[load] ADAPTIVE and OPENS_AT_DELAY need WAITING_ROOM=1" >&2
+  exit 1
 fi
 rm -f "$run_file" "$buyers_csv"
 rm -rf load-tests/target/gatling
@@ -100,6 +110,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -DgatewayUrl=http://gateway:8080 -DinventoryUrl=http://inventory-service:8080 \
   -Dbots="${BOTS:-0}" -DbotSeconds="${BOT_SECONDS:-20}" \
   -DwaitingRoom="$([[ "$waiting_room" == 1 ]] && echo true || echo false)" -DadmitRate="${ADMIT_RATE:-0}" \
+  -DopensAtDelay="${OPENS_AT_DELAY:-0}" -Dadaptive="$([[ "$adaptive" == 1 ]] && echo true || echo false)" \
+  -DminRate="${MIN_RATE:-0}" -DmaxRate="${MAX_RATE:-0}" -DtargetP95="${TARGET_P95:-}" \
   -DmanagementUrl=http://gateway:9081 -DbuyersCsv=/src/load-tests/target/buyers.csv \
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
 gatling_end=$(date +%s)

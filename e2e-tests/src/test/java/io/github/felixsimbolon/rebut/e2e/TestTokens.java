@@ -35,6 +35,12 @@ public final class TestTokens {
         return CACHE.computeIfAbsent(buyerId, id -> sign(id, Instant.now().plus(Duration.ofHours(1)), KEY));
     }
 
+    /** The buyer id the gateway takes from a token: its subject. */
+    public static String subject(String token) {
+        String claims = new String(Base64.getUrlDecoder().decode(token.split("\\.")[1]), StandardCharsets.UTF_8);
+        return Api.JSON.readTree(claims).path("sub").asString();
+    }
+
     public static String expiredFor(String buyerId) {
         return sign(buyerId, Instant.now().minus(Duration.ofMinutes(5)), KEY);
     }

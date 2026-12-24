@@ -32,6 +32,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Iterator;
@@ -61,7 +62,11 @@ import java.util.stream.Stream;
  * With -DwaitingRoom=true the event gets a waiting room (opened on the gateway's management port, -DmanagementUrl,
  * at -DadmitRate buyers per second) and each buyer joins, polls as told, and orders with the token once admitted.
  * A buyer answered 409 SOLD_OUT by Order's stock gate ends as SOLD_OUT_AT_THE_DOOR, in the CSV and the report.
- * A buyer told SOLD_OUT in the queue stops there. Bots stay as they are: no token. With -DbuyersCsv=<file> one line
+ * A buyer told SOLD_OUT in the queue stops there. Bots stay as they are: no token.
+ * -DopensAtDelay=30 opens that room with an opensAt 30 seconds ahead, so buyers who arrive before it wait in the lobby
+ * and are drawn. -Dadaptive=true lets the gateway move the rate between -DminRate and -DmaxRate to keep the p95 of
+ * Order's answers under -DtargetP95 (for example 500ms); -DadmitRate is then only where it starts and may be left out.
+ * Limits left out take the gateway's defaults. With -DbuyersCsv=<file> one line
  * per buyer (times, queue end, order outcome) is written when the simulation ends.
  */
 public class TicketRushSimulation extends Simulation {
@@ -76,6 +81,11 @@ public class TicketRushSimulation extends Simulation {
     private static final int BOT_SECONDS = Integer.getInteger("botSeconds", 20);
     private static final boolean WAITING_ROOM = Boolean.getBoolean("waitingRoom");
     private static final int ADMIT_RATE = Integer.getInteger("admitRate", 0);
+    private static final int OPENS_AT_DELAY = Integer.getInteger("opensAtDelay", 0);
+    private static final boolean ADAPTIVE = Boolean.getBoolean("adaptive");
+    private static final int MIN_RATE = Integer.getInteger("minRate", 0);
+    private static final int MAX_RATE = Integer.getInteger("maxRate", 0);
+    private static final String TARGET_P95 = System.getProperty("targetP95", "");
     private static final String BUYERS_CSV = System.getProperty("buyersCsv", "");
 
     /** About how often a status page refreshes; faster polling turns the test into a read benchmark. */
@@ -85,6 +95,7 @@ public class TicketRushSimulation extends Simulation {
     /** The queue is polled as the gateway says (1 to 5 s); this lets a buyer wait about ten minutes at most. */
     private static final int MAX_QUEUE_POLLS = 600;
 
+    private static final Set<String> IN_QUEUE = Set.of("LOBBY", "WAITING");
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
     private static final Set<String> WAITING_FOR_PAYMENT =
             Set.of("HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING", "REFUND_PENDING");
@@ -218,7 +229,7 @@ public class TicketRushSimulation extends Simulation {
                     .exitHereIfFailed()
                     .exec(stamp("joinDoneMs"))
                     .exec(noteFrom("positionAtJoin", "position"))
-                    .exec(asLongAs(session -> "WAITING".equals(session.getString("queue"))
+                    .exec(asLongAs(session -> IN_QUEUE.contains(session.getString("queue"))
                             && session.getInt("queuePolls") < MAX_QUEUE_POLLS)
                             .on(pause(session -> Duration.ofSeconds(Math.max(1, session.getInt("pollAfter"))))
                                     .exec(http("queue status")
@@ -308,17 +319,14 @@ public class TicketRushSimulation extends Simulation {
             String categoryId = field(post(client, INVENTORY + "/admin/events/" + eventId + "/categories",
                     "{\"name\":\"general\",\"total\":" + TICKETS + ",\"price\":150000}", 201), "id");
             if (WAITING_ROOM) {
-                if (ADMIT_RATE < 1) {
-                    throw new IllegalStateException("-DwaitingRoom=true needs -DadmitRate=<buyers per second>");
-                }
-                post(client, MANAGEMENT + "/actuator/waitingroom/" + eventId, "{\"rate\":" + ADMIT_RATE + "}", 200);
+                post(client, MANAGEMENT + "/actuator/waitingroom/" + eventId, roomSettings(), 200);
             }
             // run.sh passes an absolute path: the forked JVM does not start in the module directory.
             Path runFile = Path.of(System.getProperty("runFile", "target/load-run.properties")).toAbsolutePath();
             Files.createDirectories(runFile.getParent());
             Files.writeString(runFile, "category=" + categoryId + "\nevent=" + eventId + "\ntotal=" + TICKETS
                     + "\nbuyers=" + BUYERS + "\nrampSeconds=" + RAMP_SECONDS + "\nwaitingRoom=" + WAITING_ROOM
-                    + "\nadmitRate=" + ADMIT_RATE + "\n");
+                    + "\nadmitRate=" + ADMIT_RATE + "\nopensAtDelay=" + OPENS_AT_DELAY + "\nadaptive=" + ADAPTIVE + "\n");
             return new Target(eventId, categoryId);
         } catch (IOException e) {
             throw new IllegalStateException("Could not create the category for the load test", e);
@@ -326,6 +334,32 @@ public class TicketRushSimulation extends Simulation {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    private static String roomSettings() {
+        if (!ADAPTIVE && ADMIT_RATE < 1) {
+            throw new IllegalStateException("-DwaitingRoom=true needs -DadmitRate=<buyers per second> or -Dadaptive=true");
+        }
+        List<String> fields = new ArrayList<>();
+        if (ADMIT_RATE > 0) {
+            fields.add("\"rate\":" + ADMIT_RATE);
+        }
+        if (OPENS_AT_DELAY > 0) {
+            fields.add("\"opensAt\":\"" + Instant.now().plusSeconds(OPENS_AT_DELAY) + "\"");
+        }
+        if (ADAPTIVE) {
+            fields.add("\"mode\":\"ADAPTIVE\"");
+            if (MIN_RATE > 0) {
+                fields.add("\"minRate\":" + MIN_RATE);
+            }
+            if (MAX_RATE > 0) {
+                fields.add("\"maxRate\":" + MAX_RATE);
+            }
+            if (!TARGET_P95.isEmpty()) {
+                fields.add("\"targetP95\":\"" + TARGET_P95 + "\"");
+            }
+        }
+        return "{" + String.join(",", fields) + "}";
     }
 
     private static void closeRoom() {

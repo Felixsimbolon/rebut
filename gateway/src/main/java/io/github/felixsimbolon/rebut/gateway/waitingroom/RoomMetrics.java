@@ -22,6 +22,7 @@ class RoomMetrics {
     private final Counter missingToken;
     private final Counter invalidToken;
     private final Map<String, AtomicLong> queueLengths = new ConcurrentHashMap<>();
+    private final Map<String, AtomicLong> rates = new ConcurrentHashMap<>();
 
     RoomMetrics(MeterRegistry registry) {
         this.registry = registry;
@@ -87,11 +88,34 @@ class RoomMetrics {
         }).set(length);
     }
 
+    void rate(String eventId, int rate) {
+        rates.computeIfAbsent(eventId, id -> {
+            AtomicLong value = new AtomicLong();
+            Gauge.builder("gateway.waitingroom.rate", value, AtomicLong::get)
+                    .description("Buyers an open room lets in per second, as this instance last saw or set it")
+                    .tag("event", id).register(registry);
+            return value;
+        }).set(rate);
+    }
+
+    void rateChanged(String eventId, String direction) {
+        Counter.builder("gateway.waitingroom.rate_changes")
+                .description("Times this instance raised or lowered an adaptive room's rate")
+                .tag("event", eventId).tag("direction", direction).register(registry).increment();
+    }
+
     void roomClosed(String eventId) {
         if (queueLengths.remove(eventId) != null) {
-            registry.find("gateway.waitingroom.queue_length").tag("event", eventId).meters()
-                    .forEach(registry::remove);
+            remove("gateway.waitingroom.queue_length", eventId);
         }
+        if (rates.remove(eventId) != null) {
+            remove("gateway.waitingroom.rate", eventId);
+            remove("gateway.waitingroom.rate_changes", eventId);
+        }
+    }
+
+    private void remove(String name, String eventId) {
+        registry.find(name).tag("event", eventId).meters().forEach(registry::remove);
     }
 
     private Counter rejected(String reason) {

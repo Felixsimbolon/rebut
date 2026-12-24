@@ -60,6 +60,37 @@
 
     <build>
         <plugins>
+            <!-- The lottery test redoes a draw with the gateway's own LotteryDraw. A dependency cannot give it that:
+                 the gateway's jar is repackaged to run, with its classes where a compiler does not look. So the one
+                 source file is compiled here as well. -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>build-helper-maven-plugin</artifactId>
+                <version>3.6.0</version>
+                <executions>
+                    <execution>
+                        <phase>generate-test-sources</phase>
+                        <goals>
+                            <goal>add-test-source</goal>
+                        </goals>
+                        <configuration>
+                            <sources>
+                                <source>${project.basedir}/../gateway/src/main/java</source>
+                            </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <testIncludes>
+                        <testInclude>io/github/felixsimbolon/rebut/e2e/**/*.java</testInclude>
+                        <testInclude>io/github/felixsimbolon/rebut/gateway/waitingroom/LotteryDraw.java</testInclude>
+                    </testIncludes>
+                </configuration>
+            </plugin>
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>

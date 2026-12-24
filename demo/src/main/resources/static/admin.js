@@ -1,7 +1,7 @@
 // Manage events: events, their categories with live counts, and the waiting room. It talks only to the demo service,
 // or with ?fixture to fixture-store.js. A refusal from Inventory (409) is shown with the words it sent.
 import { onSession, session, withSearch } from "./account.js";
-import { $, apis, dateParts, el, focusLost, fromLocalInput, localInput, plural, problem, showSimulatedNotice } from "./common.js";
+import { $, apis, dateParts, el, focusLost, fromLocalInput, localInput, opening, plural, problem, showSimulatedNotice } from "./common.js";
 import { poster } from "./poster.js";
 
 const REFRESH_MS = 3000;
@@ -12,6 +12,8 @@ let defaultRate = 20;
 let events = [];
 let detail = null;
 let cards = new Map();
+// Set while the room form holds something not saved yet, so the refresh does not overwrite it.
+let roomEdited = false;
 
 function say(text) {
   $("live").textContent = text;
@@ -116,6 +118,9 @@ async function onRoute() {
     for (const message of ["rename-message", "delete-message", "room-message", "add-message"]) setMessage(message, "", false);
     $("delete-confirm").hidden = true;
     $("delete-event").hidden = false;
+    $("room-form").reset();
+    roomEdited = false;
+    showRoomLimits();
   }
   renderEvents();
   // Before the load, so the focus lands in the same place whether the answers are fast or slow.
@@ -399,9 +404,60 @@ $("delete-yes").addEventListener("click", async () => {
 
 /* Waiting room */
 
+function showRoomLimits() {
+  const adaptive = $("room-adaptive").checked;
+  $("room-limits").hidden = !adaptive;
+  // Disabled while hidden, so a value left in them cannot block the form.
+  for (const id of ["room-min", "room-max", "room-target"]) $(id).disabled = !adaptive;
+  $("room-rate-label").textContent = adaptive ? "Starting rate per second" : "Admit rate per second";
+}
+
+/** The p95 is the upper edge of the slowest bucket needed, and past the last bucket it has no edge. */
+function p95Text(ms) {
+  return ms > 60000 ? "over 60000 ms" : "up to " + ms + " ms";
+}
+
+function describeAdaptive(room) {
+  let line = "The rate moves between " + room.minRate + " and " + room.maxRate + " per second to keep p95 under " + room.targetP95Ms + " ms.";
+  if (typeof room.lastP95Ms === "number") {
+    line += " Last measured: p95 " + p95Text(room.lastP95Ms) + ", " + Math.round(room.lastErrorShare * 1000) / 10 + "% failed.";
+  }
+  const changed = dateParts(room.lastAdjustedAt);
+  if (changed) line += " Last change: " + (room.lastDirection === "UP" ? "up" : "down") + " at " + changed.time + ".";
+  return line;
+}
+
+function describeRoom(room) {
+  const bits = ["The waiting room is on, admitting " + room.rate + " per second."];
+  if (room.mode === "ADAPTIVE") bits.push(describeAdaptive(room));
+  if (room.opensAt && !room.drawn) {
+    bits.push("The sale opens at " + opening(room.opensAt) + ". " + plural(room.lobby, "buyer") + " in the lobby.");
+  }
+  if (room.drawn) bits.push("The lottery drew " + plural(room.lobbySize, "buyer") + " from the lobby into the line.");
+  if (typeof room.queued === "number") bits.push(plural(room.queued, "buyer") + " in line.");
+  if (typeof room.admitted === "number") bits.push(room.admitted + " admitted so far.");
+  if (room.soldOut) bits.push("The room reports the event sold out.");
+  return bits.join(" ");
+}
+
+function fillRoomForm(room) {
+  const rate = $("room-rate");
+  if (!room.open) {
+    if (!rate.value) rate.value = String(defaultRate);
+    return;
+  }
+  rate.value = String(room.rate);
+  $("room-adaptive").checked = room.mode === "ADAPTIVE";
+  if (room.mode === "ADAPTIVE") {
+    $("room-min").value = String(room.minRate);
+    $("room-max").value = String(room.maxRate);
+    $("room-target").value = String(room.targetP95Ms);
+  }
+  showRoomLimits();
+}
+
 function showRoom(res) {
   const state = $("room-state");
-  const rate = $("room-rate");
   if (res.status !== 200 || !res.body) {
     state.textContent = "Could not read the waiting room (" + problem(res) + ").";
     return;
@@ -410,19 +466,15 @@ function showRoom(res) {
   const offHadFocus = document.activeElement === $("room-off");
   $("room-off").hidden = !room.open;
   if (offHadFocus && focusLost()) $("room-h").focus();
-  $("room-on").textContent = room.open ? "Change rate" : "Turn on";
-  if (room.open) {
-    const bits = ["The waiting room is on, admitting " + room.rate + " per second."];
-    if (typeof room.queued === "number") bits.push(plural(room.queued, "buyer") + " in line.");
-    if (typeof room.admitted === "number") bits.push(room.admitted + " admitted so far.");
-    if (room.soldOut) bits.push("The room reports the event sold out.");
-    state.textContent = bits.join(" ");
-    if (document.activeElement !== rate) rate.value = String(room.rate);
-  } else {
-    state.textContent = "The waiting room is off. Buyers go straight to ordering.";
-    if (document.activeElement !== rate && !rate.value) rate.value = String(defaultRate);
-  }
+  $("room-on").textContent = room.open ? "Save settings" : "Turn on";
+  state.textContent = room.open ? describeRoom(room) : "The waiting room is off. Buyers go straight to ordering.";
+  if (!roomEdited) fillRoomForm(room);
 }
+
+$("room-form").addEventListener("input", () => {
+  roomEdited = true;
+  showRoomLimits();
+});
 
 $("room-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -431,9 +483,28 @@ $("room-form").addEventListener("submit", async (event) => {
   if (!whole(rate) || rate > limits.admitRate) {
     return setMessage("room-message", "The admit rate is a whole number from 1 to " + limits.admitRate + " per second.", true);
   }
+  const body = { open: true, rate };
+  const opensAt = fromLocalInput($("room-opens").value);
+  if (opensAt) body.opensAt = opensAt;
+  if ($("room-adaptive").checked) {
+    const minRate = Number($("room-min").value);
+    const maxRate = Number($("room-max").value);
+    const targetP95Ms = Number($("room-target").value);
+    if (!whole(minRate) || !whole(maxRate) || minRate > rate || maxRate < rate || maxRate > limits.admitRate) {
+      return setMessage("room-message", "The starting rate has to be between the lowest and the highest, and the highest at most "
+        + limits.admitRate + " per second.", true);
+    }
+    if (!whole(targetP95Ms)) {
+      return setMessage("room-message", "The target p95 is a whole number of milliseconds, at least 1.", true);
+    }
+    Object.assign(body, { adaptive: true, minRate, maxRate, targetP95Ms });
+  }
   setMessage("room-message", "Saving.", false);
-  const res = await api.setRoom(detail.id, { open: true, rate });
+  const res = await api.setRoom(detail.id, body);
   if (res.status === 200) {
+    roomEdited = false;
+    // A time sent again would be a new draw, so the field does not keep it.
+    $("room-opens").value = "";
     setMessage("room-message", "The waiting room is on at " + rate + " per second.", false);
     say("Waiting room on.");
     showRoom(res);
@@ -447,6 +518,8 @@ $("room-off").addEventListener("click", async () => {
   setMessage("room-message", "Turning the waiting room off.", false);
   const res = await api.setRoom(detail.id, { open: false });
   if (res.status === 200) {
+    roomEdited = false;
+    $("room-opens").value = "";
     setMessage("room-message", "The waiting room is off.", false);
     say("Waiting room off.");
     showRoom(res);
@@ -506,7 +579,9 @@ async function start() {
   const config = loaded.config || {};
   if (config.limits && config.limits.admitRate) limits = config.limits;
   if (config.defaults && config.defaults.admitRate) defaultRate = config.defaults.admitRate;
-  $("room-rate").max = String(limits.admitRate);
+  for (const id of ["room-rate", "room-min", "room-max"]) $(id).max = String(limits.admitRate);
+  // As the default value, so a form reset for the next event keeps it.
+  $("room-max").defaultValue = String(limits.admitRate);
   window.addEventListener("hashchange", onRoute);
   setInterval(refreshCounts, REFRESH_MS);
   await loadEvents();

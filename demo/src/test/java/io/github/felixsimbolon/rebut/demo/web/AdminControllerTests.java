@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
+import io.github.felixsimbolon.rebut.demo.admin.AdminProxy.RoomRequest;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import java.io.IOException;
 import java.util.UUID;
@@ -116,7 +117,7 @@ class AdminControllerTests {
 
     @Test
     void theRoomIsOpenedOrClosedByTheOpenField() throws Exception {
-        when(proxy.openRoom(EVENT, 25)).thenReturn(new Proxied(200, "{\"open\":true}", null));
+        when(proxy.openRoom(EVENT, new RoomRequest(25, null, false, null, null, null))).thenReturn(new Proxied(200, "{\"open\":true}", null));
         when(proxy.closeRoom(EVENT)).thenReturn(new Proxied(200, "{\"open\":false}", null));
 
         mvc.perform(put("/api/admin/events/" + EVENT + "/room").contentType(MediaType.APPLICATION_JSON)

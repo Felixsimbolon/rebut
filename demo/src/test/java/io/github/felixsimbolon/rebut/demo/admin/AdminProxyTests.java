@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 import io.github.felixsimbolon.rebut.demo.DemoProperties;
 import io.github.felixsimbolon.rebut.demo.Upstream;
 import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
+import io.github.felixsimbolon.rebut.demo.admin.AdminProxy.RoomRequest;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import java.time.Duration;
 import java.util.Map;
@@ -37,6 +38,10 @@ class AdminProxyTests {
     private final Upstream http = mock(Upstream.class);
     private final JsonMapper json = JsonMapper.builder().build();
     private final AdminProxy proxy = new AdminProxy(props, http, json);
+
+    private static RoomRequest fixed(Integer rate) {
+        return new RoomRequest(rate, null, false, null, null, null);
+    }
 
     private static Reply reply(int status, String body) {
         return new Reply(status, body, null);
@@ -245,18 +250,48 @@ class AdminProxyTests {
     void openingARoomPostsTheRateToTheManagementPort() throws Exception {
         when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{\"open\":true,\"rate\":15}"));
 
-        assertThat(proxy.openRoom(EVENT, 15).status()).isEqualTo(200);
+        assertThat(proxy.openRoom(EVENT, fixed(15)).status()).isEqualTo(200);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(http).post(eq(MANAGEMENT + "/actuator/waitingroom/" + EVENT), body.capture(), eq(Map.of()));
         assertThat(sent(body).path("rate").asInt()).isEqualTo(15);
+        assertThat(sent(body).has("mode")).isFalse();
+        assertThat(sent(body).has("opensAt")).isFalse();
+    }
+
+    @Test
+    void theOpeningTimeAndTheAdaptiveLimitsArePassedThrough() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(200, "{\"open\":true}"));
+
+        proxy.openRoom(EVENT, new RoomRequest(10, "2027-01-31T12:00:00Z", true, 2, 40, 750L));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(MANAGEMENT + "/actuator/waitingroom/" + EVENT), body.capture(), eq(Map.of()));
+        assertThat(sent(body).path("opensAt").asString()).isEqualTo("2027-01-31T12:00:00Z");
+        assertThat(sent(body).path("mode").asString()).isEqualTo("ADAPTIVE");
+        assertThat(sent(body).path("minRate").asInt()).isEqualTo(2);
+        assertThat(sent(body).path("maxRate").asInt()).isEqualTo(40);
+        assertThat(sent(body).path("targetP95").asString()).isEqualTo("750ms");
+    }
+
+    @Test
+    void adaptiveLimitsThatWouldLeaveTheDemosLimitAreRefused() {
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, new RoomRequest(10, null, true, 2, 101, null)))
+                .hasMessageContaining("highest rate <= 100");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, new RoomRequest(10, null, true, 11, 40, null)))
+                .hasMessageContaining("lowest rate <= starting rate");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, new RoomRequest(10, null, true, null, null, null)))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, new RoomRequest(10, null, true, 1, 40, 0L)))
+                .hasMessageContaining("at least 1 millisecond");
+        verifyNoInteractions(http);
     }
 
     @Test
     void aRateOutsideTheDemosLimitIsRefused() {
-        assertThatThrownBy(() -> proxy.openRoom(EVENT, 0)).hasMessageContaining("between 1 and 100");
-        assertThatThrownBy(() -> proxy.openRoom(EVENT, 101)).hasMessageContaining("between 1 and 100");
-        assertThatThrownBy(() -> proxy.openRoom(EVENT, null)).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, fixed(0))).hasMessageContaining("between 1 and 100");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, fixed(101))).hasMessageContaining("between 1 and 100");
+        assertThatThrownBy(() -> proxy.openRoom(EVENT, fixed(null))).isInstanceOf(IllegalArgumentException.class);
         verifyNoInteractions(http);
     }
 
@@ -265,7 +300,7 @@ class AdminProxyTests {
         when(http.post(anyString(), anyString(), anyMap()))
                 .thenReturn(reply(409, "{\"error\":\"The event has no categories, so there is nothing to put behind a room\"}"));
 
-        Proxied refused = proxy.openRoom(EVENT, 10);
+        Proxied refused = proxy.openRoom(EVENT, fixed(10));
 
         assertThat(refused.status()).isEqualTo(409);
         assertThat(json.readTree(refused.body()).path("message").asString()).contains("no categories");
@@ -275,7 +310,7 @@ class AdminProxyTests {
     void aManagementAnswerThatIsNotJsonStillGivesAMessage() throws Exception {
         when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(502, "<html>bad gateway</html>"));
 
-        Proxied refused = proxy.openRoom(EVENT, 10);
+        Proxied refused = proxy.openRoom(EVENT, fixed(10));
 
         assertThat(refused.status()).isEqualTo(502);
         assertThat(json.readTree(refused.body()).path("message").asString()).contains("502");

@@ -28,7 +28,13 @@ class AdminController {
     record CategoryChange(String name, Long price, Integer total) {
     }
 
-    record Room(Boolean open, Integer rate) {
+    record Room(Boolean open, Integer rate, String opensAt, Boolean adaptive, Integer minRate, Integer maxRate,
+            Long targetP95Ms) {
+
+        AdminProxy.RoomRequest request() {
+            return new AdminProxy.RoomRequest(rate, opensAt, Boolean.TRUE.equals(adaptive), minRate, maxRate,
+                    targetP95Ms);
+        }
     }
 
     private final AdminProxy proxy;
@@ -89,12 +95,12 @@ class AdminController {
         return Forwarded.call(() -> proxy.room(eventId));
     }
 
-    /** With open true and a rate this opens the room or changes its rate; with open false it closes it. */
+    /** With open true and a rate this opens the room or changes its settings; with open false it closes it. */
     @PutMapping("/events/{eventId}/room")
     ResponseEntity<String> setRoom(@PathVariable UUID eventId, @RequestBody Room body) {
         if (body.open() == null) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Send open as true or false");
         }
-        return Forwarded.call(() -> body.open() ? proxy.openRoom(eventId, body.rate()) : proxy.closeRoom(eventId));
+        return Forwarded.call(() -> body.open() ? proxy.openRoom(eventId, body.request()) : proxy.closeRoom(eventId));
     }
 }
