@@ -68,11 +68,14 @@ class StoreController {
         return Forwarded.call(() -> proxy.queuePlace(buyer(who), eventId));
     }
 
-    /** Open like the events themselves: a draw is there for anyone to check. */
+    /** Open like the events themselves: a draw is there for anyone to check, and a login only marks their own entry. */
     @GetMapping("/events/{eventId}/queue/draw")
     ResponseEntity<String> draw(@AuthenticationPrincipal AccountPrincipal who,
-            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId) {
-        return Forwarded.call(() -> proxy.draw(reader(who, visitor), eventId));
+            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId,
+            HttpServletRequest request) {
+        return Forwarded.call(() -> who == null
+                ? proxy.draw(reader(who, visitor, request), eventId)
+                : proxy.draw(buyer(who), eventId));
     }
 
     @PostMapping("/events/{eventId}/orders")

@@ -942,6 +942,7 @@ $("draw-check").addEventListener("toggle", async () => {
   state.textContent = "Reading the draw.";
   const res = await api.draw(f.eventId);
   if (flow !== f) return;
+  if (res.status === 401) recheckSession();
   if (res.status !== 200 || !res.body || !res.body.drawn) {
     state.textContent = res.status === 404
       ? "The draw can be read only while the waiting room is open, and it has been closed."
