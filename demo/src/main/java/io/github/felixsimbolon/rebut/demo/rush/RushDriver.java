@@ -26,6 +26,8 @@ public class RushDriver {
 
     /** A rush that is stuck for longer than this is cut off rather than left running forever. */
     private static final Duration LONGEST_RUSH = Duration.ofMinutes(30);
+    /** Row length of a stand with numbered seats; the last row takes what is left. */
+    private static final int SEATS_PER_ROW = 20;
 
     private final DemoProperties props;
     private final Backend backend;
@@ -64,8 +66,10 @@ public class RushDriver {
         UUID eventId = backend.createEvent("Demo " + id);
         List<CategoryRef> categories = new ArrayList<>();
         for (Stands.Stand stand : Stands.split(request.tickets())) {
-            categories.add(new CategoryRef(backend.createCategory(eventId, stand.name(), stand.total(), stand.price()),
-                    stand.name(), stand.total()));
+            UUID categoryId = request.numberedSeats()
+                    ? backend.createReservedCategory(eventId, stand.name(), stand.total(), stand.price(), SEATS_PER_ROW)
+                    : backend.createCategory(eventId, stand.name(), stand.total(), stand.price());
+            categories.add(new CategoryRef(categoryId, stand.name(), stand.total()));
         }
         RushRun run = new RushRun(id, eventId, request, List.copyOf(categories));
         try {
@@ -80,7 +84,7 @@ public class RushDriver {
         current = run;
         log.add("rush", "Rush started: " + request.buyers() + " buyers, " + request.tickets() + " tickets in "
                 + categories.size() + " stands, " + request.bots() + " bots, waiting room "
-                + (request.waitingRoom() ? "on" : "off") + ".");
+                + (request.waitingRoom() ? "on" : "off") + (request.numberedSeats() ? ", numbered seats" : "") + ".");
         Thread.ofVirtual().name("rush-" + id).start(() -> orchestrate(run));
         Thread.ofVirtual().name("tracker-" + id).start(() -> track(run));
         return run;

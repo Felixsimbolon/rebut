@@ -11,7 +11,9 @@ import io.github.felixsimbolon.rebut.demo.rush.RushRun;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -36,8 +38,17 @@ public class BuyerProxy {
     public record Proxied(int status, String body, Long retryAfter) {
     }
 
-    /** {@code email} is optional: where the confirmation mail goes. It is sent to Order and kept nowhere in the demo. */
-    public record Place(UUID categoryId, Integer quantity, String admissionToken, String idempotencyKey, String email) {
+    /**
+     * {@code email} is optional: where the confirmation mail goes. It is sent to Order and kept nowhere in the demo.
+     * The last three are for reserved seating and go to Order as they are: seatIds names seats (quantity may then be
+     * left out), bestAvailable and together say how Inventory should pick them.
+     */
+    public record Place(UUID categoryId, Integer quantity, String admissionToken, String idempotencyKey, String email,
+            List<UUID> seatIds, Boolean bestAvailable, Boolean together) {
+
+        public Place(UUID categoryId, Integer quantity, String admissionToken, String idempotencyKey, String email) {
+            this(categoryId, quantity, admissionToken, idempotencyKey, email, null, null, null);
+        }
     }
 
     /** The panel's card names and the fake bank token each one stands for. */
@@ -119,6 +130,12 @@ public class BuyerProxy {
         return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", from(address)));
     }
 
+    /** Every seat of a reserved category and whether it is free; the gateway's 404 for any other category. */
+    public Proxied seats(String address, UUID eventId, UUID categoryId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories/" + categoryId + "/seats",
+                from(address)));
+    }
+
     /** This visitor's orders, newest first. The gateway scopes them by the buyer id, so no one sees another's. */
     public Proxied orders(Buyer buyer) throws IOException, InterruptedException {
         return forward(http.get(props.gatewayUrl() + "/orders", who(buyer)));
@@ -147,9 +164,13 @@ public class BuyerProxy {
 
     private Proxied submit(Buyer buyer, Place place, RushRun run, boolean categoryInRun)
             throws IOException, InterruptedException {
-        int quantity = place.quantity() == null ? 0 : place.quantity();
+        List<UUID> seatIds = place.seatIds() == null ? List.of() : place.seatIds();
+        int quantity = place.quantity() != null ? place.quantity() : seatIds.size();
         if (quantity < 1 || quantity > props.maxTicketsPerOrder()) {
             throw new IllegalArgumentException("Quantity must be between 1 and " + props.maxTicketsPerOrder());
+        }
+        if (!seatIds.isEmpty() && (seatIds.size() != quantity || new HashSet<>(seatIds).size() != quantity)) {
+            throw new IllegalArgumentException("Name each seat once, and as many seats as the quantity.");
         }
         String key = place.idempotencyKey();
         if (key == null || key.isBlank() || key.length() > MAX_KEY_LENGTH) {
@@ -170,6 +191,15 @@ public class BuyerProxy {
         Map<String, Object> order = new LinkedHashMap<>();
         order.put("categoryId", place.categoryId());
         order.put("quantity", quantity);
+        if (!seatIds.isEmpty()) {
+            order.put("seatIds", seatIds);
+        }
+        if (place.bestAvailable() != null) {
+            order.put("bestAvailable", place.bestAvailable());
+        }
+        if (place.together() != null) {
+            order.put("together", place.together());
+        }
         if (email != null) {
             order.put("email", email);
         }

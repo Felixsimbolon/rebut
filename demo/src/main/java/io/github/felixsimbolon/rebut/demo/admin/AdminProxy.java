@@ -21,6 +21,10 @@ import tools.jackson.databind.json.JsonMapper;
 @Component
 public class AdminProxy {
 
+    /** The seats of a reserved category, as Inventory reads them. */
+    public record Layout(Integer rows, Integer seatsPerRow, String section) {
+    }
+
     private static final List<String> EVENT_DETAILS = List.of("venue", "city", "startsAt", "description");
 
     private final DemoProperties props;
@@ -86,18 +90,28 @@ public class AdminProxy {
         return forward(http.delete(props.inventoryUrl() + "/admin/events/" + eventId));
     }
 
-    public Proxied createCategory(UUID eventId, String name, Integer total, Long price)
+    /** A layout makes a reserved category, whose total is the number of its seats; otherwise the total is given. */
+    public Proxied createCategory(UUID eventId, String name, Integer total, Long price, Layout layout)
             throws IOException, InterruptedException {
-        if (total == null || total < 1) {
+        if (layout == null && (total == null || total < 1)) {
             throw new IllegalArgumentException("The total must be a whole number of at least 1");
+        }
+        if (layout != null && (layout.rows() == null || layout.rows() < 1 || layout.seatsPerRow() == null
+                || layout.seatsPerRow() < 1)) {
+            throw new IllegalArgumentException("Rows and seats per row must be whole numbers of at least 1");
         }
         if (price == null || price < 1) {
             throw new IllegalArgumentException("The price must be a whole number of at least 1");
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("name", requiredName(name));
-        body.put("total", total);
+        if (total != null) {
+            body.put("total", total);
+        }
         body.put("price", price);
+        if (layout != null) {
+            body.put("layout", layout);
+        }
         return forward(http.post(props.inventoryUrl() + "/admin/events/" + eventId + "/categories",
                 json.writeValueAsString(body), Map.of()));
     }

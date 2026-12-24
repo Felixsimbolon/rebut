@@ -86,6 +86,7 @@ public class SnapshotHub {
 
     private final Polled<List<CategoryView>> summary;
     private final Polled<Backend.RoomView> room;
+    private final Polled<List<Snapshot.StandSeats>> seats;
     private final Polled<Promises.Charges> charges;
     private final Polled<Prometheus> gatewayMetrics;
     private final Polled<Map<String, Prometheus>> serviceMetrics;
@@ -118,6 +119,18 @@ public class SnapshotHub {
             RushRun run = driver.current();
             return run == null ? null : backend.summary(run.eventId);
         }, this::wanted);
+        seats = new Polled<>(Duration.ofMillis(700), () -> {
+            RushRun run = driver.current();
+            if (run == null || !run.request.numberedSeats()) {
+                return null;
+            }
+            List<Snapshot.StandSeats> stands = new ArrayList<>();
+            for (RushRun.CategoryRef category : run.categories) {
+                stands.add(new Snapshot.StandSeats(category.id().toString(),
+                        backend.seatStates(run.eventId, category.id())));
+            }
+            return stands;
+        }, this::wanted);
         room = new Polled<>(Duration.ofMillis(500), () -> {
             RushRun run = driver.current();
             return run == null || !run.request.waitingRoom() ? null : backend.roomStatus(run.eventId);
@@ -135,6 +148,7 @@ public class SnapshotHub {
     void start() {
         summary.start("summary");
         room.start("room");
+        seats.start("seats");
         charges.start("charges");
         gatewayMetrics.start("gateway-metrics");
         serviceMetrics.start("service-metrics");
@@ -215,7 +229,7 @@ public class SnapshotHub {
         logPromiseChanges(promises);
 
         Snapshot snapshot = new Snapshot(now.toEpochMilli(), rushView(run), inventory, buyersView(run), ordersView(run),
-                roomView(run), gatewayView(run), servicesView(), log.recent(40), promises, latencyView(run));
+                roomView(run), gatewayView(run), servicesView(), log.recent(40), promises, latencyView(run), seatsView(run));
         latestJson = json.writeValueAsString(snapshot);
         return latestJson;
     }
@@ -278,6 +292,17 @@ public class SnapshotHub {
     static Snapshot.LatencyView latencyView(RushRun run) {
         return run == null ? new Snapshot.LatencyView(new Latency().view(), new Latency().view())
                 : new Snapshot.LatencyView(run.buyerLatency.view(), run.botLatency.view());
+    }
+
+    private Source<List<Snapshot.StandSeats>> seatsView(RushRun run) {
+        if (run == null || !run.request.numberedSeats()) {
+            return Source.none();
+        }
+        Reading<List<Snapshot.StandSeats>> reading = seats.latest();
+        if (!reading.ok()) {
+            return Source.unavailable(reading.error());
+        }
+        return reading.value() == null ? Source.none() : Source.ok(reading.value());
     }
 
     private Source<Backend.RoomView> roomView(RushRun run) {

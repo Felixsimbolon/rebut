@@ -46,7 +46,7 @@ class LatencyViewTests {
     @Test
     void theSnapshotRecordCarriesLatencyUnderThatName() {
         JsonNode snapshot = json.readTree(json.writeValueAsString(new Snapshot(0, null, null, null, null, null, null, null,
-                List.of(), List.of(), SnapshotHub.latencyView(null))));
+                List.of(), List.of(), SnapshotHub.latencyView(null), null)));
 
         assertThat(snapshot.has("latency")).isTrue();
         assertThat(snapshot.path("latency").propertyNames()).containsExactlyInAnyOrder("buyers", "bots");

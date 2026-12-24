@@ -12,7 +12,11 @@ import java.util.Map;
 /** What the page receives about twice a second. */
 public record Snapshot(long at, RushView rush, Source<List<CategoryView>> inventory, BuyersView buyers, OrdersView orders,
         Source<RoomView> room, GatewayView gateway, Source<List<ServiceView>> services, List<EventLog.Entry> events,
-        List<Promise> promises, LatencyView latency) {
+        List<Promise> promises, LatencyView latency, Source<List<StandSeats>> seats) {
+
+    /** The seats of one stand with numbered seats, as {@link io.github.felixsimbolon.rebut.demo.Backend#seatStates}. */
+    public record StandSeats(String categoryId, String states) {
+    }
 
     /**
      * {@code status} is ok, none (nothing to show yet) or unavailable (the source did not answer); the page shows the

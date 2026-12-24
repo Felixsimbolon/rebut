@@ -49,7 +49,7 @@ class DemoController {
     @ResponseStatus(HttpStatus.ACCEPTED)
     Map<String, String> startRush(@RequestBody(required = false) RushRequest request) {
         try {
-            RushRun run = driver.start(request == null ? new RushRequest(null, null, null, null, null, null) : request);
+            RushRun run = driver.start(request == null ? new RushRequest(null, null, null, null, null, null, null) : request);
             return Map.of("id", run.id, "eventId", run.eventId.toString());
         } catch (IllegalArgumentException e) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, e.getMessage());
