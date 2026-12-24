@@ -59,7 +59,7 @@ final class Api {
 
     /**
      * One answer of a queue call. The gateway leaves out what does not apply, so {@code position}, {@code token} and
-     * {@code retryAfter} can be null, and {@code pollAfterSeconds} is 0 unless the buyer is WAITING.
+     * {@code retryAfter} can be null, and {@code pollAfterSeconds} is 0 unless the buyer is WAITING or in the LOBBY.
      */
     record QueueView(int httpStatus, String status, Long position, long pollAfterSeconds, String token, Long retryAfter) {
 
@@ -82,8 +82,13 @@ final class Api {
 
     /** Opens the room through the management port, which the e2e override publishes; no docker exec needed. */
     static void openRoom(UUID eventId, int rate, Duration tokenWindow, Duration abandonAfter) {
-        String body = JSON.writeValueAsString(Map.of("rate", rate, "tokenWindow", tokenWindow.toSeconds() + "s",
+        openRoom(eventId, Map.of("rate", rate, "tokenWindow", tokenWindow.toSeconds() + "s",
                 "abandonAfter", abandonAfter.toSeconds() + "s"));
+    }
+
+    /** Opens the room, or changes an open one, with any of the management port's settings. */
+    static void openRoom(UUID eventId, Map<String, Object> settings) {
+        String body = JSON.writeValueAsString(settings);
         send(HttpRequest.newBuilder(URI.create(roomUrl(eventId))).timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(body)).build(), 200);
