@@ -5,10 +5,10 @@ import io.github.bucket4j.BucketConfiguration;
 import io.github.bucket4j.ConsumptionProbe;
 import io.github.bucket4j.distributed.ExpirationAfterWriteStrategy;
 import io.github.bucket4j.redis.lettuce.cas.LettuceBasedProxyManager;
+import io.github.felixsimbolon.rebut.gateway.RedisUris;
 import io.lettuce.core.ClientOptions;
 import io.lettuce.core.ClientOptions.DisconnectedBehavior;
 import io.lettuce.core.RedisClient;
-import io.lettuce.core.RedisURI;
 import io.lettuce.core.SocketOptions;
 import io.lettuce.core.TimeoutOptions;
 import io.lettuce.core.codec.ByteArrayCodec;
@@ -47,19 +47,7 @@ class BucketStore implements DisposableBean {
 
     BucketStore(DataRedisProperties redis, RateLimitProperties properties) {
         this.properties = properties;
-        RedisURI.Builder uri = RedisURI.builder()
-                .withHost(redis.getHost())
-                .withPort(redis.getPort())
-                .withDatabase(redis.getDatabase())
-                .withTimeout(properties.redisConnectTimeout());
-        if (redis.getPassword() != null) {
-            if (redis.getUsername() != null) {
-                uri.withAuthentication(redis.getUsername(), redis.getPassword());
-            } else {
-                uri.withPassword(redis.getPassword().toCharArray());
-            }
-        }
-        client = RedisClient.create(uri.build());
+        client = RedisClient.create(RedisUris.of(redis, properties.redisConnectTimeout()));
         client.setOptions(ClientOptions.builder()
                 .autoReconnect(true)
                 // Commands queued while disconnected would wait out the whole timeout instead of failing at once.

@@ -101,6 +101,20 @@ gateway:
     redis-retry-interval: 2s
     # Idle buckets are dropped from Redis this long after they are full again.
     expiry-margin: 1m
+  # GET /orders/{id}/stream and GET /events/{id}/queue/stream, Server-Sent Events. A client refused a stream polls instead.
+  # Every value below is a setting, not a measurement.
+  stream:
+    # Streams one instance holds at once, both kinds together; above it 503 with Retry-After. Keep it well below
+    # server.tomcat.max-connections (8192 by default), which the ordinary requests need too.
+    max-open: 2000
+    # The server ends a stream after this and the client connects again.
+    lifetime: 5m
+    # A comment goes out after this long with nothing to say, which also finds a client that left.
+    heartbeat: 15s
+    # An order stream that heard nothing for this long reads the order again: a published message can be lost.
+    quiet-reread: 30s
+    retry-after: 5s
+    order-timeout: 5s
   # Waiting room settings below are starting values, not measured. The admission rate is set per room when the admin
   # opens it (default-rate only fills in when it is left out), and is to be chosen from load test results.
   waiting-room:

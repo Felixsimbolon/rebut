@@ -1,0 +1,50 @@
+package io.github.felixsimbolon.rebut.gateway.stream;
+
+import java.time.Duration;
+
+/** When one stream next has to do something, in {@link System#nanoTime} terms. Used by its own thread only. */
+final class StreamSchedule {
+
+    private final long end;
+    private final long heartbeat;
+    private final long quiet;
+    private long lastWrite;
+    private long lastNews;
+
+    StreamSchedule(long now, Duration lifetime, Duration heartbeat, Duration quiet) {
+        this.end = now + lifetime.toNanos();
+        this.heartbeat = heartbeat.toNanos();
+        this.quiet = quiet.toNanos();
+        this.lastWrite = now;
+        this.lastNews = now;
+    }
+
+    /** The stream has lived its lifetime. */
+    boolean over(long now) {
+        return now - end >= 0;
+    }
+
+    /** Nothing has been written for a heartbeat. */
+    boolean heartbeatDue(long now) {
+        return now - lastWrite >= heartbeat;
+    }
+
+    /** Nothing has been heard about the subject for the quiet interval. */
+    boolean quietDue(long now) {
+        return now - lastNews >= quiet;
+    }
+
+    void wrote(long now) {
+        lastWrite = now;
+    }
+
+    void heard(long now) {
+        lastNews = now;
+    }
+
+    /** Nanoseconds until the first of the three falls due, never negative. */
+    long untilNext(long now) {
+        long next = Math.min(end - now, Math.min(lastWrite + heartbeat - now, lastNews + quiet - now));
+        return Math.max(0, next);
+    }
+}
