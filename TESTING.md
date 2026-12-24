@@ -71,12 +71,12 @@ Each simulation seeds its own event and categories through Inventory's admin API
 
 | Test | Level | What it checks |
 | --- | --- | --- |
-| `LotteryDrawTest` | Unit | The same seed gives the same order, the result is a permutation, and a fixed seed and lobby give a pinned order. |
+| `LotteryDrawTest` | Unit | The same seed gives the same order, the result is a permutation, a fixed seed and lobby give a pinned order, and the commitment is the SHA-256 of the seed. |
 | `AimdTest` | Unit | Up by the step, halve on a slow or failing window, stay within the limits, keep on too few samples. |
 | `OrderWindowTest` | Unit | Bucketing, p95, and counts from two instances adding up. |
 | `OrderHealthTest` | Unit (store mocked) | Which answers count as failures, nothing written for an empty window, a failed flush dropped. |
 | `RoomSettingsTest` | Unit | Defaults and refusals of the management port's settings. |
-| `WaitingRoomLotteryTests` (gateway) | Integration | Lobby join, the draw giving the order `LotteryDraw` computes, the abandon timeout counted from the draw, a bad `opensAt` refused. |
+| `WaitingRoomLotteryTests` (gateway) | Integration | Lobby join, the seed unchanged from opening to draw and hidden before it, the draw giving the order `LotteryDraw` computes, the public record, the abandon timeout counted from the draw, a bad `opensAt` refused. |
 | `WaitingRoomAdaptiveTests` (gateway) | Integration | One step per interval with two gateway instances, and halving down to the minimum when orders fail. |
 | `WaitingRoomLotteryTest`, `WaitingRoomAdaptiveTest` (`e2e-tests`) | End-to-end | The two scenarios in the README's end-to-end table. |
 
