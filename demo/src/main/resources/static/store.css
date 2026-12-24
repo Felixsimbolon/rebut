@@ -79,6 +79,7 @@ input[type="text"], input[type="search"], input[type="number"], input[type="emai
 textarea { min-height: 96px; resize: vertical; }
 input::placeholder, textarea::placeholder { color: var(--r-muted); opacity: 1; }
 input:disabled { cursor: not-allowed; opacity: 0.6; }
+input:read-only:not([type="checkbox"], [type="radio"]) { background: var(--r-sunk); color: var(--r-muted); cursor: default; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px; }
 .message { margin: 8px 0 0; min-height: 1.5em; }
