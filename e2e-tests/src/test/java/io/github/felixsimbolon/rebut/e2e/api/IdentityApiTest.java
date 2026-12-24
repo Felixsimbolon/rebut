@@ -115,7 +115,9 @@ class IdentityApiTest {
         String before = person.signUp().then().statusCode(201).extract().path("accessToken");
         Identity.bearer(before).get("/orders").then().statusCode(200);
 
-        String active = given().baseUri(Stack.IDENTITY_MANAGEMENT).post("/actuator/signingkeys")
+        // Without a content type of its own REST Assured declares a form, which the actuator refuses with 415.
+        String active = given().baseUri(Stack.IDENTITY_MANAGEMENT).contentType("application/json")
+                .post("/actuator/signingkeys")
                 .then().statusCode(200).extract().path("active");
 
         Response loggedIn = person.logIn(Identity.PASSWORD);
