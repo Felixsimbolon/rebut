@@ -67,6 +67,21 @@ Performance. Start `docker compose -f docker-compose.yml -f docker-compose.load.
 
 Each simulation seeds its own event and categories through Inventory's admin API before it starts, so it never runs against an empty database. Knobs, short modes and what to watch (p95 and p99, throughput, error rate, CPU and memory, the Hikari pool) are in `load-tests/SCENARIOS.md`. The p95, p99 and error-rate thresholds are loose placeholders marked TODO: no targets are decided.
 
+## Waiting room: lottery and adaptive rate
+
+| Test | Level | What it checks |
+| --- | --- | --- |
+| `LotteryDrawTest` | Unit | The same seed gives the same order, the result is a permutation, and a fixed seed and lobby give a pinned order. |
+| `AimdTest` | Unit | Up by the step, halve on a slow or failing window, stay within the limits, keep on too few samples. |
+| `OrderWindowTest` | Unit | Bucketing, p95, and counts from two instances adding up. |
+| `OrderHealthTest` | Unit (store mocked) | Which answers count as failures, nothing written for an empty window, a failed flush dropped. |
+| `RoomSettingsTest` | Unit | Defaults and refusals of the management port's settings. |
+| `WaitingRoomLotteryTests` (gateway) | Integration | Lobby join, the draw giving the order `LotteryDraw` computes, the abandon timeout counted from the draw, a bad `opensAt` refused. |
+| `WaitingRoomAdaptiveTests` (gateway) | Integration | One step per interval with two gateway instances, and halving down to the minimum when orders fail. |
+| `WaitingRoomLotteryTest`, `WaitingRoomAdaptiveTest` (`e2e-tests`) | End-to-end | The two scenarios in the README's end-to-end table. |
+
+The integration and end-to-end rows of this table have been compiled and have not run, because they need Docker.
+
 ## CI
 
 `.github/workflows/ci.yml`:
