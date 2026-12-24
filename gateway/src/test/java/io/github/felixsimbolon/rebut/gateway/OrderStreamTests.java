@@ -107,9 +107,12 @@ class OrderStreamTests {
 
     @Test
     void anotherBuyersOrderIsNotFound() {
-        UUID order = ORDERS.place("owner-" + UUID.randomUUID(), "HELD");
+        String owner = "owner-" + UUID.randomUUID();
+        UUID order = ORDERS.place(owner, "HELD");
 
-        try (SseClient stream = SseClient.open(port, "/orders/" + order + "/stream", "stranger-" + UUID.randomUUID())) {
+        // Naming the owner in the header does not help: the gateway replaces it with the token's subject.
+        try (SseClient stream = SseClient.open(port, "/orders/" + order + "/stream", "stranger-" + UUID.randomUUID(),
+                "X-Buyer-Id", owner)) {
             assertThat(stream.status()).isEqualTo(404);
             assertThat(stream.header("Content-Type")).startsWith("application/problem+json");
         }
