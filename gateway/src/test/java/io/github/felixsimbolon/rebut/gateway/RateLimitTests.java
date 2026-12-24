@@ -186,6 +186,23 @@ class RateLimitTests {
                 .isEqualTo(429);
     }
 
+    @Test
+    void namingBuyersDoesNotWidenTheAllowanceForReadingADraw() {
+        String draw = "/events/" + UUID.randomUUID() + "/queue/draw";
+        String address = "203.0.113.40";
+        for (int i = 0; i < 3; i++) {
+            assertThat(Http.verbatim(port).get(draw, "X-Forwarded-For", address, "X-Buyer-Id", "name-" + i)
+                    .statusCode()).isEqualTo(404);
+        }
+
+        assertThat(Http.verbatim(port).get(draw, "X-Forwarded-For", address, "X-Buyer-Id", "another").statusCode())
+                .isEqualTo(429);
+        // A signed in buyer is counted as themselves, wherever they ask from.
+        assertThat(Http.verbatim(port).get(draw, "X-Forwarded-For", address,
+                "Authorization", "Bearer " + TestTokens.forBuyer("draw-reader-" + UUID.randomUUID())).statusCode())
+                .isEqualTo(404);
+    }
+
     private double limitedCount(String bucket) {
         return meters.counter("gateway.ratelimit.decisions", "bucket", bucket, "outcome", "limited").count();
     }

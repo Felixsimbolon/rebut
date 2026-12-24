@@ -119,9 +119,9 @@ class QueueHandler {
         if (record == null) {
             return Problems.problem(HttpStatus.NOT_FOUND, "This event has no lottery");
         }
-        // Anyone may read the draw; a buyer id only marks the caller's own entry.
+        // Anyone may read the draw; a buyer id, there only when a token gave one, marks the caller's own entry.
         String buyerId = request.headers().firstHeader(BUYER_HEADER);
-        String own = buyerId == null || buyerId.length() > MAX_BUYER_ID_LENGTH ? null : LotteryDraw.sha256(buyerId);
+        String own = buyerId == null ? null : LotteryDraw.sha256(buyerId);
         RoomStore.Draw draw = record.draw();
         boolean drawn = draw.seed() != null;
         return ServerResponse.ok()

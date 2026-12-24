@@ -145,6 +145,14 @@ class WaitingRoomLotteryTests {
         assertThat(listed).as("the public list, in drawn order").isEqualTo(drawnHashes);
         assertThat(record.path("drawSeed").asString()).isEqualTo(seed);
         assertThat(readDraw().body()).as("no buyer id in the public list").doesNotContain("early-");
+        // Only a token marks an entry: a name the caller types is dropped, and a bad token still gets the record.
+        for (String[] headers : List.of(new String[] {"X-Buyer-Id", early.getFirst()},
+                new String[] {"Authorization", "Bearer not-a-token"})) {
+            HttpResponse<String> response = Http.verbatim(port).get("/events/" + eventId + "/queue/draw", headers);
+            assertThat(response.statusCode()).isEqualTo(200);
+            assertThat(RoomClient.json(response).path("lobby").size()).isEqualTo(early.size());
+            assertThat(response.body()).doesNotContain("\"you\":true");
+        }
 
         client.close(eventId);
         assertThat(readDraw().statusCode()).isEqualTo(404);
