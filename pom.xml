@@ -25,6 +25,7 @@
         <module>payment-service</module>
         <module>notification-service</module>
         <module>fake-bank</module>
+        <module>identity-service</module>
         <module>gateway</module>
         <module>demo</module>
         <module>e2e-tests</module>
@@ -33,6 +34,8 @@
 
     <properties>
         <java.version>25</java.version>
+        <!-- Signs tokens in identity-service and verifies them in the gateway; the version Spring Security 7.1 uses. -->
+        <nimbus.version>10.9.1</nimbus.version>
         <!-- The e2e tests need a running compose stack, so only the e2e profile runs them. -->
         <e2e.skipTests>true</e2e.skipTests>
     </properties>
