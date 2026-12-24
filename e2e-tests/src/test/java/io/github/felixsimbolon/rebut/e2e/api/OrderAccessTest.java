@@ -12,8 +12,8 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 /**
- * Who may do what. The gateway trusts X-Buyer-Id and has no login, so identity here means the header: without it the
- * gateway refuses, and with another buyer's id the order service answers as if the order did not exist.
+ * Who may do what. A buyer is the subject of a signed token: without one the gateway refuses, and with another
+ * buyer's token the order service answers as if the order did not exist.
  */
 @Tag("system")
 class OrderAccessTest {
@@ -21,37 +21,37 @@ class OrderAccessTest {
     private static final String UNKNOWN_CODE = "0000000000000000";
 
     @Test
-    void placingWithoutABuyerIdIsRefusedByTheGateway() {
+    void placingWithoutATokenIsRefusedByTheGateway() {
         Rest.Category category = Rest.createCategory(5);
 
         Rest.gateway().header(Rest.KEY, Rest.newKey()).contentType(ContentType.JSON)
                 .body("{\"categoryId\":\"" + category.categoryId() + "\",\"quantity\":1}")
-                .post("/orders").then().statusCode(400).body("detail", containsString("X-Buyer-Id"));
+                .post("/orders").then().statusCode(401).header("WWW-Authenticate", "Bearer")
+                .body("detail", containsString("token"));
     }
 
     @Test
-    void placingWithABlankBuyerIdIsRefusedByTheGateway() {
-        Rest.Category category = Rest.createCategory(5);
-
-        Rest.placeRaw("   ", Rest.newKey(), "{\"categoryId\":\"" + category.categoryId() + "\",\"quantity\":1}")
-                .then().statusCode(400);
+    void aBuyerIdHeaderWithoutATokenIsNotBelieved() {
+        Rest.gateway().header(BUYER, Rest.newBuyer()).get("/orders").then().statusCode(401);
     }
 
     @Test
-    void listingWithoutABuyerIdIsRefusedByTheGateway() {
-        Rest.gateway().get("/orders").then().statusCode(400).body("detail", containsString("X-Buyer-Id"));
-    }
-
-    @Test
-    void everyBuyerFacingRouteNeedsABuyerId() {
+    void everyBuyerRouteNeedsAToken() {
         UUID id = UUID.randomUUID();
 
-        Rest.gateway().get("/orders/{id}", id).then().statusCode(400);
-        Rest.gateway().post("/orders/{id}/cancel", id).then().statusCode(400);
+        Rest.gateway().get("/orders").then().statusCode(401);
+        Rest.gateway().get("/orders/{id}", id).then().statusCode(401);
+        Rest.gateway().post("/orders/{id}/cancel", id).then().statusCode(401);
         Rest.gateway().contentType(ContentType.JSON).body("{\"paymentMethod\":\"tok_ok\"}")
-                .post("/orders/{id}/pay", id).then().statusCode(400);
-        Rest.gateway().get("/events").then().statusCode(400);
-        Rest.gateway().get("/payments/{code}", UNKNOWN_CODE).then().statusCode(400);
+                .post("/orders/{id}/pay", id).then().statusCode(401);
+        Rest.gateway().post("/events/{id}/queue", id).then().statusCode(401);
+        Rest.gateway().get("/events/{id}/queue/me", id).then().statusCode(401);
+    }
+
+    @Test
+    void readingEventsAndPaymentCodesNeedsNoToken() {
+        Rest.gateway().get("/events").then().statusCode(200);
+        Rest.gateway().get("/payments/{code}", UNKNOWN_CODE).then().statusCode(404);
     }
 
     @Test
@@ -99,7 +99,7 @@ class OrderAccessTest {
 
         Rest.order(held.buyer().toUpperCase(), held.orderId()).then().statusCode(404);
         Rest.order(held.buyer().substring(0, held.buyer().length() - 1), held.orderId()).then().statusCode(404);
-        Rest.gateway().header(BUYER, held.buyer()).get("/orders/{id}", held.orderId()).then().statusCode(200);
+        Rest.order(held.buyer(), held.orderId()).then().statusCode(200);
     }
 
     @Test

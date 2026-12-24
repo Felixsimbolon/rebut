@@ -53,7 +53,8 @@ import java.util.stream.Stream;
  * Sizes come from system properties so the same simulation is run at growing sizes:
  * -Dbuyers=1000 -Dtickets=200 -DrampSeconds=10.
  *
- * Buyers go through the gateway (-DgatewayUrl); the category is created on Inventory directly (-DinventoryUrl).
+ * Buyers go through the gateway (-DgatewayUrl), each with a token signed by the test-only key; the category is created
+ * on Inventory directly (-DinventoryUrl).
  * With -Dbots=10 that many bots, each with its own buyer id, send POST /orders with a new key in a loop for
  * -DbotSeconds seconds from the start of the rush, for the category the buyers are after.
  *
@@ -106,11 +107,15 @@ public class TicketRushSimulation extends Simulation {
             .acceptHeader("application/json")
             .shareConnections();
 
-    private final Iterator<Map<String, Object>> buyers = Stream.generate((Supplier<Map<String, Object>>) () -> Map.of(
-            "buyer", "buyer-" + UUID.randomUUID(),
-            "key", UUID.randomUUID().toString(),
-            "quantity", ThreadLocalRandom.current().nextInt(1, 5),
-            "paymentMethod", paymentMethod())).iterator();
+    private final Iterator<Map<String, Object>> buyers = Stream.generate((Supplier<Map<String, Object>>) () -> {
+        String buyer = "buyer-" + UUID.randomUUID();
+        return Map.<String, Object>of(
+                "buyer", buyer,
+                "auth", TestTokens.bearer(buyer),
+                "key", UUID.randomUUID().toString(),
+                "quantity", ThreadLocalRandom.current().nextInt(1, 5),
+                "paymentMethod", paymentMethod());
+    }).iterator();
 
     /** Mostly successful payments, with a few of each way a payment can go differently. */
     private static String paymentMethod() {
@@ -146,7 +151,7 @@ public class TicketRushSimulation extends Simulation {
 
     private final ChainBuilder readOrder = exec(http("read order")
             .get("/orders/#{orderId}")
-            .header("X-Buyer-Id", "#{buyer}")
+            .header("Authorization", "#{auth}")
             .check(status().is(200), jsonPath("$.status").saveAs("status")));
 
     private ChainBuilder pollWhile(Set<String> statuses) {
@@ -161,7 +166,7 @@ public class TicketRushSimulation extends Simulation {
     private HttpRequestActionBuilder placeOrder(boolean withToken) {
         HttpRequestActionBuilder request = http("place order")
                 .post("/orders")
-                .header("X-Buyer-Id", "#{buyer}")
+                .header("Authorization", "#{auth}")
                 .header("Idempotency-Key", "#{key}")
                 .body(StringBody("{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":#{quantity}}"));
         if (withToken) {
@@ -195,7 +200,7 @@ public class TicketRushSimulation extends Simulation {
             group("pay to final result").on(
                     exec(http("pay")
                             .post("/orders/#{orderId}/pay")
-                            .header("X-Buyer-Id", "#{buyer}")
+                            .header("Authorization", "#{auth}")
                             .body(StringBody("{\"paymentMethod\":\"#{paymentMethod}\"}"))
                             .check(status().is(202), jsonPath("$.status").saveAs("status")))
                             .exec(pollWhile(WAITING_FOR_PAYMENT))));
@@ -205,7 +210,7 @@ public class TicketRushSimulation extends Simulation {
                     .exec(stamp("joinSentMs"))
                     .exec(http("join queue")
                             .post("/events/" + TARGET.eventId() + "/queue")
-                            .header("X-Buyer-Id", "#{buyer}")
+                            .header("Authorization", "#{auth}")
                             .check(status().is(200), jsonPath("$.status").saveAs("queue"),
                                     jsonPath("$.position").ofLong().optional().saveAs("position"),
                                     jsonPath("$.pollAfterSeconds").ofInt().optional().saveAs("pollAfter"),
@@ -218,7 +223,7 @@ public class TicketRushSimulation extends Simulation {
                             .on(pause(session -> Duration.ofSeconds(Math.max(1, session.getInt("pollAfter"))))
                                     .exec(http("queue status")
                                             .get("/events/" + TARGET.eventId() + "/queue/me")
-                                            .header("X-Buyer-Id", "#{buyer}")
+                                            .header("Authorization", "#{auth}")
                                             .check(status().is(200), jsonPath("$.status").saveAs("queue"),
                                                     jsonPath("$.pollAfterSeconds").ofInt().optional().saveAs("pollAfter"),
                                                     jsonPath("$.admissionToken").optional().saveAs("token")))
@@ -243,7 +248,8 @@ public class TicketRushSimulation extends Simulation {
             .exec(stamp("endMs"));
 
     private final Iterator<Map<String, Object>> botIds = Stream.iterate(0, n -> n + 1)
-            .<Map<String, Object>>map(n -> Map.of("bot", "bot-" + n + "-" + UUID.randomUUID())).iterator();
+            .<Map<String, Object>>map(n -> Map.of("botAuth", TestTokens.bearer("bot-" + n + "-" + UUID.randomUUID())))
+            .iterator();
 
     // A refusal is a failed check on purpose: the report then counts bot requests (total), accepted orders (OK) and
     // refused ones (KO) under their own request name and error message, apart from the buyers'.
@@ -253,7 +259,7 @@ public class TicketRushSimulation extends Simulation {
                     exec(session -> session.set("botKey", UUID.randomUUID().toString()))
                             .exec(http("bot place order")
                                     .post("/orders")
-                                    .header("X-Buyer-Id", "#{bot}")
+                                    .header("Authorization", "#{botAuth}")
                                     .header("Idempotency-Key", "#{botKey}")
                                     .body(StringBody("{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":1}"))
                                     .check(status().is(202).name("bot order accepted")))));

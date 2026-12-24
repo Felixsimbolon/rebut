@@ -26,7 +26,8 @@ curl -fsS -X POST localhost:9081/actuator/waitingroom/$event -H 'Content-Type: a
 # The client runs inside the network, so Docker Desktop's port forwarding does not drop connections.
 docker rm -f cold-burst-client >/dev/null 2>&1 || true
 MSYS_NO_PATHCONV=1 docker run -d --name cold-burst-client --network rebut_default --memory 512m \
-  -v "$(pwd -W 2>/dev/null || pwd)/load-tests/experiments/cold-gateway-burst:/b" eclipse-temurin:25-jdk \
+  -v "$(pwd -W 2>/dev/null || pwd)/load-tests/experiments/cold-gateway-burst:/b" \
+  -v "$(pwd -W 2>/dev/null || pwd)/load-tests/src/test/resources:/key:ro" eclipse-temurin:25-jdk \
   sh -c 'javac -d /tmp/cls /b/Burst.java && sleep infinity' >/dev/null
 until MSYS_NO_PATHCONV=1 docker exec cold-burst-client test -f /tmp/cls/Burst.class 2>/dev/null; do sleep 1; done
 

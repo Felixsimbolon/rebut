@@ -27,6 +27,8 @@ public final class Stack {
     public static final String PAYMENT = url("paymentUrl", "REBUT_PAYMENT_URL", "http://localhost:8083");
     public static final String NOTIFICATION = url("notificationUrl", "REBUT_NOTIFICATION_URL", "http://localhost:8084");
     public static final String BANK = url("bankUrl", "REBUT_BANK_URL", "http://localhost:8090");
+    /** For its health and the key rotation; buyer traffic reaches it through the gateway. */
+    public static final String IDENTITY_MANAGEMENT = url("identityManagementUrl", "REBUT_IDENTITY_MANAGEMENT_URL", "http://localhost:9086");
     /** Only exists when the stack was started with the demo profile. */
     public static final String DEMO = url("demoUrl", "REBUT_DEMO_URL", "http://localhost:8085");
 

@@ -85,23 +85,24 @@ abstract class UserJourneySimulation extends Simulation {
             .shareConnections();
 
     private final Iterator<Map<String, Object>> users = Stream.generate((Supplier<Map<String, Object>>) () -> Map.of(
-            "buyer", "buyer-" + UUID.randomUUID(),
+            "auth", TestTokens.bearer("buyer-" + UUID.randomUUID()),
+            "address", TestTokens.address(),
             "key", UUID.randomUUID().toString(),
             "quantity", ThreadLocalRandom.current().nextInt(1, MAX_QUANTITY + 1))).iterator();
 
     private final ChainBuilder browse = exec(http("list events")
             .get("/events")
-            .header("X-Buyer-Id", "#{buyer}")
+            .header("X-Forwarded-For", "#{address}")
             .check(status().is(200)))
             .pause(Duration.ofMillis(200), Duration.ofSeconds(1))
             .exec(http("list categories")
                     .get(session -> "/events/" + eventId + "/categories")
-                    .header("X-Buyer-Id", "#{buyer}")
+                    .header("X-Forwarded-For", "#{address}")
                     .check(status().is(200)));
 
     private final ChainBuilder readOrder = exec(http("read order")
             .get("/orders/#{orderId}")
-            .header("X-Buyer-Id", "#{buyer}")
+            .header("Authorization", "#{auth}")
             .check(status().is(200), jsonPath("$.status").saveAs("status")));
 
     private ChainBuilder pollWhile(Set<String> statuses) {
@@ -118,7 +119,7 @@ abstract class UserJourneySimulation extends Simulation {
             categoryIds.get(ThreadLocalRandom.current().nextInt(categoryIds.size()))))
             .exec(http("place order")
                     .post("/orders")
-                    .header("X-Buyer-Id", "#{buyer}")
+                    .header("Authorization", "#{auth}")
                     .header("Idempotency-Key", "#{key}")
                     .body(StringBody("{\"categoryId\":\"#{categoryId}\",\"quantity\":#{quantity}}"))
                     .check(status().is(202), jsonPath("$.orderId").saveAs("orderId"),
@@ -130,7 +131,7 @@ abstract class UserJourneySimulation extends Simulation {
     private final ChainBuilder pay = doIf(session -> "HELD".equals(session.getString("status"))).then(
             exec(http("pay")
                     .post("/orders/#{orderId}/pay")
-                    .header("X-Buyer-Id", "#{buyer}")
+                    .header("Authorization", "#{auth}")
                     .body(StringBody("{\"paymentMethod\":\"tok_ok\"}"))
                     .check(status().is(202), jsonPath("$.status").saveAs("status")))
                     .exitHereIfFailed()
