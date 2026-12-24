@@ -42,6 +42,8 @@ const NAME_LOOKUP_EVENTS = 10;
 const PRICE_LOOKUPS = 24;
 const PRICE_WORKERS = 4;
 const REFRESH_MS = 3000;
+// With a stream open the order is still read this often, in case the connection died without saying so.
+const LIVE_CHECK_MS = 30000;
 
 let api = null;
 let max = 4;
@@ -181,12 +183,49 @@ function limitedWait(f, res, target) {
 }
 
 function stopTimers(f) {
+  closeStream(f);
   clearTimeout(f.timer);
   clearInterval(f.hold);
   clearInterval(f.limit);
   const wake = f.wake;
   f.wake = null;
   if (wake) wake();
+}
+
+/* Streams: the server says when something changed. While none is open (refused, cut, or simulated) the page polls. */
+
+function listen(f, stream, name, heard) {
+  closeStream(f);
+  f.stream = stream;
+  stream.addEventListener(name, (event) => {
+    f.live = true;
+    heard(JSON.parse(event.data));
+  });
+  // EventSource opens a cut stream again by itself; a refused one (503 at the gateway's limit) stays closed.
+  stream.onerror = () => {
+    f.live = false;
+    hear(f);
+  };
+}
+
+function closeStream(f) {
+  if (f.stream) f.stream.close();
+  f.stream = null;
+  f.live = false;
+}
+
+// Ends the follower's rest only, never the wait a 429 asked for.
+function hear(f) {
+  f.news = true;
+  if (f.resting) nudge(f);
+}
+
+// Between two looks: until the stream has news, or without a stream for the usual polling pause.
+async function rest(f, ms) {
+  if (f.news) return;
+  f.resting = true;
+  await pause(f, f.live ? LIVE_CHECK_MS : ms);
+  f.resting = false;
 }
 
 const alive = (f) => flow === f;
@@ -1259,8 +1298,20 @@ async function place(f) {
   return "stop";
 }
 
+// A status event only says when to read the order: the answer has what the page shows, the payment code among it.
+function followStream(f) {
+  if (!api.orderStream) return;
+  listen(f, api.orderStream(f.orderId), "status", ({ status }) => {
+    // The server ends the stream after these; closing it here keeps EventSource from opening it again.
+    if (FINAL.has(status) || status === "EXPIRED") closeStream(f);
+    if (status !== f.status) hear(f);
+  });
+}
+
 async function follow(f) {
+  followStream(f);
   while (alive(f)) {
+    f.news = false;
     const res = await api.get(f.orderId);
     if (!alive(f)) return;
     if (res.status === 200 && res.body) {
@@ -1278,7 +1329,7 @@ async function follow(f) {
         return;
       }
       renderFlow();
-      await pause(f, view.status === "HELD" && !f.paid ? 2000 : 1000);
+      await rest(f, view.status === "HELD" && !f.paid ? 2000 : 1000);
     } else if (res.status === 429) {
       await limitedWait(f, res, $("o-limit"));
     } else if (res.status === 401) {

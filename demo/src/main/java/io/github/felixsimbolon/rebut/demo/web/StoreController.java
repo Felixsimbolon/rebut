@@ -4,7 +4,10 @@ import io.github.felixsimbolon.rebut.demo.account.AccountPrincipal;
 import io.github.felixsimbolon.rebut.demo.buy.Buyer;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
+import io.github.felixsimbolon.rebut.demo.buy.StreamRelay;
 import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import java.io.IOException;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -31,11 +34,14 @@ class StoreController {
     }
 
     private static final String VISITOR = "X-Visitor-Id";
+    private static final String LAST_EVENT = "Last-Event-ID";
 
     private final BuyerProxy proxy;
+    private final StreamRelay streams;
 
-    StoreController(BuyerProxy proxy) {
+    StoreController(BuyerProxy proxy, StreamRelay streams) {
         this.proxy = proxy;
+        this.streams = streams;
     }
 
     @GetMapping("/events")
@@ -99,6 +105,14 @@ class StoreController {
     @GetMapping("/orders/{orderId}")
     ResponseEntity<String> order(@AuthenticationPrincipal AccountPrincipal who, @PathVariable UUID orderId) {
         return Forwarded.call(() -> proxy.order(buyer(who), orderId));
+    }
+
+    /** Server-Sent Events from the gateway: the order's status now and then each change. */
+    @GetMapping("/orders/{orderId}/stream")
+    void orderStream(@AuthenticationPrincipal AccountPrincipal who, @PathVariable UUID orderId,
+            @RequestHeader(value = LAST_EVENT, required = false) String lastEventId, HttpServletResponse response)
+            throws IOException, InterruptedException {
+        streams.order(buyer(who), orderId, lastEventId, response);
     }
 
     @PostMapping("/orders/{orderId}/pay")

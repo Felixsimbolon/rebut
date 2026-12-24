@@ -10,6 +10,7 @@ import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.csrf;
@@ -26,6 +27,7 @@ import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
+import io.github.felixsimbolon.rebut.demo.buy.StreamRelay;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
 import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
 import io.github.felixsimbolon.rebut.demo.identity.SessionExpired;
@@ -77,6 +79,8 @@ class AuthSecurityTests {
     BuyerProxy buyer;
     @MockitoBean
     PaymentProxy payments;
+    @MockitoBean
+    StreamRelay streams;
     @MockitoBean
     AdminProxy admin;
     @MockitoBean
@@ -255,7 +259,9 @@ class AuthSecurityTests {
                 .content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/store/orders/" + UUID.randomUUID() + "/pay").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"card\":\"ok\"}")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/store/orders/" + UUID.randomUUID() + "/stream")).andExpect(status().isUnauthorized());
         verify(buyer, never()).orders(any());
+        verifyNoInteractions(streams);
     }
 
     @Test
