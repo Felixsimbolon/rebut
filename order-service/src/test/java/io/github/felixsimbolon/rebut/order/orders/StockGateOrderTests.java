@@ -7,6 +7,7 @@ import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpStatus;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.assertj.MvcTestResult;
 
 class StockGateOrderTests extends StockGateTestBase {
@@ -24,6 +25,22 @@ class StockGateOrderTests extends StockGateTestBase {
         assertThat(counter(CATEGORY)).isEqualTo(3);
         assertThat(tookStock(orderIdOf(result))).isTrue();
         assertThat(count("outbox")).isEqualTo(1L);
+    }
+
+    @Test
+    void anOrderForSeatsLeavesTheCounterAlone() {
+        setCounter(CATEGORY, 0);
+
+        MvcTestResult result = mvc.post().uri("/orders")
+                .header("X-Buyer-Id", "alice")
+                .header("Idempotency-Key", "key-seats")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"categoryId\":\"" + CATEGORY + "\",\"quantity\":2,\"bestAvailable\":true}")
+                .exchange();
+
+        assertThat(result).hasStatus(HttpStatus.ACCEPTED);
+        assertThat(counter(CATEGORY)).isZero();
+        assertThat(tookStock(orderIdOf(result))).isFalse();
     }
 
     @Test

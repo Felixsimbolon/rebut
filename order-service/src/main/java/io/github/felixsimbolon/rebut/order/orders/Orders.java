@@ -24,6 +24,7 @@ import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -70,7 +71,7 @@ public class Orders {
 
     private static final String COLUMNS =
             "id, buyer_id, category_id, quantity, status, hold_expires_at, failure_reason, amount, payment_method, "
-                    + "payment_code, payment_expires_at, payment_idempotency_key";
+                    + "payment_code, payment_expires_at, payment_idempotency_key, seats";
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
@@ -108,17 +109,20 @@ public class Orders {
      * if the order ends without them.
      *
      * {@code email} is kept only when this call creates the order; a retry with the same key and another address keeps the first.
+     * {@code seats} is what the buyer asked for in a reserved category, {@link SeatRequest#NONE} otherwise.
      *
      * @throws IdempotencyKeyReusedException if that earlier order was for something else
      */
     public Placed place(String buyerId, String idempotencyKey, UUID categoryId, int quantity, boolean tookStock,
-            String email) {
+            String email, SeatRequest seats) {
         return tx.execute(status -> {
             OffsetDateTime now = utc(clock.instant());
             // A concurrent duplicate blocks on the unique index here, then falls through to the first one's row.
             Optional<UUID> created = jdbc.sql("""
-                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, took_stock, email, created_at, updated_at)
-                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :tookStock, :email, :now, :now)
+                            INSERT INTO orders (buyer_id, idempotency_key, category_id, quantity, status, took_stock, email,
+                                seat_choice, created_at, updated_at)
+                            VALUES (:buyerId, :key, :categoryId, :quantity, 'PENDING', :tookStock, :email, :seatChoice,
+                                :now, :now)
                             ON CONFLICT (buyer_id, idempotency_key) DO NOTHING
                             RETURNING id
                             """)
@@ -128,6 +132,7 @@ public class Orders {
                     .param("quantity", quantity)
                     .param("tookStock", tookStock)
                     .param("email", email, Types.VARCHAR)
+                    .param("seatChoice", seats.stored(), Types.VARCHAR)
                     .param("now", now)
                     .query(UUID.class)
                     .optional();
@@ -135,9 +140,11 @@ public class Orders {
                 UUID orderId = created.get();
                 transitions.get(OrderStatus.PENDING).increment();
                 outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class,
-                        new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity));
+                        new HoldTickets(UUID.randomUUID(), orderId, categoryId, quantity, seats.seatIds(),
+                                seats.together()));
                 return new Placed(
-                        new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null, null, null, null), true);
+                        new Order(orderId, buyerId, categoryId, quantity, OrderStatus.PENDING, null, null, null, null, null,
+                                null, null, List.of()), true);
             }
 
             Order existing = jdbc.sql("SELECT " + COLUMNS + " FROM orders WHERE buyer_id = :buyerId AND idempotency_key = :key")
@@ -145,7 +152,13 @@ public class Orders {
                     .param("key", idempotencyKey)
                     .query(Orders::mapOrder)
                     .single();
-            if (!existing.categoryId().equals(categoryId) || existing.quantity() != quantity) {
+            String choice = jdbc.sql("SELECT seat_choice FROM orders WHERE id = :id")
+                    .param("id", existing.id())
+                    .query((rs, row) -> Optional.ofNullable(rs.getString(1)))
+                    .single()
+                    .orElse(null);
+            if (!existing.categoryId().equals(categoryId) || existing.quantity() != quantity
+                    || !Objects.equals(choice, seats.stored())) {
                 throw new IdempotencyKeyReusedException(idempotencyKey);
             }
             return new Placed(existing, false);
@@ -295,17 +308,18 @@ public class Orders {
     }
 
     /** The hold's expiry is also the payment deadline, and the code is assigned in the same UPDATE that holds the order. */
-    boolean markHeld(UUID orderId, Instant expiresAt, long amount) {
+    boolean markHeld(UUID orderId, Instant expiresAt, long amount, List<String> seats) {
         for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
             String code = codes.next();
             try {
                 Integer updated = savepoint.execute(status -> jdbc.sql("""
                                 UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount,
-                                    payment_code = :code, payment_expires_at = :expiresAt, updated_at = :now
+                                    payment_code = :code, payment_expires_at = :expiresAt, seats = :seats, updated_at = :now
                                 WHERE id = :id AND status = 'PENDING'
                                 """)
                         .param("expiresAt", utc(expiresAt))
                         .param("amount", amount)
+                        .param("seats", seats.isEmpty() ? null : String.join("\n", seats), Types.VARCHAR)
                         .param("code", code)
                         .param("now", utc(clock.instant()))
                         .param("id", orderId)
@@ -432,7 +446,12 @@ public class Orders {
                 rs.getString("payment_method"),
                 rs.getString("payment_code"),
                 paymentExpiresAt == null ? null : paymentExpiresAt.toInstant(),
-                rs.getString("payment_idempotency_key"));
+                rs.getString("payment_idempotency_key"),
+                seatLabels(rs.getString("seats")));
+    }
+
+    private static List<String> seatLabels(String stored) {
+        return stored == null ? List.of() : List.of(stored.split("\n"));
     }
 
     private static OffsetDateTime utc(Instant instant) {

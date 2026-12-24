@@ -16,7 +16,7 @@ import org.springframework.stereotype.Component;
 /**
  * Brings each counter back to what Inventory says, minus the tickets of orders Inventory has not seen yet. Runs in
  * every Order instance but Redis lets one act per interval. It also fills a counter that is missing, and drops the
- * counter of a category Inventory does not know.
+ * counter of a category that should have none (unknown to Inventory, or reserved seating).
  */
 @Component
 @ConditionalOnBooleanProperty("order.stock-gate.enabled")

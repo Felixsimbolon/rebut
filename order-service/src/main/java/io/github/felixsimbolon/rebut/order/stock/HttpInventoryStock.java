@@ -12,7 +12,7 @@ import org.springframework.web.client.RestClientException;
 /** Reads {@code GET /admin/categories/{id}/available}, an Inventory path the gateway does not route. */
 final class HttpInventoryStock implements InventoryStock {
 
-    record Available(UUID categoryId, int available) {
+    record Available(UUID categoryId, int available, String kind) {
     }
 
     private final RestClient client;
@@ -40,7 +40,8 @@ final class HttpInventoryStock implements InventoryStock {
                         if (body == null) {
                             throw new RestClientException("Inventory sent no body");
                         }
-                        return OptionalLong.of(body.available());
+                        // A reserved category has no counter: its seats decide.
+                        return "RESERVED".equals(body.kind()) ? OptionalLong.empty() : OptionalLong.of(body.available());
                     });
         } catch (RestClientException e) {
             throw new InventoryUnavailable("Inventory did not give the available count of " + categoryId, e);

@@ -9,6 +9,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
 import java.time.Instant;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -29,15 +30,26 @@ class OrderController {
     /** Only a loose shape check: the mail server is the judge of whether an address exists. */
     static final String EMAIL_SHAPE = "[^@\\s]+@[^@\\s]+\\.[^@\\s]+";
 
-    /** {@code email} is optional. The confirmation mail goes there; without it the buyer only gets the log line. */
-    record PlaceOrder(@NotNull UUID categoryId, int quantity, @Size(max = 254) @Pattern(regexp = EMAIL_SHAPE) String email) {
+    /**
+     * {@code email} is optional. The confirmation mail goes there; without it the buyer only gets the log line.
+     * The rest is for a reserved category: seatIds names the seats, and quantity may then be left out; bestAvailable
+     * (the same as sending only a quantity) picks them, side by side unless together is false.
+     */
+    record PlaceOrder(@NotNull UUID categoryId, Integer quantity, @Size(max = 254) @Pattern(regexp = EMAIL_SHAPE) String email,
+            List<@NotNull UUID> seatIds, Boolean bestAvailable, Boolean together) {
+
+        /** Whether the request is about seats, so the category is a reserved one, or one that will refuse it. */
+        boolean namesSeats() {
+            return seatIds != null && !seatIds.isEmpty() || bestAvailable != null || together != null;
+        }
     }
 
     record Accepted(UUID orderId, OrderStatus status) {
     }
 
     record OrderView(UUID orderId, OrderStatus status, UUID categoryId, int quantity,
-            Instant holdExpiresAt, String failureReason, Long amount, String paymentCode, Instant paymentExpiresAt) {
+            Instant holdExpiresAt, String failureReason, Long amount, String paymentCode, Instant paymentExpiresAt,
+            List<String> seats) {
     }
 
     record Pay(@NotBlank String paymentMethod) {
@@ -64,24 +76,39 @@ class OrderController {
             @RequestHeader("X-Buyer-Id") @NotBlank String buyerId,
             @RequestHeader("Idempotency-Key") @NotBlank String idempotencyKey,
             @Valid @RequestBody PlaceOrder request) {
-        if (request.quantity() < 1 || request.quantity() > properties.maxTicketsPerOrder()) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                    "Quantity must be between 1 and " + properties.maxTicketsPerOrder());
+        SeatRequest seats = new SeatRequest(request.seatIds(), request.together());
+        int quantity = request.quantity() != null ? request.quantity() : seats.seatIds().size();
+        if (quantity < 1 || quantity > properties.maxTicketsPerOrder()) {
+            throw badRequest("Quantity must be between 1 and " + properties.maxTicketsPerOrder());
         }
-        StockGate.Outcome gate = stockGate.admit(buyerId, idempotencyKey, request.categoryId(), request.quantity());
+        if (!seats.seatIds().isEmpty()) {
+            if (seats.seatIds().size() != quantity) {
+                throw badRequest("The quantity must be the number of seats named");
+            }
+            if (new HashSet<>(seats.seatIds()).size() != quantity) {
+                throw badRequest("Each seat can be named once");
+            }
+            if (Boolean.TRUE.equals(request.bestAvailable())) {
+                throw badRequest("Send either seatIds or bestAvailable, not both");
+            }
+        }
+        // The stock counter is for general categories only; seat rows decide for a reserved one.
+        StockGate.Outcome gate = request.namesSeats()
+                ? StockGate.Outcome.SKIPPED
+                : stockGate.admit(buyerId, idempotencyKey, request.categoryId(), quantity);
         if (gate == StockGate.Outcome.TURNED_AWAY) {
             throw soldOutAtTheDoor();
         }
         Orders.Placed placed;
         try {
-            placed = orders.place(buyerId, idempotencyKey, request.categoryId(), request.quantity(), gate.tookStock(),
-                    request.email());
+            placed = orders.place(buyerId, idempotencyKey, request.categoryId(), quantity, gate.tookStock(),
+                    request.email(), seats);
         } catch (IdempotencyKeyReusedException e) {
-            giveBackOwnTake(gate, request);
+            giveBackOwnTake(gate, request.categoryId(), quantity);
             throw new ResponseStatusException(HttpStatus.UNPROCESSABLE_CONTENT, e.getMessage());
         }
         if (!placed.created()) {
-            giveBackOwnTake(gate, request);
+            giveBackOwnTake(gate, request.categoryId(), quantity);
         }
         Order order = placed.order();
         return ResponseEntity.accepted()
@@ -90,10 +117,14 @@ class OrderController {
     }
 
     /** This call took tickets but the key already had its order, which owns the tickets of the first call. */
-    private void giveBackOwnTake(StockGate.Outcome gate, PlaceOrder request) {
+    private void giveBackOwnTake(StockGate.Outcome gate, UUID categoryId, int quantity) {
         if (gate == StockGate.Outcome.PASSED) {
-            stockGate.giveBack(request.categoryId(), request.quantity());
+            stockGate.giveBack(categoryId, quantity);
         }
+    }
+
+    private static ResponseStatusException badRequest(String message) {
+        return new ResponseStatusException(HttpStatus.BAD_REQUEST, message);
     }
 
     /** The problem's own status is the HTTP number, so the order status the buyer would have seen is a separate property. */
@@ -133,7 +164,7 @@ class OrderController {
     private static OrderView view(Order order) {
         return new OrderView(order.id(), order.status(), order.categoryId(), order.quantity(),
                 order.holdExpiresAt(), order.failureReason(), order.amount(), order.paymentCode(),
-                order.paymentExpiresAt());
+                order.paymentExpiresAt(), order.seats());
     }
 
     @PostMapping("/orders/{orderId}/pay")

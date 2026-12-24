@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import io.github.felixsimbolon.rebut.order.OrderProperties;
 import io.github.felixsimbolon.rebut.order.stock.StockGate;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -36,8 +37,9 @@ class PlaceOrderEmailTests {
     void setUp() {
         when(gate.admit(anyString(), anyString(), any(), anyInt())).thenReturn(StockGate.Outcome.DISABLED);
         UUID orderId = UUID.randomUUID();
-        when(orders.place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any())).thenReturn(
-                new Orders.Placed(new Order(orderId, "you-1", CATEGORY, 2, OrderStatus.PENDING, null, null, null, null, null, null, null), true));
+        when(orders.place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any(), any())).thenReturn(
+                new Orders.Placed(new Order(orderId, "you-1", CATEGORY, 2, OrderStatus.PENDING, null, null, null, null, null, null, null,
+                        List.of()), true));
         mvc = MockMvcBuilders.standaloneSetup(new OrderController(orders, new OrderProperties(4), gate)).build();
     }
 
@@ -57,21 +59,22 @@ class PlaceOrderEmailTests {
     void anAddressIsPassedOnToTheOrder() throws Exception {
         place(body(",\"email\":\"visitor@example.com\"")).andExpect(status().isAccepted());
 
-        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), eq("visitor@example.com"));
+        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), eq("visitor@example.com"),
+                eq(SeatRequest.NONE));
     }
 
     @Test
     void noAddressStaysNull() throws Exception {
         place(body("")).andExpect(status().isAccepted());
 
-        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), isNull());
+        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), isNull(), eq(SeatRequest.NONE));
     }
 
     @Test
     void aNullAddressIsTheSameAsNone() throws Exception {
         place(body(",\"email\":null")).andExpect(status().isAccepted());
 
-        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), isNull());
+        verify(orders).place(eq("you-1"), eq("key-1"), eq(CATEGORY), eq(2), eq(false), isNull(), eq(SeatRequest.NONE));
     }
 
     @Test
@@ -81,7 +84,7 @@ class PlaceOrderEmailTests {
             place(body(",\"email\":\"" + bad + "\"")).andExpect(status().isBadRequest());
         }
 
-        verify(orders, never()).place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any());
+        verify(orders, never()).place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any(), any());
     }
 
     @Test
@@ -90,6 +93,6 @@ class PlaceOrderEmailTests {
 
         place(body(",\"email\":\"" + tooLong + "\"")).andExpect(status().isBadRequest());
 
-        verify(orders, never()).place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any());
+        verify(orders, never()).place(anyString(), anyString(), any(), anyInt(), anyBoolean(), any(), any());
     }
 }
