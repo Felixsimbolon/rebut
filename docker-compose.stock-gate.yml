@@ -1,6 +1,6 @@
 # Pattern B: a Redis counter in front of the order row. Add it to the base file to switch the gate on, for example
 #   docker compose -f docker-compose.yml -f docker-compose.stock-gate.yml up --build --wait
-# Without it Order is Pattern A and never calls Redis. Counters are filled from Inventory a few seconds after the first order.
+# Without it Order is Pattern A and keeps no stock counter. Counters are filled from Inventory a few seconds after the first order.
 services:
   order-service:
     environment:
