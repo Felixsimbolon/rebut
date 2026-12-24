@@ -32,6 +32,11 @@ if [[ ! -f ~/rebut.env ]]; then
   printf 'DEMO_ADMIN_USERNAME=admin\nDEMO_ADMIN_PASSWORD=%s\nHOLD_DURATION=10m\n' "$(openssl rand -base64 18 | tr -d '/+=')" > ~/rebut.env
   first=1
 fi
+# The master key of identity's signing keys, made on the VM like the password. Separate from the block above so that
+# a VM set up before it existed gets one too; once written it must never change, or the stored keys cannot be read.
+if ! grep -q '^IDENTITY_KEY_ENCRYPTION_KEY=' ~/rebut.env; then
+  printf 'IDENTITY_KEY_ENCRYPTION_KEY=%s\n' "$(openssl rand -base64 32)" >> ~/rebut.env
+fi
 grep -v '^PUBLIC_HOST=' ~/rebut.env > ~/rebut.env.new || true
 echo "PUBLIC_HOST=$host" >> ~/rebut.env.new
 mv ~/rebut.env.new ~/rebut.env

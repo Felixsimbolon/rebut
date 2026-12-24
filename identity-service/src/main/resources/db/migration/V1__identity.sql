@@ -7,13 +7,18 @@ CREATE TABLE users (
     created_at    timestamptz NOT NULL DEFAULT now()
 );
 
--- Private keys are stored as they are: whoever can read identity_db can sign tokens.
+-- private_key is encrypted with a data key of its own, and data_key is that key encrypted with the master key, which
+-- is not in this database.
 CREATE TABLE signing_key (
-    kid         varchar(64) PRIMARY KEY,
-    private_key text NOT NULL,
-    public_key  text NOT NULL,
-    created_at  timestamptz NOT NULL,
-    retired_at  timestamptz
+    kid                varchar(64) PRIMARY KEY,
+    private_key        text NOT NULL,
+    private_key_nonce  text NOT NULL,
+    data_key           text NOT NULL,
+    data_key_nonce     text NOT NULL,
+    master_key_version smallint NOT NULL,
+    public_key         text NOT NULL,
+    created_at         timestamptz NOT NULL,
+    retired_at         timestamptz
 );
 -- At most one active key, so two instances starting at once cannot both create one.
 CREATE UNIQUE INDEX signing_key_one_active ON signing_key ((true)) WHERE retired_at IS NULL;

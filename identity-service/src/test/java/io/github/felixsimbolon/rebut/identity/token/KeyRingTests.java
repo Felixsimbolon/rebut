@@ -1,18 +1,28 @@
 package io.github.felixsimbolon.rebut.identity.token;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nimbusds.jose.jwk.RSAKey;
+import io.github.felixsimbolon.rebut.identity.IdentityProperties;
 import io.github.felixsimbolon.rebut.identity.MovingClock;
 import io.github.felixsimbolon.rebut.identity.TestSettings;
+import java.security.KeyFactory;
+import java.security.spec.InvalidKeySpecException;
+import java.security.spec.PKCS8EncodedKeySpec;
 import java.time.Duration;
+import java.util.Base64;
 import org.junit.jupiter.api.Test;
 
 class KeyRingTests {
 
     private final MovingClock clock = new MovingClock();
     private final TestSigningKeys store = new TestSigningKeys();
-    private final KeyRing keys = new KeyRing(store, TestSettings.defaults(), clock);
+    private final KeyRing keys = keyRing(TestSettings.defaults());
+
+    private KeyRing keyRing(IdentityProperties settings) {
+        return new KeyRing(store, new KeyCipher(settings), settings, clock);
+    }
 
     @Test
     void theFirstUseCreatesOneKeyAndLaterUsesKeepIt() {
@@ -22,6 +32,29 @@ class KeyRingTests {
         assertThat(store.size()).isEqualTo(1);
         assertThat(keys.published()).extracting(RSAKey::getKeyID).containsExactly(first);
         assertThat(keys.published().getFirst().isPrivate()).isFalse();
+    }
+
+    @Test
+    void thePrivateKeyIsStoredEncryptedAndAnotherInstanceWithTheSameMasterKeyCanSignWithIt() throws Exception {
+        RSAKey first = keys.active();
+
+        SealedKey stored = store.active().orElseThrow().privateKey();
+        assertThat(stored.ciphertext())
+                .doesNotContain(Base64.getEncoder().encodeToString(first.toPrivateKey().getEncoded()));
+        assertThatThrownBy(() -> KeyFactory.getInstance("RSA")
+                .generatePrivate(new PKCS8EncodedKeySpec(Base64.getDecoder().decode(stored.ciphertext()))))
+                .isInstanceOf(InvalidKeySpecException.class);
+        assertThat(keyRing(TestSettings.defaults()).active().toPrivateKey()).isEqualTo(first.toPrivateKey());
+    }
+
+    @Test
+    void withAnotherMasterKeyNothingCanBeSignedButThePublicKeyIsStillPublished() {
+        String kid = keys.active().getKeyID();
+        KeyRing misconfigured = keyRing(TestSettings.withMasterKey(Base64.getEncoder().encodeToString(new byte[32])));
+
+        assertThatThrownBy(misconfigured::active).isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("IDENTITY_KEY_ENCRYPTION_KEY");
+        assertThat(misconfigured.published()).extracting(RSAKey::getKeyID).containsExactly(kid);
     }
 
     @Test

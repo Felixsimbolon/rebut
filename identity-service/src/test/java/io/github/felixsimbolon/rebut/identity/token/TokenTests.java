@@ -14,7 +14,11 @@ import org.junit.jupiter.api.Test;
 class TokenTests {
 
     private final MovingClock clock = new MovingClock();
-    private final KeyRing keys = new KeyRing(new TestSigningKeys(), TestSettings.defaults(), clock);
+    private final KeyRing keys = keyRing();
+
+    private KeyRing keyRing() {
+        return new KeyRing(new TestSigningKeys(), new KeyCipher(TestSettings.defaults()), TestSettings.defaults(), clock);
+    }
     private final TokenIssuer issuer = new TokenIssuer(keys, TestSettings.defaults(), clock);
     private final TokenReader reader = new TokenReader(keys, TestSettings.defaults(), clock);
 
@@ -62,7 +66,7 @@ class TokenTests {
 
     @Test
     void theReaderRefusesATokenOfAKeyItNeverHad() {
-        KeyRing other = new KeyRing(new TestSigningKeys(), TestSettings.defaults(), clock);
+        KeyRing other = keyRing();
         String foreign = new TokenIssuer(other, TestSettings.defaults(), clock).access("user-1", "USER").token();
 
         assertThat(reader.subject(foreign)).isEmpty();

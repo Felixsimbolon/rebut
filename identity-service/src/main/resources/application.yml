@@ -32,6 +32,9 @@ identity:
     check-interval: 1h
     # A retired key stays published this long after the longest token it could have signed has expired.
     retention-margin: 5m
+    # The master key the private signing keys are encrypted under, base64 of 32 bytes. No default here: compose sets
+    # one, and a service run from the IDE needs the same one in its environment as whatever wrote the keys.
+    encryption-key: ${IDENTITY_KEY_ENCRYPTION_KEY:}
   signup:
     max-per-address: 20
     window: 10m

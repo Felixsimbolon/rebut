@@ -17,7 +17,15 @@ public record IdentityProperties(
         @DefaultValue Internal internal,
         @DefaultValue Admin admin) {
 
-    public record Keys(@DefaultValue("30d") Duration rotationInterval, @DefaultValue("5m") Duration retentionMargin) {
+    /** {@code encryptionKey} is the master key the private signing keys are encrypted under, base64 of 32 bytes. */
+    public record Keys(@DefaultValue("30d") Duration rotationInterval, @DefaultValue("5m") Duration retentionMargin,
+            @DefaultValue("") String encryptionKey) {
+
+        @Override
+        public String toString() {
+            // The record default would print the master key.
+            return "Keys[rotationInterval=" + rotationInterval + ", retentionMargin=" + retentionMargin + "]";
+        }
     }
 
     public record SignUp(@DefaultValue("20") int maxPerAddress, @DefaultValue("10m") Duration window) {

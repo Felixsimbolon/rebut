@@ -16,6 +16,7 @@ import io.github.felixsimbolon.rebut.identity.account.SignUpLimiter;
 import io.github.felixsimbolon.rebut.identity.account.TestAccounts;
 import io.github.felixsimbolon.rebut.identity.session.RefreshTokens;
 import io.github.felixsimbolon.rebut.identity.session.TestRefreshTokens;
+import io.github.felixsimbolon.rebut.identity.token.KeyCipher;
 import io.github.felixsimbolon.rebut.identity.token.KeyRing;
 import io.github.felixsimbolon.rebut.identity.token.TestSigningKeys;
 import io.github.felixsimbolon.rebut.identity.token.TokenIssuer;
@@ -37,7 +38,7 @@ class AuthControllerTests {
     private final MovingClock clock = new MovingClock();
     private final IdentityProperties settings = TestSettings.defaults();
     private final TestAccounts accounts = new TestAccounts();
-    private final KeyRing keys = new KeyRing(new TestSigningKeys(), settings, clock);
+    private final KeyRing keys = new KeyRing(new TestSigningKeys(), new KeyCipher(settings), settings, clock);
     private final TokenIssuer issuer = new TokenIssuer(keys, settings, clock);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
             new AuthController(new AccountService(accounts, new BCryptPasswordEncoder(4), clock), new LoginLimiter(clock),

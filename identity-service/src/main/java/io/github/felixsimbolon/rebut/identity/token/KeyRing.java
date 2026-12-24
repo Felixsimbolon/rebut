@@ -36,13 +36,16 @@ public class KeyRing {
     private static final int KEY_BITS = 2048;
 
     private final SigningKeyStore store;
+    private final KeyCipher cipher;
     private final IdentityProperties properties;
     private final Clock clock;
-    /** Parsed keys by kid; a kid never changes its key. */
-    private final Map<String, RSAKey> parsed = new ConcurrentHashMap<>();
+    /** Parsed keys by kid; a kid never changes its key. Publishing a key needs no decryption, so two maps. */
+    private final Map<String, RSAKey> signing = new ConcurrentHashMap<>();
+    private final Map<String, RSAKey> verifying = new ConcurrentHashMap<>();
 
-    public KeyRing(SigningKeyStore store, IdentityProperties properties, Clock clock) {
+    public KeyRing(SigningKeyStore store, KeyCipher cipher, IdentityProperties properties, Clock clock) {
         this.store = store;
+        this.cipher = cipher;
         this.properties = properties;
         this.clock = clock;
     }
@@ -57,13 +60,13 @@ public class KeyRing {
             stored = store.active();
         }
         StoredKey key = stored.orElseThrow(() -> new IllegalStateException("No active signing key"));
-        return parsed.computeIfAbsent(key.kid(), kid -> parse(key));
+        return signing.computeIfAbsent(key.kid(), kid -> withPrivate(key));
     }
 
     /** The public halves a verifier may meet: the active key and those retired too recently to drop. */
     public List<RSAKey> published() {
         return store.published(Instant.now(clock).minus(properties.keyRetention())).stream()
-                .map(key -> parsed.computeIfAbsent(key.kid(), kid -> parse(key)).toPublicJWK())
+                .map(key -> verifying.computeIfAbsent(key.kid(), kid -> publicOnly(key).build()))
                 .toList();
     }
 
@@ -106,23 +109,29 @@ public class KeyRing {
             KeyPair pair = generator.generateKeyPair();
             String kid = new RSAKey.Builder((RSAPublicKey) pair.getPublic()).keyIDFromThumbprint().build().getKeyID();
             Base64.Encoder base64 = Base64.getEncoder();
-            return new StoredKey(kid, base64.encodeToString(pair.getPrivate().getEncoded()),
+            return new StoredKey(kid, cipher.seal(pair.getPrivate().getEncoded(), kid),
                     base64.encodeToString(pair.getPublic().getEncoded()), Instant.now(clock), null);
         } catch (GeneralSecurityException | JOSEException e) {
             throw new IllegalStateException("Could not generate a signing key", e);
         }
     }
 
-    private static RSAKey parse(StoredKey key) {
+    private RSAKey withPrivate(StoredKey key) {
+        byte[] pkcs8 = cipher.open(key.privateKey(), key.kid());
         try {
-            KeyFactory factory = KeyFactory.getInstance("RSA");
-            Base64.Decoder base64 = Base64.getDecoder();
-            RSAPublicKey publicKey = (RSAPublicKey) factory
-                    .generatePublic(new X509EncodedKeySpec(base64.decode(key.publicKey())));
-            RSAPrivateKey privateKey = (RSAPrivateKey) factory
-                    .generatePrivate(new PKCS8EncodedKeySpec(base64.decode(key.privateKey())));
-            return new RSAKey.Builder(publicKey).privateKey(privateKey).keyID(key.kid()).keyUse(KeyUse.SIGNATURE)
-                    .algorithm(JWSAlgorithm.RS256).build();
+            RSAPrivateKey privateKey = (RSAPrivateKey) KeyFactory.getInstance("RSA")
+                    .generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
+            return publicOnly(key).privateKey(privateKey).build();
+        } catch (GeneralSecurityException e) {
+            throw new IllegalStateException("The signing key " + key.kid() + " cannot be read", e);
+        }
+    }
+
+    private static RSAKey.Builder publicOnly(StoredKey key) {
+        try {
+            RSAPublicKey publicKey = (RSAPublicKey) KeyFactory.getInstance("RSA")
+                    .generatePublic(new X509EncodedKeySpec(Base64.getDecoder().decode(key.publicKey())));
+            return new RSAKey.Builder(publicKey).keyID(key.kid()).keyUse(KeyUse.SIGNATURE).algorithm(JWSAlgorithm.RS256);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("The signing key " + key.kid() + " cannot be read", e);
         }

@@ -44,7 +44,8 @@ class JdbcSigningKeysTests {
     }
 
     private static StoredKey key(String kid) {
-        return new StoredKey(kid, "private", "public", Instant.now(), null);
+        return new StoredKey(kid, new SealedKey("private", "nonce", "data key", "data nonce", 1), "public",
+                Instant.now(), null);
     }
 
     @Test
@@ -53,7 +54,8 @@ class JdbcSigningKeysTests {
         List<Future<String>> kids;
         try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
             kids = IntStream.range(0, 4).mapToObj(i -> pool.submit(() -> {
-                KeyRing instance = new KeyRing(new JdbcSigningKeys(jdbc), TestSettings.defaults(), Clock.systemUTC());
+                KeyRing instance = new KeyRing(new JdbcSigningKeys(jdbc), new KeyCipher(TestSettings.defaults()),
+                        TestSettings.defaults(), Clock.systemUTC());
                 start.await();
                 return instance.active().getKeyID();
             })).toList();

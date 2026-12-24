@@ -13,7 +13,8 @@ import org.springframework.stereotype.Repository;
 @Repository
 class JdbcSigningKeys implements SigningKeyStore {
 
-    private static final String COLUMNS = "kid, private_key, public_key, created_at, retired_at";
+    private static final String COLUMNS = "kid, private_key, private_key_nonce, data_key, data_key_nonce, "
+            + "master_key_version, public_key, created_at, retired_at";
 
     private final JdbcClient jdbc;
 
@@ -37,10 +38,15 @@ class JdbcSigningKeys implements SigningKeyStore {
     @Override
     public boolean insertActive(StoredKey key) {
         // The partial unique index refuses a second active key; a concurrent insert waits for the first one's commit.
-        return jdbc.sql("INSERT INTO signing_key (kid, private_key, public_key, created_at) "
-                        + "VALUES (:kid, :privateKey, :publicKey, :createdAt) ON CONFLICT DO NOTHING")
+        return jdbc.sql("INSERT INTO signing_key (kid, private_key, private_key_nonce, data_key, data_key_nonce, "
+                        + "master_key_version, public_key, created_at) VALUES (:kid, :privateKey, :nonce, :dataKey, "
+                        + ":dataKeyNonce, :version, :publicKey, :createdAt) ON CONFLICT DO NOTHING")
                 .param("kid", key.kid())
-                .param("privateKey", key.privateKey())
+                .param("privateKey", key.privateKey().ciphertext())
+                .param("nonce", key.privateKey().nonce())
+                .param("dataKey", key.privateKey().dataKey())
+                .param("dataKeyNonce", key.privateKey().dataKeyNonce())
+                .param("version", key.privateKey().masterKeyVersion())
                 .param("publicKey", key.publicKey())
                 .param("createdAt", utc(key.createdAt()))
                 .update() == 1;
@@ -63,7 +69,9 @@ class JdbcSigningKeys implements SigningKeyStore {
 
     private static StoredKey row(ResultSet rs, int n) throws SQLException {
         OffsetDateTime retired = rs.getObject("retired_at", OffsetDateTime.class);
-        return new StoredKey(rs.getString("kid"), rs.getString("private_key"), rs.getString("public_key"),
+        SealedKey privateKey = new SealedKey(rs.getString("private_key"), rs.getString("private_key_nonce"),
+                rs.getString("data_key"), rs.getString("data_key_nonce"), rs.getInt("master_key_version"));
+        return new StoredKey(rs.getString("kid"), privateKey, rs.getString("public_key"),
                 rs.getObject("created_at", OffsetDateTime.class).toInstant(), retired == null ? null : retired.toInstant());
     }
 }

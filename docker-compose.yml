@@ -273,6 +273,9 @@ services:
       # Local default so the Manage events page works at once. It is a public password: change it anywhere but your own machine.
       IDENTITY_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
       IDENTITY_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-admin-local-pw}
+      # Encrypts the signing keys in identity_db. The default is public, for your own machine only; a volume keeps the
+      # keys written under whatever value was set then. To choose one: openssl rand -base64 32
+      IDENTITY_KEY_ENCRYPTION_KEY: ${IDENTITY_KEY_ENCRYPTION_KEY:-cmVidXQtbG9jYWwtb25seS1tYXN0ZXIta2V5LTAwMDA=}
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:9086/actuator/health"]
       interval: 5s
