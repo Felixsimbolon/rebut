@@ -19,17 +19,9 @@ installs Docker and builds every image on the VM: 15 to 25 minutes. It ends with
 `https://34-1-2-3.sslip.io/`, and, on the first run only, the admin password. `deploy/gcp/admin-password.sh` shows it
 again. Run `deploy/gcp/deploy.sh` again after a new commit to update the demo; the password and data are kept.
 
-**A VM deployed before the identity service existed** has a Postgres volume without `identity_db`, so that service cannot
-start there. Before the next `deploy.sh`, create the database once on the VM (`gcloud compute ssh`, then in `~/rebut`):
-
-```bash
-sudo docker compose -f docker-compose.yml -f docker-compose.public.yml exec postgres psql -U postgres \
-  -c "CREATE USER identity_user WITH PASSWORD 'identity_pw'" -c "CREATE DATABASE identity_db OWNER identity_user" \
-  -c "REVOKE CONNECT ON DATABASE identity_db FROM PUBLIC"
-```
-
-Accounts made before are not migrated, the old admin login included: the admin is created again in `identity_db` from
-`~/rebut.env`.
+**A VM deployed before the identity service existed** needs nothing done by hand: the one-shot `db-init` service in
+`docker-compose.yml` creates `identity_db` on the existing Postgres volume, so `vm-up.sh` does not have to. Accounts made
+before are not migrated, the old admin login included: the admin is created again in `identity_db` from `~/rebut.env`.
 
 To use your own domain, point its A record at the address and run `PUBLIC_HOST=demo.example.com deploy/gcp/deploy.sh`.
 

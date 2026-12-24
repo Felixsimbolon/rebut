@@ -14,18 +14,22 @@ x-spring-service: &spring-service
     # Three JVMs starting at once on a small machine have needed over 90 seconds.
     start_period: 180s
 
+# The passwords of the service users, for the two places that create them.
+x-db-passwords: &db-passwords
+  INVENTORY_DB_PASSWORD: inventory_pw
+  ORDER_DB_PASSWORD: order_pw
+  PAYMENT_DB_PASSWORD: payment_pw
+  NOTIFICATION_DB_PASSWORD: notification_pw
+  DEMO_DB_PASSWORD: demo_pw
+  IDENTITY_DB_PASSWORD: identity_pw
+
 services:
   postgres:
     image: postgres:18.7
     mem_limit: 512m
     environment:
+      <<: *db-passwords
       POSTGRES_PASSWORD: postgres
-      INVENTORY_DB_PASSWORD: inventory_pw
-      ORDER_DB_PASSWORD: order_pw
-      PAYMENT_DB_PASSWORD: payment_pw
-      NOTIFICATION_DB_PASSWORD: notification_pw
-      DEMO_DB_PASSWORD: demo_pw
-      IDENTITY_DB_PASSWORD: identity_pw
     # The infrastructure ports stay open so a service can be run from the IDE against this stack.
     ports:
       - "5432:5432"
@@ -33,10 +37,31 @@ services:
       - postgres-data:/var/lib/postgresql
       - ./docker/postgres/init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD", "pg_isready", "-U", "postgres"]
+      # Over TCP: while the image runs the init scripts it listens on the local socket only, and is not ready yet.
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "postgres"]
       interval: 5s
       timeout: 3s
       retries: 10
+
+  # Runs once at every start and exits: creates whichever service database or user is missing, so a volume made
+  # before a service existed needs no hand work. The services that use Postgres wait for it to succeed.
+  db-init:
+    image: postgres:18.7
+    mem_limit: 128m
+    command: ["bash", "/db-init/01-service-databases.sh"]
+    environment:
+      <<: *db-passwords
+      PGHOST: postgres
+      PGPASSWORD: postgres
+      POSTGRES_USER: postgres
+    volumes:
+      - ./docker/postgres/init:/db-init:ro
+    # The image declares a data directory; without this every new container would leave an empty volume behind.
+    tmpfs:
+      - /var/lib/postgresql
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   kafka:
     image: apache/kafka:4.4.0
@@ -118,6 +143,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       # Started is enough: the cache is optional and Inventory falls back to Postgres.
@@ -144,6 +171,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       rabbitmq:
@@ -166,6 +195,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       kafka:
         condition: service_healthy
       rabbitmq:
@@ -216,6 +247,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       rabbitmq:
         condition: service_healthy
       # Started is enough: with Mailpit down only the mails fail, and their jobs are retried.
@@ -249,6 +282,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
 
   # The only service with a published port. Buyers come in here and the rate limit is applied here.
   gateway:
@@ -322,6 +357,8 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
+      db-init:
+        condition: service_completed_successfully
       gateway:
         condition: service_healthy
       inventory-service:

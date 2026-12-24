@@ -4,6 +4,7 @@
 # Every service restarts after a crash (an out-of-memory kill under a big rush, for example), so a public demo does
 # not stay half down until someone logs in to the VM. The Kill button is not undone by this: Docker does not restart
 # a container that was killed through its API, so it stays down until Start is pressed, as on a laptop.
+# db-init has no restart policy on purpose: it is meant to run once per deploy and exit.
 x-restart: &restart
   restart: unless-stopped
 

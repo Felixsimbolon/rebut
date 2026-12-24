@@ -147,7 +147,7 @@ The first build downloads every Maven dependency and takes several minutes. Late
 | RabbitMQ | 5672, management UI on 15672 | |
 | Mailpit | the inbox at http://localhost:8025, on this computer only | the container's own check |
 
-A Postgres volume made before the identity service existed has no `identity_db`, because the init script runs only on an empty volume; see [Accounts from before](#accounts-from-before).
+Each service that uses Postgres has its own database and user. The `db-init` service creates the ones that are missing and exits, and those services wait for it, so a volume made before a database existed only needs the next `up`. It runs `docker/postgres/init/01-service-databases.sh`, the script Postgres itself runs on an empty volume; an existing user keeps its password.
 
 Mailpit catches the confirmation emails that Notification sends and shows them in a web inbox at http://localhost:8025; its SMTP port stays inside the network and nothing is delivered outside it. The gateway is the only Spring service with a host port. Identity, Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
 
@@ -425,13 +425,9 @@ A retired key stays published until the access token lifetime plus 5 minutes has
 
 #### Accounts from before
 
-Accounts made before the identity service existed are in `demo_db` and are **not migrated**: sign up again. The demo no longer reads or writes that database. A Postgres volume from before also has no `identity_db`. `docker compose down -v` creates it on the next start and deletes all data; to keep the data, create it by hand:
+Accounts made before the identity service existed are in `demo_db` and are **not migrated**: sign up again. The demo no longer reads or writes that database.
 
-```sh
-docker compose up -d --wait postgres
-docker compose exec postgres psql -U postgres -c "CREATE USER identity_user WITH PASSWORD 'identity_pw'" \
-  -c "CREATE DATABASE identity_db OWNER identity_user" -c "REVOKE CONNECT ON DATABASE identity_db FROM PUBLIC"
-```
+A Postgres volume from before needs nothing done by hand for the new database: the one-shot `db-init` service creates whatever database or user is missing at every start (see [The base stack](#the-base-stack)).
 
 ### Gateway and rate limit
 
