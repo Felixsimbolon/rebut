@@ -37,7 +37,24 @@ public class CatalogRepository {
         }
     }
 
-    public record Category(UUID id, String name, int total, int available, long price) {
+    public record Category(UUID id, String name, int total, int available, long price, String kind) {
+
+        public static final String RESERVED = "RESERVED";
+
+        public boolean reserved() {
+            return RESERVED.equals(kind);
+        }
+    }
+
+    /** Rows A, B, C and on, each numbered 1 to seatsPerRow. Row A is the nearest to the stage. */
+    public record Layout(int rows, int seatsPerRow, String section) {
+
+        public int seats() {
+            return rows * seatsPerRow;
+        }
+    }
+
+    public record SeatView(UUID id, String section, String row, int number, String label, String status) {
     }
 
     /** A category after an edit, with the event whose cached list is now stale. */
@@ -49,8 +66,16 @@ public class CatalogRepository {
     }
 
     /** Tickets of one category in each state, summed from the hold table. */
-    public record Summary(UUID id, String name, int total, int available, long held, long sold) {
+    public record Summary(UUID id, String name, int total, int available, long held, long sold, String kind) {
     }
+
+    /** What is left to sell, for a ticket_category aliased c. A reserved category counts its free seats. */
+    private static final String AVAILABLE_NOW = """
+            CASE WHEN c.kind = 'RESERVED'
+                 THEN (SELECT count(*)::int FROM seat s WHERE s.category_id = c.id AND s.status = 'AVAILABLE')
+                 ELSE c.available END AS available""";
+
+    private static final String CATEGORY_COLUMNS = "c.id, c.name, c.total, " + AVAILABLE_NOW + ", c.price, c.kind";
 
     private static final String EVENT_COLUMNS =
             "SELECT id, name, created_at, venue, city, starts_at, description FROM event";
@@ -149,7 +174,7 @@ public class CatalogRepository {
         return jdbc.sql("""
                         INSERT INTO ticket_category (event_id, name, total, available, price)
                         VALUES (:eventId, :name, :total, :total, :price)
-                        RETURNING id, name, total, available, price
+                        RETURNING id, name, total, available, price, kind
                         """)
                 .param("eventId", eventId)
                 .param("name", name)
@@ -159,23 +184,82 @@ public class CatalogRepository {
                 .single();
     }
 
+    /** A reserved category and all its seats in one transaction. Throws the same exceptions as createCategory. */
+    public Category createReservedCategory(UUID eventId, String name, long price, Layout layout) {
+        return tx.execute(status -> {
+            Category category = jdbc.sql("""
+                            INSERT INTO ticket_category (event_id, name, total, available, price, kind)
+                            VALUES (:eventId, :name, :total, :total, :price, 'RESERVED')
+                            RETURNING id, name, total, available, price, kind
+                            """)
+                    .param("eventId", eventId)
+                    .param("name", name)
+                    .param("total", layout.seats())
+                    .param("price", price)
+                    .query(Category.class)
+                    .single();
+            // Row labels run A to Z, then AA, AB and on. See the seat table for what rank means.
+            jdbc.sql("""
+                            INSERT INTO seat (category_id, section, row_label, number, rank)
+                            SELECT :categoryId, :section,
+                                   CASE WHEN r <= 26 THEN chr(64 + r)
+                                        ELSE chr(64 + (r - 1) / 26) || chr(65 + (r - 1) % 26) END,
+                                   n, r * 10000 + abs(2 * n - (CAST(:perRow AS integer) + 1))
+                            FROM generate_series(1, CAST(:rows AS integer)) r
+                            CROSS JOIN generate_series(1, CAST(:perRow AS integer)) n
+                            """)
+                    .param("categoryId", category.id())
+                    .param("section", layout.section())
+                    .param("rows", layout.rows())
+                    .param("perRow", layout.seatsPerRow())
+                    .update();
+            return category;
+        });
+    }
+
+    /** Every seat of a reserved category, row by row from the stage. Empty when the event has no such category. */
+    public Optional<List<SeatView>> seatMap(UUID eventId, UUID categoryId) {
+        boolean reserved = jdbc.sql("""
+                        SELECT EXISTS (SELECT 1 FROM ticket_category
+                                       WHERE id = :id AND event_id = :eventId AND kind = 'RESERVED')
+                        """)
+                .param("id", categoryId)
+                .param("eventId", eventId)
+                .query(Boolean.class)
+                .single();
+        if (!reserved) {
+            return Optional.empty();
+        }
+        return Optional.of(jdbc.sql("""
+                        SELECT id, section, row_label, number, status FROM seat
+                        WHERE category_id = :id ORDER BY section, rank / 10000, number
+                        """)
+                .param("id", categoryId)
+                .query((rs, row) -> new SeatView(rs.getObject("id", UUID.class), rs.getString("section"),
+                        rs.getString("row_label"), rs.getInt("number"),
+                        SeatLabel.of(rs.getString("section"), rs.getString("row_label"), rs.getInt("number")),
+                        rs.getString("status")))
+                .list());
+    }
+
     /**
      * One statement, so a new total moves available by the same amount and is refused when that would put available
-     * below zero. Empty when the category does not exist or the new total would cut into held or sold tickets. A
-     * null argument leaves that column as it is.
+     * below zero. Empty when the category does not exist, the new total would cut into held or sold tickets, or it
+     * would change the total of a reserved category, which is its number of seats. A null argument leaves that
+     * column as it is.
      *
      * @throws org.springframework.dao.DuplicateKeyException for a name another category of the event already has
      */
     public Optional<EditedCategory> updateCategory(UUID categoryId, String name, Long price, Integer total) {
         return jdbc.sql("""
-                        UPDATE ticket_category
+                        UPDATE ticket_category c
                         SET name = COALESCE(CAST(:name AS text), name),
                             price = COALESCE(CAST(:price AS bigint), price),
                             total = COALESCE(CAST(:total AS integer), total),
                             available = available + (COALESCE(CAST(:total AS integer), total) - total)
                         WHERE id = :id AND available + (COALESCE(CAST(:total AS integer), total) - total) >= 0
-                        RETURNING id, name, total, available, price, event_id
-                        """)
+                          AND (kind = 'GENERAL' OR COALESCE(CAST(:total AS integer), total) = total)
+                        RETURNING """ + CATEGORY_COLUMNS + ", c.event_id")
                 .param("name", name, Types.VARCHAR)
                 .param("price", price, Types.BIGINT)
                 .param("total", total, Types.INTEGER)
@@ -207,10 +291,8 @@ public class CatalogRepository {
     }
 
     public List<Category> categoriesOf(UUID eventId) {
-        return jdbc.sql("""
-                        SELECT id, name, total, available, price FROM ticket_category
-                        WHERE event_id = :eventId ORDER BY name
-                        """)
+        return jdbc.sql("SELECT " + CATEGORY_COLUMNS
+                        + " FROM ticket_category c WHERE c.event_id = :eventId ORDER BY c.name")
                 .param("eventId", eventId)
                 .query(Category.class)
                 .list();
@@ -218,8 +300,7 @@ public class CatalogRepository {
 
     /** One statement, so available, held and sold of a category come from the same snapshot. */
     public List<Summary> summaryOf(UUID eventId) {
-        return jdbc.sql("""
-                        SELECT c.id, c.name, c.total, c.available,
+        return jdbc.sql("SELECT c.id, c.name, c.total, c.kind, " + AVAILABLE_NOW + ", " + """
                                COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'HELD'), 0) AS held,
                                COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'CONFIRMED'), 0) AS sold
                         FROM ticket_category c LEFT JOIN hold h ON h.category_id = c.id
@@ -233,7 +314,7 @@ public class CatalogRepository {
     }
 
     public Optional<Category> category(UUID categoryId) {
-        return jdbc.sql("SELECT id, name, total, available, price FROM ticket_category WHERE id = :id")
+        return jdbc.sql("SELECT " + CATEGORY_COLUMNS + " FROM ticket_category c WHERE c.id = :id")
                 .param("id", categoryId)
                 .query(Category.class)
                 .optional();
@@ -258,7 +339,7 @@ public class CatalogRepository {
     private static EditedCategory mapEdited(ResultSet rs, int row) throws SQLException {
         return new EditedCategory(
                 new Category(rs.getObject("id", UUID.class), rs.getString("name"), rs.getInt("total"),
-                        rs.getInt("available"), rs.getLong("price")),
+                        rs.getInt("available"), rs.getLong("price"), rs.getString("kind")),
                 rs.getObject("event_id", UUID.class));
     }
 }

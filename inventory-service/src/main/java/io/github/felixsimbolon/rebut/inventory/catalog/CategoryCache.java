@@ -2,6 +2,7 @@ package io.github.felixsimbolon.rebut.inventory.catalog;
 
 import io.github.felixsimbolon.rebut.inventory.InventoryProperties;
 import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Category;
+import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.SeatView;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Duration;
@@ -17,14 +18,17 @@ import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Short-lived copy of an event's category list for the buyer-facing page. The remaining count in it may be
- * stale; nothing that sells tickets reads it. Any Redis failure falls back to the loader.
+ * Short-lived copies of what the buyer-facing page reads: an event's category list and a reserved category's seat
+ * map. Counts and seat states in them may be stale; nothing that sells tickets reads them. Any Redis failure falls
+ * back to the loader.
  */
 @Component
 class CategoryCache {
 
     private static final Logger log = LoggerFactory.getLogger(CategoryCache.class);
     private static final TypeReference<List<Category>> CATEGORIES = new TypeReference<>() {
+    };
+    private static final TypeReference<List<SeatView>> SEATS = new TypeReference<>() {
     };
     private static final long WARN_EVERY_NANOS = Duration.ofSeconds(30).toNanos();
 
@@ -33,6 +37,8 @@ class CategoryCache {
     private final Duration ttl;
     private final Counter hit;
     private final Counter miss;
+    private final Counter seatHit;
+    private final Counter seatMiss;
     private final Counter error;
     private final AtomicLong lastWarn = new AtomicLong(System.nanoTime() - WARN_EVERY_NANOS);
 
@@ -40,26 +46,35 @@ class CategoryCache {
         this.redis = redis;
         this.json = json;
         this.ttl = properties.categoryCache().ttl();
-        this.hit = outcome(metrics, "hit");
-        this.miss = outcome(metrics, "miss");
-        this.error = outcome(metrics, "error");
+        this.hit = outcome(metrics, "inventory.category_cache", "hit");
+        this.miss = outcome(metrics, "inventory.category_cache", "miss");
+        this.error = outcome(metrics, "inventory.category_cache", "error");
+        this.seatHit = outcome(metrics, "inventory.seat_map_cache", "hit");
+        this.seatMiss = outcome(metrics, "inventory.seat_map_cache", "miss");
     }
 
     List<Category> getOrLoad(UUID eventId, Supplier<List<Category>> loader) {
-        String key = key(eventId);
+        return getOrLoad(key(eventId), CATEGORIES, hit, miss, loader);
+    }
+
+    List<SeatView> seatMap(UUID eventId, UUID categoryId, Supplier<List<SeatView>> loader) {
+        return getOrLoad(seatKey(eventId, categoryId), SEATS, seatHit, seatMiss, loader);
+    }
+
+    private <T> T getOrLoad(String key, TypeReference<T> type, Counter hits, Counter misses, Supplier<T> loader) {
         try {
             String cached = redis.opsForValue().get(key);
             if (cached != null) {
-                List<Category> categories = json.readValue(cached, CATEGORIES);
-                hit.increment();
-                return categories;
+                T value = json.readValue(cached, type);
+                hits.increment();
+                return value;
             }
         } catch (RuntimeException e) {
             failed("read", e);
             return loader.get();
         }
-        miss.increment();
-        List<Category> fresh = loader.get();
+        misses.increment();
+        T fresh = loader.get();
         try {
             redis.opsForValue().set(key, json.writeValueAsString(fresh), ttl);
         } catch (RuntimeException e) {
@@ -70,8 +85,16 @@ class CategoryCache {
 
     /** Without this a new category would stay invisible until the entry expires. */
     void evict(UUID eventId) {
+        delete(key(eventId));
+    }
+
+    void evictSeatMap(UUID eventId, UUID categoryId) {
+        delete(seatKey(eventId, categoryId));
+    }
+
+    private void delete(String key) {
         try {
-            redis.delete(key(eventId));
+            redis.delete(key);
         } catch (RuntimeException e) {
             failed("evict", e);
         }
@@ -79,6 +102,10 @@ class CategoryCache {
 
     private static String key(UUID eventId) {
         return "inventory:categories:" + eventId;
+    }
+
+    private static String seatKey(UUID eventId, UUID categoryId) {
+        return "inventory:seats:" + eventId + ":" + categoryId;
     }
 
     private void failed(String action, RuntimeException e) {
@@ -90,9 +117,9 @@ class CategoryCache {
         }
     }
 
-    private static Counter outcome(MeterRegistry metrics, String outcome) {
-        return Counter.builder("inventory.category_cache")
-                .description("Reads of the event category list by cache outcome")
+    private static Counter outcome(MeterRegistry metrics, String name, String outcome) {
+        return Counter.builder(name)
+                .description("Reads by cache outcome")
                 .tag("outcome", outcome)
                 .register(metrics);
     }

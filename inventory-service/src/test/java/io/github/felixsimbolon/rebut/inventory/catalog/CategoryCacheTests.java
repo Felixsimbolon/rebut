@@ -52,7 +52,7 @@ class CategoryCacheTests {
 
     @BeforeEach
     void emptyDatabaseAndCache() {
-        jdbc.sql("TRUNCATE hold, ticket_category, event, outbox, inbox").update();
+        jdbc.sql("TRUNCATE seat, hold, ticket_category, event, outbox, inbox").update();
         // The first command opens the connection, which can take longer than the short command timeout.
         await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
             try (var connection = redis.getRequiredConnectionFactory().getConnection()) {

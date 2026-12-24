@@ -34,7 +34,7 @@ class CatalogEditTests {
 
     @BeforeEach
     void emptyDatabase() {
-        jdbc.sql("TRUNCATE hold, ticket_category, event, outbox, inbox").update();
+        jdbc.sql("TRUNCATE seat, hold, ticket_category, event, outbox, inbox").update();
     }
 
     @Test
@@ -187,7 +187,7 @@ class CatalogEditTests {
                 .contains("2 tickets are held", "3 are sold");
         assertThat(catalog.category(category).orElseThrow())
                 .as("nothing of a refused edit is applied, not even the name")
-                .isEqualTo(new CatalogRepository.Category(category, "CAT 1", 10, 5, 100_000));
+                .isEqualTo(new CatalogRepository.Category(category, "CAT 1", 10, 5, 100_000, "GENERAL"));
     }
 
     @Test
