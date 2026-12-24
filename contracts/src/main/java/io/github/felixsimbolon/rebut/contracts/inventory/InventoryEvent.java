@@ -1,9 +1,11 @@
 package io.github.felixsimbolon.rebut.contracts.inventory;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 import io.github.felixsimbolon.rebut.contracts.Message;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 @JsonTypeInfo(use = JsonTypeInfo.Id.NAME, property = "type")
@@ -16,8 +18,17 @@ import java.util.UUID;
 })
 public sealed interface InventoryEvent extends Message {
 
-    /** amount is price times quantity, in whole rupiah. */
-    record TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount) implements InventoryEvent {
+    /** amount is price times quantity, in whole rupiah. seats are the labels of a reserved category's seats. */
+    record TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount,
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> seats) implements InventoryEvent {
+
+        public TicketsHeld {
+            seats = seats == null ? List.of() : List.copyOf(seats);
+        }
+
+        public TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount) {
+            this(messageId, orderId, expiresAt, amount, List.of());
+        }
     }
 
     record HoldRejected(UUID messageId, UUID orderId, Reason reason) implements InventoryEvent {
@@ -25,7 +36,13 @@ public sealed interface InventoryEvent extends Message {
         public enum Reason {
             SOLD_OUT,
             UNKNOWN_CATEGORY,
-            INVALID_QUANTITY
+            INVALID_QUANTITY,
+            /** One of the named seats is held or sold. */
+            SEATS_TAKEN,
+            /** Enough seats are free, but no row has that many side by side. */
+            NO_ADJACENT_SEATS,
+            /** A seat id the category does not have, or seats named for a general category. */
+            INVALID_SEATS
         }
     }
 
