@@ -43,6 +43,11 @@ public class TestSigningKeys implements SigningKeyStore {
     }
 
     @Override
+    public synchronized boolean delete(String kid) {
+        return rows.removeIf(k -> k.kid().equals(kid));
+    }
+
+    @Override
     public synchronized int deleteRetiredBefore(Instant cutoff) {
         int before = rows.size();
         rows.removeIf(k -> !k.active() && k.retiredAt().isBefore(cutoff));

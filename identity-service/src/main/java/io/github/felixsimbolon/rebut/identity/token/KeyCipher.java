@@ -51,7 +51,7 @@ public class KeyCipher {
 
     byte[] open(SealedKey sealed, String kid) {
         String problem = "The signing key " + kid + " cannot be decrypted: IDENTITY_KEY_ENCRYPTION_KEY is not the key "
-                + "it was stored with, or the row was changed. Restore that key, or revoke or delete the row.";
+                + "it was stored with, or the row was changed. Restore that key, or delete the row and restart.";
         if (sealed.masterKeyVersion() != MASTER_KEY_VERSION) {
             throw new IllegalStateException(problem);
         }

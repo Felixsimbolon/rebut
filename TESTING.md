@@ -39,7 +39,7 @@ The identity tests:
 
 | Where | What |
 | --- | --- |
-| `identity-service` | Account rules, the sign up and login limits, access token claims, key rotation and publication, refresh rotation and reuse, the HTTP answers. The classes that run the SQL on a real Postgres need Docker. |
+| `identity-service` | Account rules, the sign up and login limits, access token claims, key encryption, rotation, revocation and publication, refresh rotation and reuse, the HTTP answers. The classes that run the SQL on a real Postgres need Docker. |
 | `gateway` | `AuthRoutingTests` and the classes in `auth`: tokens accepted and refused, `X-Buyer-Id` replaced, key fetching and caching, client addresses. They need no Docker. |
 | `demo` | Tokens staying in the session and out of every response, refreshing before expiry, the mint batches. `DemoContextTests` needs Docker. |
 | `e2e-tests` | `IdentityApiTest` and `SmokeIdentityFlowTest` through the gateway of the running stack. |

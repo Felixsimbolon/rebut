@@ -415,7 +415,16 @@ docker compose exec identity-service curl -s -X POST localhost:9086/actuator/sig
 docker compose exec identity-service curl -s localhost:9086/actuator/signingkeys           # active and published kids
 ```
 
-A retired key stays published until the access token lifetime plus 5 minutes has passed, so tokens signed just before a rotation keep working. A gateway that fetched the keys within the last 3 seconds refuses the new `kid` until that interval is over. Rotation is not revocation: a leaked key stays trusted for those 20 minutes.
+A retired key stays published until the access token lifetime plus 5 minutes has passed, so tokens signed just before a rotation keep working. A gateway that fetched the keys within the last 3 seconds refuses the new `kid` until that interval is over. Rotation is not revocation: after it a leaked key stays trusted for those 20 minutes.
+
+**Revoking a leaked key** deletes it and, when it was the signing one, makes a new one at once:
+
+```sh
+docker compose exec identity-service curl -s -X DELETE localhost:9086/actuator/signingkeys/<kid>
+docker compose exec gateway curl -s -X POST localhost:9081/actuator/issuerkeys   # each gateway instance
+```
+
+Identity stops publishing and accepting the key with the first command. The gateway still has it cached: the second command drops it immediately. Without it, the gateway drops it when it first meets a token signed with the new key, and in any case on the first request after its cached keys are 5 minutes old (`gateway.auth.jwks-max-age`). While identity cannot be reached the gateway keeps what it has, the revoked key included. Every access token signed with that key is refused, the honest ones too. Refresh tokens still work, so an API client refreshes and goes on; in the demo a logged-in visitor is logged out at the next page load and logs in again, and simulated buyers of a running rush are refused for up to 5 minutes, until the demo asks for new tokens.
 
 **The private keys are encrypted in the database** (envelope encryption). In plain words: each private key is locked in its own box with a key made only for it (the data key, AES-GCM), and that small data key is then locked with one master key, `IDENTITY_KEY_ENCRYPTION_KEY`, which is not in the database. The table holds only the two locked things, so a stolen database or backup cannot sign tokens by itself. `docker-compose.yml` sets a public local default, `docker-compose.public.yml` refuses to start without your own value (`openssl rand -base64 32`), and `deploy/gcp` generates one on the VM. A service run from the IDE needs the variable set too. With another master key than the one the rows were written under, identity does not start and says so; restore the old value, or delete the rows of `signing_key` and restart, which makes a new key. Changing the master key on purpose is that same procedure: there is no re-wrapping step.
 
@@ -663,7 +672,7 @@ The `e2e-tests` module also holds API tests written with REST Assured and JUnit 
 | --- | --- |
 | `SmokeHealthTest` (smoke) | Actuator health of the gateway and identity (management ports), Inventory, Order, Payment, Notification and the fake bank. |
 | `SmokeIdentityFlowTest` (smoke) | Log in through the gateway and place an order with the token. |
-| `IdentityApiTest` | Sign up, wrong password, refresh rotation and reuse, log out, expired and forged tokens, a client's `X-Buyer-Id` being ignored, internal paths being unrouted, key rotation. |
+| `IdentityApiTest` | Sign up, wrong password, refresh rotation and reuse, log out, expired and forged tokens, a client's `X-Buyer-Id` being ignored, internal paths being unrouted, key rotation and revocation. |
 | `SmokeCriticalFlowTest` (smoke) | Create an event and a category, place an order through the gateway, wait for `HELD`, pay with `tok_ok`, wait for `CONFIRMED`. |
 | `OrderFlowTest` | Place, read, list, pay, cancel, pay by payment code, event and category reads. |
 | `OrderValidationTest` | Quantity 0, negative, the maximum (read from `order.max-tickets-per-order`) and one above it, missing or malformed fields, unknown category, missing key, wrong content type. |

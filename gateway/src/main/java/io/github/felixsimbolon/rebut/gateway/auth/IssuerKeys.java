@@ -21,6 +21,7 @@ import java.text.ParseException;
 import java.util.Base64;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -92,6 +93,23 @@ class IssuerKeys {
                 throw new Unavailable();
             }
             return key;
+        } finally {
+            refreshing.unlock();
+        }
+    }
+
+    /**
+     * Fetches now, whatever the interval says: for the moment after a key was revoked at identity, while the cache
+     * still trusts it. If identity cannot be asked the keys held stay, a revoked one included.
+     */
+    Set<String> reload() throws Unavailable {
+        refreshing.lock();
+        try {
+            fetch();
+            if (failed) {
+                throw new Unavailable();
+            }
+            return fetched.keySet();
         } finally {
             refreshing.unlock();
         }

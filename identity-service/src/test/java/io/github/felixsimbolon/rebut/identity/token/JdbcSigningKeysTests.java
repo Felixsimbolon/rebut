@@ -80,5 +80,8 @@ class JdbcSigningKeysTests {
         assertThat(store.published(Instant.now().minusSeconds(60))).extracting(StoredKey::kid).containsExactlyInAnyOrder("a", "b");
         assertThat(store.published(Instant.now().plusSeconds(60))).extracting(StoredKey::kid).containsExactly("b");
         assertThat(store.deleteRetiredBefore(Instant.now().plusSeconds(60))).isEqualTo(1);
+        assertThat(store.delete("b")).isTrue();
+        assertThat(store.delete("b")).isFalse();
+        assertThat(store.active()).isEmpty();
     }
 }

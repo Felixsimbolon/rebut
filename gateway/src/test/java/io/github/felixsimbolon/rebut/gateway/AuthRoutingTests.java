@@ -67,6 +67,9 @@ class AuthRoutingTests {
     @Value("${local.server.port}")
     int port;
 
+    @Value("${local.management.port}")
+    int managementPort;
+
     Http http;
 
     @BeforeEach
@@ -166,6 +169,22 @@ class AuthRoutingTests {
         // Keys already known keep working.
         assertThat(http.get("/orders", "Authorization", "Bearer " + TestTokens.forBuyer("user-1")).statusCode())
                 .isEqualTo(200);
+    }
+
+    @Test
+    void theManagementPortCanDropARevokedKeyAtOnceAndThePublicPortCannot() throws JOSEException {
+        RSAKey leaked = identityKey("leaked");
+        serve(leaked);
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(ordersAs(leaked)).isEqualTo(200));
+        serve(identityKey("replacement"));
+        assertThat(ordersAs(leaked)).isEqualTo(200);
+
+        assertThat(http.post("/actuator/issuerkeys", "").statusCode()).isEqualTo(404);
+        HttpResponse<String> reloaded = Http.verbatim(managementPort).post("/actuator/issuerkeys", "");
+
+        assertThat(reloaded.statusCode()).as(reloaded.body()).isEqualTo(200);
+        assertThat(reloaded.body()).contains("replacement").doesNotContain("leaked");
+        assertThat(ordersAs(leaked)).isEqualTo(401);
     }
 
     @Test

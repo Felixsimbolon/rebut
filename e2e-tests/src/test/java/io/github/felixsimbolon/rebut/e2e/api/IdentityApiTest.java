@@ -11,6 +11,7 @@ import static org.hamcrest.Matchers.startsWith;
 
 import io.github.felixsimbolon.rebut.e2e.Stack;
 import io.github.felixsimbolon.rebut.e2e.TestTokens;
+import io.restassured.path.json.JsonPath;
 import io.restassured.response.Response;
 import java.security.KeyPairGenerator;
 import java.security.NoSuchAlgorithmException;
@@ -129,6 +130,22 @@ class IdentityApiTest {
         await().atMost(Duration.ofSeconds(15)).pollInterval(Duration.ofSeconds(1)).untilAsserted(
                 () -> Identity.bearer(after).get("/orders").then().statusCode(200));
         Identity.bearer(before).get("/orders").then().statusCode(200);
+    }
+
+    @Test
+    void aRevokedSigningKeyIsRefusedAtOnceAndANewLoginWorks() {
+        Identity person = new Identity();
+        String before = person.signUp().then().statusCode(201).extract().path("accessToken");
+        Identity.bearer(before).get("/orders").then().statusCode(200);
+        String kid = JsonPath.from(header(before)).getString("kid");
+
+        given().baseUri(Stack.IDENTITY_MANAGEMENT).delete("/actuator/signingkeys/{kid}", kid).then().statusCode(200);
+        given().baseUri(Stack.GATEWAY_MANAGEMENT).contentType("application/json").post("/actuator/issuerkeys")
+                .then().statusCode(200);
+
+        Identity.bearer(before).get("/orders").then().statusCode(401);
+        String after = person.logIn(Identity.PASSWORD).then().statusCode(200).extract().path("accessToken");
+        Identity.bearer(after).get("/orders").then().statusCode(200);
     }
 
     private static String header(String token) {

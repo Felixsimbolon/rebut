@@ -76,6 +76,43 @@ class IssuerKeysTests {
     }
 
     @Test
+    void theFirstTokenOfAReplacementKeyDropsTheRevokedOne() throws Exception {
+        serve(key("leaked"));
+        IssuerKeys keys = keys(Duration.ZERO, NEVER);
+        assertThat(keys.find("leaked")).isNotNull();
+
+        serve(key("replacement"));
+
+        assertThat(keys.find("replacement")).isNotNull();
+        assertThat(keys.find("leaked")).isNull();
+    }
+
+    @Test
+    void aReloadDropsARevokedKeyWithoutWaitingForTheIntervalOrTheAge() throws Exception {
+        serve(key("leaked"));
+        IssuerKeys keys = keys(NEVER, NEVER);
+        assertThat(keys.find("leaked")).isNotNull();
+        serve(key("replacement"));
+        assertThat(keys.find("leaked")).isNotNull();
+
+        assertThat(keys.reload()).containsExactly("replacement");
+
+        assertThat(keys.find("leaked")).isNull();
+    }
+
+    @Test
+    void aReloadWhileIdentityCannotBeAskedFailsAndKeepsTheKeys() throws Exception {
+        serve(key("known"));
+        IssuerKeys keys = keys(NEVER, NEVER);
+        assertThat(keys.find("known")).isNotNull();
+
+        served = null;
+
+        assertThatThrownBy(keys::reload).isInstanceOf(IssuerKeys.Unavailable.class);
+        assertThat(keys.find("known")).isNotNull();
+    }
+
+    @Test
     void cachedKeysSurviveAnIdentityOutage() throws Exception {
         serve(key("known"));
         IssuerKeys keys = keys(Duration.ZERO, Duration.ZERO);

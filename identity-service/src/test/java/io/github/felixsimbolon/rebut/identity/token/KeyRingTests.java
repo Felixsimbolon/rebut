@@ -76,6 +76,30 @@ class KeyRingTests {
     }
 
     @Test
+    void aRevokedKeyIsGoneAtOnceAndAnotherOneSignsIfItWasTheActiveOne() {
+        String leaked = keys.active().getKeyID();
+
+        assertThat(keys.revoke(leaked)).isTrue();
+
+        String fresh = keys.active().getKeyID();
+        assertThat(fresh).isNotEqualTo(leaked);
+        assertThat(keys.published()).extracting(RSAKey::getKeyID).containsExactly(fresh);
+        assertThat(keys.revoke(leaked)).isFalse();
+    }
+
+    @Test
+    void revokingARetiredKeyLeavesTheActiveOneAlone() {
+        String old = keys.active().getKeyID();
+        String current = keys.rotate();
+
+        assertThat(keys.revoke(old)).isTrue();
+
+        assertThat(keys.active().getKeyID()).isEqualTo(current);
+        assertThat(keys.published()).extracting(RSAKey::getKeyID).containsExactly(current);
+        assertThat(store.size()).isEqualTo(1);
+    }
+
+    @Test
     void theScheduledCheckRotatesOnlyAKeyOlderThanTheInterval() {
         String first = keys.active().getKeyID();
         clock.advance(Duration.ofDays(29));

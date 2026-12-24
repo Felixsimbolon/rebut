@@ -68,6 +68,19 @@ class SigningKeyEndpointTests {
     }
 
     @Test
+    void aDeleteRevokesThatKeyAndAnUnknownIdIsNotFound() throws Exception {
+        String leaked = active();
+
+        HttpResponse<String> revoked = send("DELETE", "/" + leaked);
+
+        assertThat(revoked.statusCode()).as(revoked.body()).isEqualTo(200);
+        assertThat(json.readTree(revoked.body()).path("active").asString()).isNotEqualTo(leaked);
+        assertThat(json.readTree(revoked.body()).path("published")).extracting(kid -> kid.asString())
+                .doesNotContain(leaked);
+        assertThat(send("DELETE", "/" + leaked).statusCode()).isEqualTo(404);
+    }
+
+    @Test
     void aPlainPostAndAJsonPostWithoutABodyBothRotate() throws Exception {
         String first = active();
 

@@ -47,7 +47,7 @@ management:
   endpoints:
     web:
       exposure:
-        include: health,prometheus,waitingroom
+        include: health,prometheus,waitingroom,issuerkeys
   metrics:
     tags:
       # Tells the services apart in Prometheus.

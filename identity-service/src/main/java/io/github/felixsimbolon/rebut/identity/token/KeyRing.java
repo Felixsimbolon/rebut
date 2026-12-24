@@ -88,6 +88,24 @@ public class KeyRing {
         return true;
     }
 
+    /**
+     * For a key that has leaked. The row is deleted, so the key is no longer published and its private half is gone,
+     * and if it was the signing one another takes over in the same transaction. False when there is no such key.
+     */
+    @Transactional
+    public boolean revoke(String kid) {
+        if (!store.delete(kid)) {
+            return false;
+        }
+        signing.remove(kid);
+        verifying.remove(kid);
+        if (store.active().isEmpty()) {
+            store.insertActive(generate());
+        }
+        log.warn("Revoked the signing key {}. Tokens signed with it are no longer accepted here.", kid);
+        return true;
+    }
+
     public int deleteExpired() {
         return store.deleteRetiredBefore(Instant.now(clock).minus(properties.keyRetention()));
     }

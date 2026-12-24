@@ -65,6 +65,15 @@ class TokenTests {
     }
 
     @Test
+    void theReaderRefusesATokenOfARevokedKey() {
+        String token = issuer.access("user-1", "USER").token();
+
+        keys.revoke(keys.active().getKeyID());
+
+        assertThat(reader.subject(token)).isEmpty();
+    }
+
+    @Test
     void theReaderRefusesATokenOfAKeyItNeverHad() {
         KeyRing other = keyRing();
         String foreign = new TokenIssuer(other, TestSettings.defaults(), clock).access("user-1", "USER").token();

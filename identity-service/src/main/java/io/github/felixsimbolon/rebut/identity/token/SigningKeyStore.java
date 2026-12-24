@@ -17,5 +17,8 @@ public interface SigningKeyStore {
     /** False when that key is not the active one (any more). */
     boolean retire(String kid, Instant at);
 
+    /** False when there is no key of that id. */
+    boolean delete(String kid);
+
     int deleteRetiredBefore(Instant cutoff);
 }

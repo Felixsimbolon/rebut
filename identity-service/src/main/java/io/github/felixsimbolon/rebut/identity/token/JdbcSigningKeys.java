@@ -59,6 +59,11 @@ class JdbcSigningKeys implements SigningKeyStore {
     }
 
     @Override
+    public boolean delete(String kid) {
+        return jdbc.sql("DELETE FROM signing_key WHERE kid = :kid").param("kid", kid).update() == 1;
+    }
+
+    @Override
     public int deleteRetiredBefore(Instant cutoff) {
         return jdbc.sql("DELETE FROM signing_key WHERE retired_at < :cutoff").param("cutoff", utc(cutoff)).update();
     }
