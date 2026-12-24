@@ -18,16 +18,14 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * Rebut Pay, the simulated bank page: looks a payment code up and pays it, with no account. The gateway wants a
- * buyer id to count requests against, so the payer is named by the page's visitor id or its address.
+ * Rebut Pay, the simulated bank page: looks a payment code up and pays it, with no account. The gateway counts these
+ * against the client's address, so the payer's goes along.
  */
 @Component
 public class PaymentProxy {
 
     static final Pattern CODE = Pattern.compile("\\d{16}");
     private static final Pattern KEY = Pattern.compile("[A-Za-z0-9._:-]{1,128}");
-    /** The gateway counts the directory lookups against this id, apart from every visitor and account. */
-    private static final String DIRECTORY_BUYER = "demo-directory";
     private static final int DIRECTORY_EVENTS = 50;
     private static final Duration LABEL_TTL = Duration.ofMinutes(2);
     private static final Duration LOOKUP_GAP = Duration.ofSeconds(5);
@@ -56,12 +54,12 @@ public class PaymentProxy {
     }
 
     /** The payment as Order shows it, plus the event and category names and this service's clock for the countdown. */
-    public Proxied payment(String payerId, String rawCode) throws IOException, InterruptedException {
+    public Proxied payment(String address, String rawCode) throws IOException, InterruptedException {
         String code = clean(rawCode);
         if (!CODE.matcher(code).matches()) {
             return new Proxied(404, NOT_FOUND, null);
         }
-        Reply reply = http.get(props.gatewayUrl() + "/payments/" + code, Map.of("X-Buyer-Id", payerId));
+        Reply reply = http.get(props.gatewayUrl() + "/payments/" + code, Map.of("X-Forwarded-For", address));
         if (reply.status() != 200) {
             return forward(reply);
         }
@@ -87,7 +85,7 @@ public class PaymentProxy {
      * Pays the code with a test card. The same key on a retry of one click makes Order answer the same, so the page
      * keeps its key until the click is settled. A missing key is made here, one per call.
      */
-    public Proxied pay(String payerId, String rawCode, String card, String key) throws IOException, InterruptedException {
+    public Proxied pay(String address, String rawCode, String card, String key) throws IOException, InterruptedException {
         String code = clean(rawCode);
         String token = card == null ? null : BuyerProxy.CARDS.get(card);
         if (token == null) {
@@ -100,7 +98,7 @@ public class PaymentProxy {
             return new Proxied(404, NOT_FOUND, null);
         }
         Map<String, String> headers = new HashMap<>();
-        headers.put("X-Buyer-Id", payerId);
+        headers.put("X-Forwarded-For", address);
         headers.put("Idempotency-Key", key == null || key.isBlank() ? UUID.randomUUID().toString() : key);
         return forward(http.post(props.gatewayUrl() + "/payments/" + code + "/pay",
                 json.writeValueAsString(Map.of("card", token)), headers));
@@ -124,8 +122,8 @@ public class PaymentProxy {
     }
 
     private void fill(UUID wanted) throws IOException, InterruptedException {
-        Map<String, String> as = Map.of("X-Buyer-Id", DIRECTORY_BUYER);
-        Reply list = http.get(props.gatewayUrl() + "/events", as);
+        // Sent with no address of a person, so the lookups are counted as the demo's own.
+        Reply list = http.get(props.gatewayUrl() + "/events", Map.of());
         if (list.status() != 200) {
             return;
         }
@@ -138,7 +136,7 @@ public class PaymentProxy {
             if (eventId == null) {
                 continue;
             }
-            Reply categories = http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", as);
+            Reply categories = http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", Map.of());
             if (categories.status() != 200) {
                 return;
             }

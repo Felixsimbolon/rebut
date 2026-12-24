@@ -1,21 +1,20 @@
 package io.github.felixsimbolon.rebut.demo.account;
 
+import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
 import jakarta.servlet.http.HttpServletResponse;
 import java.io.IOException;
 import java.time.Clock;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.security.authentication.AuthenticationManager;
-import org.springframework.security.authentication.ProviderManager;
-import org.springframework.security.authentication.dao.DaoAuthenticationProvider;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
-import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.security.web.SecurityFilterChain;
+import org.springframework.security.web.authentication.logout.LogoutHandler;
 import org.springframework.security.web.authentication.logout.HttpStatusReturningLogoutSuccessHandler;
 import org.springframework.security.web.authentication.www.BasicAuthenticationFilter;
 import org.springframework.security.web.context.HttpSessionSecurityContextRepository;
@@ -25,25 +24,17 @@ import org.springframework.security.web.csrf.CsrfException;
 import org.springframework.security.web.csrf.CsrfTokenRequestAttributeHandler;
 
 /**
- * Who may call what. The demo is the backend of its own pages, so it holds the login. The gateway behind it is not
- * changed: it still trusts the X-Buyer-Id header it is sent, which the demo now sets from the account.
+ * Who may call what. The demo is the backend of its own pages: it holds the browser's session, and behind it each
+ * call to the gateway carries the token identity gave that login.
  */
 @Configuration
 class SecurityConfig {
 
-    @Bean
-    PasswordEncoder passwordEncoder() {
-        return new BCryptPasswordEncoder();
-    }
+    private static final Logger log = LoggerFactory.getLogger(SecurityConfig.class);
 
     @Bean
     Clock clock() {
         return Clock.systemUTC();
-    }
-
-    @Bean
-    LoginLimiter loginLimiter(Clock clock) {
-        return new LoginLimiter(clock);
     }
 
     @Bean
@@ -52,14 +43,7 @@ class SecurityConfig {
     }
 
     @Bean
-    AuthenticationManager authenticationManager(AccountService users, PasswordEncoder encoder) {
-        DaoAuthenticationProvider provider = new DaoAuthenticationProvider(users);
-        provider.setPasswordEncoder(encoder);
-        return new ProviderManager(provider);
-    }
-
-    @Bean
-    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contexts,
+    SecurityFilterChain filterChain(HttpSecurity http, SecurityContextRepository contexts, IdentityClient identity,
             @Value("${rebut.demo.lock-controls:false}") boolean lockControls) throws Exception {
         // The cookie is readable by the page's script on purpose: the script copies it into a header, which a page on
         // another site cannot do. The session cookie next to it is HttpOnly.
@@ -92,8 +76,25 @@ class SecurityConfig {
                                         ? "The page's security token is missing or out of date. Reload the page and try again."
                                         : "This needs an admin account.")))
                 .logout(l -> l.logoutUrl("/api/logout")
+                        .addLogoutHandler(revokeTokens(identity))
                         .logoutSuccessHandler(new HttpStatusReturningLogoutSuccessHandler(HttpStatus.NO_CONTENT)));
         return http.build();
+    }
+
+    /** Logging out ends the login at identity too, so its refresh token is worthless from here on. */
+    private static LogoutHandler revokeTokens(IdentityClient identity) {
+        return (request, response, authentication) -> {
+            if (authentication != null && authentication.getPrincipal() instanceof AccountPrincipal who
+                    && who.tokens() != null) {
+                try {
+                    identity.logOut(who.tokens().close());
+                } catch (IOException e) {
+                    log.warn("Identity could not be told about a log out; the refresh token runs out on its own", e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
     }
 
     private static void json(HttpServletResponse response, HttpStatus status, String message) throws IOException {

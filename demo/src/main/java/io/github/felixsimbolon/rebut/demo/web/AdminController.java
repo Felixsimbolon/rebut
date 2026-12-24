@@ -1,6 +1,7 @@
 package io.github.felixsimbolon.rebut.demo.web;
 
 import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -11,7 +12,6 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
-import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -31,8 +31,6 @@ class AdminController {
     record Room(Boolean open, Integer rate) {
     }
 
-    private static final String VISITOR = "X-Visitor-Id";
-
     private final AdminProxy proxy;
 
     AdminController(AdminProxy proxy) {
@@ -40,8 +38,8 @@ class AdminController {
     }
 
     @GetMapping("/events")
-    ResponseEntity<String> events(@RequestHeader(value = VISITOR, required = false) String visitor) {
-        return Forwarded.call(() -> proxy.events(visitor));
+    ResponseEntity<String> events(HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.events(request.getRemoteAddr()));
     }
 
     @PostMapping("/events")
@@ -62,9 +60,8 @@ class AdminController {
     }
 
     @GetMapping("/events/{eventId}/categories")
-    ResponseEntity<String> categories(@RequestHeader(value = VISITOR, required = false) String visitor,
-            @PathVariable UUID eventId) {
-        return Forwarded.call(() -> proxy.categories(visitor, eventId));
+    ResponseEntity<String> categories(@PathVariable UUID eventId, HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.categories(request.getRemoteAddr(), eventId));
     }
 
     @GetMapping("/events/{eventId}/summary")

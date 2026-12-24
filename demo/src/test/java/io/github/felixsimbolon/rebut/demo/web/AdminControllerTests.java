@@ -106,12 +106,12 @@ class AdminControllerTests {
     }
 
     @Test
-    void theVisitorHeaderIsOptionalForTheListsAndPassedWhenSent() throws Exception {
-        when(proxy.events("abcd1234efgh")).thenReturn(new Proxied(200, "[]", null));
-        when(proxy.events(null)).thenReturn(new Proxied(200, "[]", null));
+    void theListsAreReadWithTheAdminsAddress() throws Exception {
+        when(proxy.events("127.0.0.1")).thenReturn(new Proxied(200, "[]", null));
+        when(proxy.categories("127.0.0.1", EVENT)).thenReturn(new Proxied(200, "[]", null));
 
-        mvc.perform(get("/api/admin/events").header("X-Visitor-Id", "abcd1234efgh")).andExpect(status().isOk());
         mvc.perform(get("/api/admin/events")).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/events/" + EVENT + "/categories")).andExpect(status().isOk());
     }
 
     @Test

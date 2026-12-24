@@ -1,5 +1,8 @@
 package io.github.felixsimbolon.rebut.demo.account;
 
+import static io.github.felixsimbolon.rebut.demo.account.TestGrants.accepted;
+import static io.github.felixsimbolon.rebut.demo.account.TestGrants.account;
+import static io.github.felixsimbolon.rebut.demo.account.TestGrants.refused;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -18,21 +21,27 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
+import io.github.felixsimbolon.rebut.demo.buy.Buyer;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
+import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
+import io.github.felixsimbolon.rebut.demo.identity.SessionExpired;
+import io.github.felixsimbolon.rebut.demo.identity.SessionTokens;
+import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
 import io.github.felixsimbolon.rebut.demo.rush.EventLog;
 import io.github.felixsimbolon.rebut.demo.rush.RushDriver;
 import io.github.felixsimbolon.rebut.demo.stream.SnapshotHub;
+import java.io.IOException;
+import java.time.Clock;
+import java.time.Duration;
+import java.util.Optional;
 import java.util.UUID;
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.mock.web.MockHttpSession;
@@ -44,31 +53,26 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 
 /**
- * The real security chain and controllers with the other services mocked: who may call what, and what the gateway is told.
- * The csrf() helper changes the shared filter chain for good, so the context is dropped after this class and the real
- * cookie flow is tested in CsrfCookieTests.
+ * The real security chain and controllers with the other services mocked: who may call what, and what is done with
+ * identity's tokens. The csrf() helper changes the shared filter chain for good, so the context is dropped after this
+ * class and the real cookie flow is tested in CsrfCookieTests.
  */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @WebMvcTest
-@Import({SecurityConfig.class, AccountService.class, AuthSecurityTests.Beans.class})
+@Import(SecurityConfig.class)
 class AuthSecurityTests {
-
-    @TestConfiguration
-    static class Beans {
-
-        @Bean
-        TestAccounts accounts() {
-            return new TestAccounts();
-        }
-    }
 
     private static final String VISITOR = "abcd1234efgh5678";
     private static final String CODE = "1234567890123456";
+    /** MockMvc's remote address. */
+    private static final String ADDRESS = "127.0.0.1";
 
     @Autowired
     MockMvc mvc;
-    @Autowired
-    TestAccounts accounts;
+    @MockitoBean
+    IdentityClient identity;
+    @MockitoBean
+    SimTokens simTokens;
     @MockitoBean
     BuyerProxy buyer;
     @MockitoBean
@@ -84,103 +88,121 @@ class AuthSecurityTests {
     @MockitoBean
     EventLog log;
 
-    @BeforeEach
-    void emptyAccounts() {
-        accounts.byName.clear();
-    }
-
     private static String json(String username, String password) {
         return "{\"username\":\"" + username + "\",\"password\":\"" + password + "\"}";
     }
 
-    private MockHttpSession signUp(String username) throws Exception {
-        MvcResult result = mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"username\":\"" + username + "\",\"password\":\"long enough\",\"email\":\"" + username + "@example.com\"}"))
-                .andExpect(status().isCreated()).andReturn();
+    private MockHttpSession logIn(String username) throws Exception {
+        when(identity.logIn(username, "long enough", ADDRESS)).thenReturn(accepted(200, username, "USER"));
+        MvcResult result = mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content(json(username, "long enough")))
+                .andExpect(status().isOk()).andReturn();
         return (MockHttpSession) result.getRequest().getSession(false);
     }
 
-    private static RequestPostProcessor loggedIn(UUID id, String role) {
-        AccountPrincipal who = new AccountPrincipal(id, "someone", null, role, null);
+    private SessionTokens tokens() {
+        return new SessionTokens(identity, Clock.systemUTC(), Duration.ofMinutes(1),
+                TestGrants.grant(account("someone", "USER")));
+    }
+
+    private static RequestPostProcessor loggedIn(UUID id, String role, SessionTokens tokens) {
+        AccountPrincipal who = new AccountPrincipal(id, "someone", null, role, tokens);
         return authentication(UsernamePasswordAuthenticationToken.authenticated(who, null, who.getAuthorities()));
     }
 
     @Test
-    void aSignUpLogsTheNewAccountIn() throws Exception {
-        MockHttpSession session = signUp("alice");
+    void aSignUpLogsTheNewAccountInAndTheTokensNeverReachThePage() throws Exception {
+        when(identity.signUp("alice", "long enough", "alice@example.com", ADDRESS))
+                .thenReturn(accepted(201, "alice", "USER"));
+        when(identity.me(TestGrants.ACCESS)).thenReturn(Optional.of(account("alice", "USER")));
 
-        mvc.perform(get("/api/me").session(session))
+        MvcResult signedUp = mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"alice\",\"password\":\"long enough\",\"email\":\"alice@example.com\"}"))
+                .andExpect(status().isCreated()).andReturn();
+        MvcResult me = mvc.perform(get("/api/me").session((MockHttpSession) signedUp.getRequest().getSession(false)))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.authenticated").value(true))
                 .andExpect(jsonPath("$.username").value("alice"))
                 .andExpect(jsonPath("$.email").value("alice@example.com"))
-                .andExpect(jsonPath("$.role").value("USER"));
-        assertThat(accounts.byName.get("alice").passwordHash()).startsWith("$2");
+                .andExpect(jsonPath("$.role").value("USER"))
+                .andReturn();
+
+        for (MvcResult result : new MvcResult[] {signedUp, me}) {
+            assertThat(result.getResponse().getContentAsString())
+                    .doesNotContain(TestGrants.ACCESS, TestGrants.REFRESH);
+        }
+        assertThat(String.valueOf(signedUp.getRequest().getSession(false).getAttribute("SPRING_SECURITY_CONTEXT")))
+                .doesNotContain(TestGrants.ACCESS, TestGrants.REFRESH);
     }
 
     @Test
-    void theSessionHoldsNoPasswordHash() throws Exception {
-        MockHttpSession session = signUp("amy");
+    void identitysRefusalsReachThePageWithItsMessageAndRetryAfter() throws Exception {
+        when(identity.signUp(eq("al"), anyString(), isNull(), anyString()))
+                .thenReturn(refused(400, "The username needs 3 to 32 characters.", null));
+        when(identity.signUp(eq("taken"), anyString(), isNull(), anyString()))
+                .thenReturn(refused(409, "That username is taken. Pick another.", null));
+        when(identity.logIn(eq("carol"), anyString(), anyString()))
+                .thenReturn(refused(401, "Wrong username or password.", null));
+        when(identity.logIn(eq("dan"), anyString(), anyString()))
+                .thenReturn(refused(429, "Too many wrong tries. Wait 60 seconds and try again.", 60L));
 
-        Object context = session.getAttribute("SPRING_SECURITY_CONTEXT");
-        assertThat(String.valueOf(context)).doesNotContain("$2");
-    }
-
-    @Test
-    void aBadSignUpIs400WithTheRuleAndATakenNameIs409() throws Exception {
         mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("al", "long enough")))
                 .andExpect(status().isBadRequest())
-                .andExpect(jsonPath("$.message").value(org.hamcrest.Matchers.containsString("3 to 32")));
-        mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("alice", "short")))
-                .andExpect(status().isBadRequest());
-        signUp("alice");
-        mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("Alice", "long enough")))
+                .andExpect(jsonPath("$.message").value("The username needs 3 to 32 characters."));
+        mvc.perform(post("/api/signup").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("taken", "long enough")))
                 .andExpect(status().isConflict());
-    }
-
-    @Test
-    void loggingInWithTheRightPasswordStartsASession() throws Exception {
-        signUp("bob");
-
-        MvcResult result = mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON)
-                        .content(json("Bob", "long enough")))
-                .andExpect(status().isOk()).andExpect(jsonPath("$.username").value("bob")).andReturn();
-
-        mvc.perform(get("/api/me").session((MockHttpSession) result.getRequest().getSession(false)))
-                .andExpect(jsonPath("$.authenticated").value(true));
-    }
-
-    @Test
-    void aWrongPasswordAndAnUnknownNameGetTheSameAnswer() throws Exception {
-        signUp("carol");
-
-        String wrong = mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("carol", "not the one")))
-                .andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
-        String unknown = mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("nobody", "not the one")))
-                .andExpect(status().isUnauthorized()).andReturn().getResponse().getContentAsString();
-
-        assertThat(wrong).isEqualTo(unknown).contains("Wrong username or password");
-    }
-
-    @Test
-    void afterFiveWrongTriesEvenTheRightPasswordWaits() throws Exception {
-        signUp("dan");
-        for (int i = 0; i < LoginLimiter.MAX_FAILS_PER_USERNAME; i++) {
-            mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("dan", "wrong one " + i)))
-                    .andExpect(status().isUnauthorized());
-        }
-
+        mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("carol", "not the one")))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Wrong username or password."));
         mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("dan", "long enough")))
                 .andExpect(status().isTooManyRequests())
-                .andExpect(header().exists("Retry-After"));
+                .andExpect(header().string("Retry-After", "60"));
     }
 
     @Test
-    void loggingOutEndsTheSession() throws Exception {
-        MockHttpSession session = signUp("erin");
+    void anUnreachableIdentityIs502OnLogInAndKeepsAnExistingLogin() throws Exception {
+        MockHttpSession session = logIn("erin");
+        when(identity.logIn(eq("frank"), anyString(), anyString())).thenThrow(new IOException("connection refused"));
+        when(identity.me(anyString())).thenThrow(new IOException("connection refused"));
+
+        mvc.perform(post("/api/login").with(csrf()).contentType(MediaType.APPLICATION_JSON).content(json("frank", "long enough")))
+                .andExpect(status().isBadGateway());
+        mvc.perform(get("/api/me").session(session))
+                .andExpect(jsonPath("$.authenticated").value(true))
+                .andExpect(jsonPath("$.username").value("erin"));
+    }
+
+    @Test
+    void aTokenIdentityNoLongerAcceptsEndsTheSession() throws Exception {
+        MockHttpSession session = logIn("gina");
+        when(identity.me(TestGrants.ACCESS)).thenReturn(Optional.empty());
+
+        mvc.perform(get("/api/me").session(session))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.authenticated").value(false));
+
+        assertThat(session.isInvalid()).isTrue();
+    }
+
+    @Test
+    void anExpiredLoginIsAnswered401AndEndsTheSession() throws Exception {
+        MockHttpSession session = logIn("hank");
+        when(buyer.orders(any())).thenThrow(new SessionExpired());
+
+        mvc.perform(get("/api/store/orders").session(session))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.message").value("Log in to do this."));
+
+        assertThat(session.isInvalid()).isTrue();
+    }
+
+    @Test
+    void loggingOutRevokesTheRefreshTokenAndEndsTheSession() throws Exception {
+        MockHttpSession session = logIn("ivy");
 
         mvc.perform(post("/api/logout").with(csrf()).session(session)).andExpect(status().isNoContent());
 
+        verify(identity).logOut(TestGrants.REFRESH);
         assertThat(session.isInvalid()).isTrue();
     }
 
@@ -196,8 +218,8 @@ class AuthSecurityTests {
     }
 
     @Test
-    void theLoadTestPagesBuyPanelStaysOpenAndKeepsTheTabsOwnBuyerId() throws Exception {
-        when(buyer.events("you-" + VISITOR)).thenReturn(new Proxied(200, "[]", null));
+    void theLoadTestPagesBuyPanelStaysOpen() throws Exception {
+        when(buyer.events(ADDRESS)).thenReturn(new Proxied(200, "[]", null));
 
         mvc.perform(get("/api/buy/events").header("X-Visitor-Id", VISITOR)).andExpect(status().isOk());
     }
@@ -207,20 +229,21 @@ class AuthSecurityTests {
         when(admin.events(any())).thenReturn(new Proxied(200, "[]", null));
 
         mvc.perform(get("/api/admin/events")).andExpect(status().isUnauthorized());
-        mvc.perform(get("/api/admin/events").with(loggedIn(UUID.randomUUID(), "USER")))
+        mvc.perform(get("/api/admin/events").with(loggedIn(UUID.randomUUID(), "USER", tokens())))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.message").value("This needs an admin account."));
-        mvc.perform(post("/api/admin/events").with(csrf()).with(loggedIn(UUID.randomUUID(), "USER"))
+        mvc.perform(post("/api/admin/events").with(csrf()).with(loggedIn(UUID.randomUUID(), "USER", tokens()))
                         .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"x\"}"))
                 .andExpect(status().isForbidden());
-        mvc.perform(get("/api/admin/events").with(loggedIn(UUID.randomUUID(), "ADMIN"))).andExpect(status().isOk());
+        mvc.perform(get("/api/admin/events").with(loggedIn(UUID.randomUUID(), "ADMIN", tokens()))).andExpect(status().isOk());
     }
 
     @Test
-    void readingEventsIsOpenAndUsesTheTabsVisitorId() throws Exception {
-        when(buyer.events("you-" + VISITOR)).thenReturn(new Proxied(200, "[]", null));
+    void readingEventsIsOpenButStillNamesTheTab() throws Exception {
+        when(buyer.events(ADDRESS)).thenReturn(new Proxied(200, "[]", null));
 
         mvc.perform(get("/api/store/events").header("X-Visitor-Id", VISITOR)).andExpect(status().isOk());
+        mvc.perform(get("/api/store/events")).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -232,28 +255,30 @@ class AuthSecurityTests {
                 .content("{}")).andExpect(status().isUnauthorized());
         mvc.perform(post("/api/store/orders/" + UUID.randomUUID() + "/pay").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"card\":\"ok\"}")).andExpect(status().isUnauthorized());
-        verify(buyer, never()).orders(anyString());
+        verify(buyer, never()).orders(any());
     }
 
     @Test
-    void aLoggedInPersonBuysAsUserDashTheirAccountId() throws Exception {
+    void aLoggedInPersonBuysWithTheirOwnTokens() throws Exception {
         UUID id = UUID.randomUUID();
         UUID event = UUID.randomUUID();
         UUID category = UUID.randomUUID();
         UUID order = UUID.randomUUID();
-        when(buyer.orders("user-" + id)).thenReturn(new Proxied(200, "[]", null));
-        when(buyer.place(eq("user-" + id), eq(event), any())).thenReturn(new Proxied(202, "{}", null));
-        when(buyer.pay("user-" + id, order, "ok")).thenReturn(new Proxied(202, "{}", null));
+        SessionTokens tokens = tokens();
+        Buyer them = new Buyer("user-" + id, tokens);
+        when(buyer.orders(them)).thenReturn(new Proxied(200, "[]", null));
+        when(buyer.place(eq(them), eq(event), any())).thenReturn(new Proxied(202, "{}", null));
+        when(buyer.pay(them, order, "ok")).thenReturn(new Proxied(202, "{}", null));
 
-        mvc.perform(get("/api/store/orders").with(loggedIn(id, "USER"))).andExpect(status().isOk());
-        mvc.perform(post("/api/store/events/" + event + "/orders").with(csrf()).with(loggedIn(id, "USER"))
+        mvc.perform(get("/api/store/orders").with(loggedIn(id, "USER", tokens))).andExpect(status().isOk());
+        mvc.perform(post("/api/store/events/" + event + "/orders").with(csrf()).with(loggedIn(id, "USER", tokens))
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"categoryId\":\"" + category + "\",\"quantity\":2,\"idempotencyKey\":\"k1\",\"email\":\"a@example.com\"}"))
                 .andExpect(status().isAccepted());
-        mvc.perform(post("/api/store/orders/" + order + "/pay").with(csrf()).with(loggedIn(id, "USER"))
+        mvc.perform(post("/api/store/orders/" + order + "/pay").with(csrf()).with(loggedIn(id, "USER", tokens))
                 .contentType(MediaType.APPLICATION_JSON).content("{\"card\":\"ok\"}")).andExpect(status().isAccepted());
 
-        verify(buyer).place("user-" + id, event, new Place(category, 2, null, "k1", "a@example.com"));
+        verify(buyer).place(them, event, new Place(category, 2, null, "k1", "a@example.com"));
     }
 
     @Test
@@ -264,9 +289,9 @@ class AuthSecurityTests {
     }
 
     @Test
-    void rebutPayNeedsNoLogin() throws Exception {
-        when(payments.payment(anyString(), eq(CODE))).thenReturn(new Proxied(200, "{\"amount\":150000}", null));
-        when(payments.pay(anyString(), eq(CODE), eq("ok"), eq("click-1"))).thenReturn(new Proxied(202, "{}", null));
+    void rebutPayNeedsNoLoginAndIsCountedByTheCallersAddress() throws Exception {
+        when(payments.payment(ADDRESS, CODE)).thenReturn(new Proxied(200, "{\"amount\":150000}", null));
+        when(payments.pay(ADDRESS, CODE, "ok", "click-1")).thenReturn(new Proxied(202, "{}", null));
         when(payments.pay(anyString(), eq("0000000000000000"), eq("ok"), isNull())).thenReturn(new Proxied(404, "{\"message\":\"No payment with this code\"}", null));
 
         mvc.perform(get("/api/pay/" + CODE).header("X-Visitor-Id", VISITOR))
@@ -275,7 +300,6 @@ class AuthSecurityTests {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"card\":\"ok\"}")).andExpect(status().isAccepted());
         mvc.perform(post("/api/pay/0000000000000000").with(csrf()).contentType(MediaType.APPLICATION_JSON).content("{\"card\":\"ok\"}"))
                 .andExpect(status().isNotFound());
-        verify(payments).payment("pay-" + VISITOR, CODE);
     }
 
     @Test

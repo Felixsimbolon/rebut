@@ -4,6 +4,7 @@ import io.github.felixsimbolon.rebut.demo.Backend;
 import io.github.felixsimbolon.rebut.demo.DemoProperties;
 import io.github.felixsimbolon.rebut.demo.Upstream;
 import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
+import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
 import io.github.felixsimbolon.rebut.demo.rush.RushRun.CategoryRef;
 import io.github.felixsimbolon.rebut.demo.rush.RushRun.State;
 import java.io.IOException;
@@ -32,16 +33,19 @@ public class RushDriver {
     private final JsonMapper json;
     private final EventLog log;
     private final Buyers buyers;
+    private final SimTokens tokens;
 
     private volatile RushRun current;
 
-    public RushDriver(DemoProperties props, Backend backend, Upstream http, JsonMapper json, EventLog log) {
+    public RushDriver(DemoProperties props, Backend backend, Upstream http, JsonMapper json, EventLog log,
+            SimTokens tokens) {
         this.props = props;
         this.backend = backend;
         this.http = http;
         this.json = json;
         this.log = log;
-        this.buyers = new Buyers(props, http, json, log);
+        this.buyers = new Buyers(props, http, json, log, tokens);
+        this.tokens = tokens;
     }
 
     /** The latest rush, running or over; null before the first. */
@@ -96,6 +100,7 @@ public class RushDriver {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
             run.workers(pool);
             RushRequest request = run.request;
+            prefetchTokens(run);
             for (int i = 0; i < request.buyers(); i++) {
                 int index = i;
                 pool.submit(() -> buyers.buyer(run, index, arrivalMillis(index, request)));
@@ -118,6 +123,22 @@ public class RushDriver {
                 log.add("rush", "Rush finished: every buyer is done or gave up.");
             }
             closeRoom(run);
+        }
+    }
+
+    /** Minted in batches before the first arrival, so the rush does not start with one call to identity per buyer. */
+    private void prefetchTokens(RushRun run) throws InterruptedException {
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < run.request.buyers(); i++) {
+            ids.add(Buyers.buyerId(run, i));
+        }
+        for (int i = 0; i < run.request.bots(); i++) {
+            ids.add(Buyers.botId(run, i));
+        }
+        try {
+            tokens.prefetch(ids);
+        } catch (IOException e) {
+            log.add("error", "Tokens for the simulated buyers could not be fetched ahead: " + e.getMessage());
         }
     }
 
@@ -157,7 +178,8 @@ public class RushDriver {
                     return;
                 }
                 for (OrderRecord order : unsettled) {
-                    Reply reply = http.get(props.gatewayUrl() + "/orders/" + order.id, Map.of("X-Buyer-Id", order.buyerId));
+                    Reply reply = http.get(props.gatewayUrl() + "/orders/" + order.id,
+                            Map.of("Authorization", "Bearer " + tokens.token(order.buyerId)));
                     if (reply.status() == 200) {
                         order.update(json.readTree(reply.body()).path("status").asString());
                     }
