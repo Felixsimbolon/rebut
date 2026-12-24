@@ -396,7 +396,13 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
           finish(f, "SOLD_OUT");
           return false;
         }
-        if (view.status === "WAITING") {
+        if (view.status === "LOBBY") {
+          const opens = new Date(view.opensAt).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" });
+          $("q-place").textContent = "In the lobby until the sale opens at " + opens;
+          $("q-wait").textContent = "the places are drawn at random then";
+          joining = false;
+          await pause(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
+        } else if (view.status === "WAITING") {
           $("q-place").textContent = view.position === 1 ? "Next to be let in" : "Number " + view.position + " in line";
           $("q-wait").textContent = "about " + plural(view.estimatedWaitSeconds, "second") + " (a guess)";
           joining = false;

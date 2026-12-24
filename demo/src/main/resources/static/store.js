@@ -2,7 +2,7 @@
 // It talks only to the demo service, or with ?fixture to fixture-store.js. The checkout flow follows the Buy it yourself
 // panel in buy.js, which stays as it is for the load test page.
 import { onSession, refresh as recheckSession, session, withSearch } from "./account.js";
-import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
+import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, opening, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
 import { CARDS } from "./cards.js";
 import { demoBars, poster } from "./poster.js";
 
@@ -609,6 +609,7 @@ $("choose").addEventListener("submit", async (event) => {
     categoryName: category.name, quantity: count, token: "", email: email || null, paying: false,
     paid: false, status: null, skew: 0, placedAt: 0, stopped: false, amount: null, estimate: category.price * count,
     holdEnds: 0, orderId: null, room: null };
+  showLobby(null);
   $("q-place").textContent = "Joining the line";
   $("q-wait").textContent = "";
   say("Joining the waiting room.");
@@ -901,6 +902,19 @@ function clear() {
   if (current) refreshChoose();
 }
 
+// Before the sale opens there is no place to show, so the lobby's sentence stands in for the numbers.
+function showLobby(opensAt) {
+  const text = opensAt
+    ? "The sale opens at " + opening(opensAt) + "; everyone who joins before then gets a random place in line. Keep this page open, it asks again by itself."
+    : "";
+  const node = $("q-lobby");
+  // Setting the same words again would have a screen reader read them at every poll.
+  if (node.textContent !== text) node.textContent = text;
+  node.hidden = !text;
+  $("q-numbers").hidden = !!text;
+  $("q-guess").hidden = !!text;
+}
+
 // True once a token is in hand, or none is needed because the event has no room.
 async function queue(f) {
   let joining = true;
@@ -910,6 +924,7 @@ async function queue(f) {
     if (res.status === 200 && res.body) {
       const view = res.body;
       $("q-limit").textContent = "";
+      showLobby(view.status === "LOBBY" ? view.opensAt : null);
       if (view.status === "ADMITTED") {
         f.token = view.admissionToken;
         f.room = true;
@@ -924,7 +939,12 @@ async function queue(f) {
         finish(f, "SOLD_OUT");
         return false;
       }
-      if (view.status === "WAITING") {
+      if (view.status === "LOBBY") {
+        f.room = true;
+        renderFlow();
+        joining = false;
+        await pause(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
+      } else if (view.status === "WAITING") {
         f.room = true;
         renderFlow();
         $("q-place").textContent = view.position === 1 ? "Next to be let in" : "Number " + view.position + " in line";

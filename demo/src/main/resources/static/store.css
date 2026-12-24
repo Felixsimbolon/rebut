@@ -318,7 +318,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .card > h2, .card > h3 { margin-bottom: 12px; }
 .card > h3 { font-size: 1.0625rem; }
 .fields { display: grid; gap: 14px; grid-template-columns: 1fr; }
-@media (min-width: 560px) { .fields.two { grid-template-columns: 1fr 1fr; } .fields.three { grid-template-columns: 2fr 1fr 1fr; } }
+@media (min-width: 560px) { .fields.two { grid-template-columns: 1fr 1fr; } .fields.three { grid-template-columns: 2fr 1fr 1fr; } .fields.even { grid-template-columns: repeat(3, minmax(0, 1fr)); align-items: end; } }
 .fields .wide { grid-column: 1 / -1; }
 .fields label { margin-bottom: 6px; }
 .events-scroll { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; max-height: 420px; overflow-y: auto; }

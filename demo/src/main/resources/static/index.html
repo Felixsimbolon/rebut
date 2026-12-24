@@ -133,11 +133,12 @@
         <div class="checkout-main">
           <div id="step-queue" class="panel" hidden>
             <h2>In the waiting room</h2>
-            <dl class="numbers">
+            <p id="q-lobby" role="status" hidden></p>
+            <dl id="q-numbers" class="numbers">
               <dt>Your place</dt><dd id="q-place"></dd>
               <dt>Estimated wait</dt><dd id="q-wait"></dd>
             </dl>
-            <p class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
+            <p id="q-guess" class="muted">The wait is a guess from your place and the room's admit rate, not a promise. The page asks again when the room says to, and asking is what keeps your place.</p>
             <p id="q-limit" class="message error" role="status"></p>
             <button type="button" id="q-stop" class="btn quiet">Stop waiting</button>
           </div>

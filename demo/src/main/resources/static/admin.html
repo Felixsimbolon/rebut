@@ -105,14 +105,22 @@
           <p id="room-state" role="status"></p>
           <form id="room-form">
             <div class="fields two">
-              <div><label for="room-rate">Admit rate per second</label><input id="room-rate" type="number" min="1" inputmode="numeric" required></div>
+              <div><label id="room-rate-label" for="room-rate">Admit rate per second</label><input id="room-rate" type="number" min="1" inputmode="numeric" required></div>
+              <div><label for="room-opens">Sale opens at (optional)</label><input id="room-opens" type="datetime-local" aria-describedby="room-opens-hint"></div>
+            </div>
+            <p id="room-opens-hint" class="hint">Buyers who join before this time wait in a lobby and are put in line in random order when it comes. Leave it empty to keep what the room has. To remove a time, turn the room off and on.</p>
+            <label class="check"><input id="room-adaptive" type="checkbox" aria-controls="room-limits"> Adapt the rate to how Order answers</label>
+            <div id="room-limits" class="fields even" hidden>
+              <div><label for="room-min">Lowest per second</label><input id="room-min" type="number" min="1" value="1" inputmode="numeric" required disabled></div>
+              <div><label for="room-max">Highest per second</label><input id="room-max" type="number" min="1" inputmode="numeric" required disabled></div>
+              <div><label for="room-target">Target p95 (ms)</label><input id="room-target" type="number" min="1" value="1000" inputmode="numeric" required disabled></div>
             </div>
             <div class="row">
               <button type="submit" id="room-on" class="btn">Turn on</button>
               <button type="button" id="room-off" class="btn quiet" hidden>Turn off</button>
             </div>
           </form>
-          <p class="hint">The room is set up with the categories the event has at that moment. After you add or delete a category, press Change rate so the room uses the current list.</p>
+          <p class="hint">The room is set up with the categories the event has at that moment. After you add or delete a category, press Save settings so the room uses the current list.</p>
           <p id="room-message" class="message" role="status"></p>
         </div>
 

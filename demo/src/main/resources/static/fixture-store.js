@@ -112,6 +112,48 @@ function save() {
 const reply = (status, body = null, retryAfter = null) =>
   new Promise((resolve) => setTimeout(() => resolve({ status, body, retryAfter }), LATENCY_MS));
 
+const inLobby = (room) => Boolean(room.opensAt) && Date.now() < Date.parse(room.opensAt);
+
+function lobbyReply(room) {
+  const wait = Math.ceil((Date.parse(room.opensAt) - Date.now()) / 1000);
+  return reply(200, { status: "LOBBY", opensAt: room.opensAt, pollAfterSeconds: Math.max(1, Math.min(5, wait)) });
+}
+
+// Simulated: one check per five seconds, judging this file's own made-up latency against the room's target.
+function simulateAdaptive(room) {
+  const limits = room.adaptive;
+  if (!limits || Date.now() - (limits.checkedAt || 0) < 5000) return;
+  limits.checkedAt = Date.now();
+  limits.judged = true;
+  const next = LATENCY_MS > limits.targetP95Ms
+    ? Math.max(limits.minRate, Math.floor(room.rate / 2))
+    : Math.min(limits.maxRate, room.rate + 2);
+  if (next !== room.rate) {
+    limits.lastDirection = next > room.rate ? "UP" : "DOWN";
+    limits.lastAdjustedAt = new Date().toISOString();
+    room.rate = next;
+  }
+  save();
+}
+
+function roomView(room) {
+  simulateAdaptive(room);
+  const view = { open: true, mode: room.adaptive ? "ADAPTIVE" : "FIXED", rate: room.rate };
+  if (room.adaptive) {
+    const { minRate, maxRate, targetP95Ms, lastDirection, lastAdjustedAt, judged } = room.adaptive;
+    Object.assign(view, { minRate, maxRate, targetP95Ms });
+    if (judged) Object.assign(view, { lastP95Ms: LATENCY_MS, lastErrorShare: 0 });
+    if (lastAdjustedAt) Object.assign(view, { lastDirection, lastAdjustedAt });
+  }
+  if (room.opensAt) {
+    view.opensAt = room.opensAt;
+    view.drawn = !inLobby(room);
+    view.lobby = view.drawn ? 0 : room.lobby.length;
+    if (view.drawn) view.lobbySize = room.lobby.length;
+  }
+  return view;
+}
+
 function statusNow(order) {
   return order.cancelledAt ? "CANCELLED" : statusOf(order, Date.now());
 }
@@ -287,6 +329,13 @@ export function storeApi() {
       const event = findEvent(eventId);
       if (!event) return reply(404, { detail: "No such event" });
       if (!event.room) return reply(200, { status: "CLOSED" });
+      if (inLobby(event.room)) {
+        const me = who().username;
+        if (!event.room.lobby.includes(me)) event.room.lobby.push(me);
+        save();
+        places.set(eventId, "lobby");
+        return lobbyReply(event.room);
+      }
       places.set(eventId, QUEUE_STEPS);
       return reply(200, { status: "WAITING", position: QUEUE_STEPS, estimatedWaitSeconds: 2, pollAfterSeconds: 1 });
     },
@@ -294,6 +343,11 @@ export function storeApi() {
       if (!who()) return noLogin();
       let place = places.get(eventId);
       if (place === undefined) return reply(200, { status: "NOT_IN_QUEUE" });
+      if (place === "lobby") {
+        const event = findEvent(eventId);
+        if (event && event.room && inLobby(event.room)) return lobbyReply(event.room);
+        place = QUEUE_STEPS + 1;
+      }
       place -= 1;
       places.set(eventId, place);
       if (place > 0) return reply(200, { status: "WAITING", position: place, estimatedWaitSeconds: 1, pollAfterSeconds: 1 });
@@ -452,7 +506,7 @@ export function adminApi() {
     room(eventId) {
       const event = findEvent(eventId);
       if (!event) return reply(404, { message: "No such event" });
-      return reply(200, event.room ? { open: true, rate: event.room.rate } : { open: false });
+      return reply(200, event.room ? roomView(event.room) : { open: false });
     },
     setRoom(eventId, body) {
       const event = findEvent(eventId);
@@ -468,9 +522,23 @@ export function adminApi() {
       if (event.categories.length === 0) {
         return reply(409, { message: "The event has no categories, so there is nothing to put behind a room" });
       }
-      event.room = { rate: body.rate };
+      if (body.adaptive && !(whole(body.minRate) && whole(body.maxRate) && body.minRate <= body.rate
+        && body.rate <= body.maxRate && body.maxRate <= MAX_RATE)) {
+        return reply(400, { message: "An adaptive room needs 1 <= lowest rate <= starting rate <= highest rate <= " + MAX_RATE });
+      }
+      const before = event.room || {};
+      // As the gateway does it: leaving the time out keeps the room's, and a new time starts a new lobby draw.
+      const newTime = body.opensAt && body.opensAt !== before.opensAt;
+      event.room = {
+        rate: body.rate,
+        opensAt: body.opensAt || before.opensAt || null,
+        lobby: newTime ? [] : before.lobby || [],
+        adaptive: body.adaptive
+          ? { minRate: body.minRate, maxRate: body.maxRate, targetP95Ms: body.targetP95Ms || 1000, checkedAt: Date.now() }
+          : null,
+      };
       save();
-      return reply(200, { open: true, rate: body.rate });
+      return reply(200, roomView(event.room));
     },
   });
 }
