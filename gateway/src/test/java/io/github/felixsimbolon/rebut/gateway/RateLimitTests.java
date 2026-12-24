@@ -154,6 +154,19 @@ class RateLimitTests {
     }
 
     @Test
+    void theSeatMapIsCountedAgainstTheAddressLikeEveryEventRead() {
+        String address = "203.0.113.40";
+        String seats = "/events/e1/categories/c1/seats";
+        for (int i = 0; i < 3; i++) {
+            assertThat(http.get(seats, "X-Forwarded-For", address).statusCode()).isEqualTo(200);
+        }
+
+        assertThat(http.get(seats, "X-Forwarded-For", address).statusCode()).isEqualTo(429);
+        assertThat(http.get("/events", "X-Forwarded-For", address).statusCode()).isEqualTo(429);
+        assertThat(http.get(seats, "X-Forwarded-For", "203.0.113.41").statusCode()).isEqualTo(200);
+    }
+
+    @Test
     void aBuyerIsAllowedAgainAfterTheBucketRefills() {
         String buyer = "refill-" + UUID.randomUUID();
         for (int i = 0; i < 3; i++) {
