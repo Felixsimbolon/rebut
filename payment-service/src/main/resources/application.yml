@@ -74,6 +74,11 @@ payment:
       minimum-calls: 10
       failure-rate: 50
       open-for: 10s
+  charge-retry:
+    first-delay: 1s
+    second-delay: 5s
+    # As long as open-for, so a later retry does not land on a breaker that is still open from the same trip.
+    later-delay: 10s
   recheck:
     first-delay: 1s
     second-delay: 5s

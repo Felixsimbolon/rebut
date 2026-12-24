@@ -1,11 +1,13 @@
 package io.github.felixsimbolon.rebut.payment.payment;
 
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFailed.Reason;
 import io.github.felixsimbolon.rebut.payment.PaymentProperties;
 import io.github.felixsimbolon.rebut.payment.jobs.JobKind;
 import io.github.felixsimbolon.rebut.payment.jobs.JobQueues;
 import io.github.felixsimbolon.rebut.payment.payment.Payments.LostJob;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -48,7 +50,10 @@ public class SafetyNet {
         republishLostJobs();
     }
 
-    /** A payment stuck in CHARGING may or may not have reached the bank. UNKNOWN sends the question to the re-check. */
+    /**
+     * A payment stuck in CHARGING may or may not have reached the bank. UNKNOWN sends the question to the re-check.
+     * CHARGE_DEFERRED is not taken here: it is known that nothing was sent, and its retry job is rescued below.
+     */
     void recoverStuckCharges() {
         Instant cutoff = clock.instant().minus(settings.chargingStuckAfter());
         List<UUID> recovered = tx.execute(status -> {
@@ -65,11 +70,17 @@ public class SafetyNet {
         Instant now = clock.instant();
         Instant cutoff = now.minus(settings.jobLostAfter());
         List<LostJob> lost = tx.execute(status -> {
-            List<LostJob> overdue = payments.lockLostJobs(cutoff, settings.batchSize());
-            for (LostJob job : overdue) {
+            List<LostJob> resend = new ArrayList<>();
+            for (LostJob job : payments.lockLostJobs(cutoff, settings.batchSize())) {
+                // Past the deadline a deferred charge may not start, so it fails here without waiting for RabbitMQ.
+                if (job.status() == PaymentStatus.CHARGE_DEFERRED && !now.isBefore(job.holdExpiresAt())) {
+                    outcomes.failed(job.orderId(), PaymentStatus.CHARGE_DEFERRED, Reason.BANK_UNAVAILABLE);
+                    continue;
+                }
                 payments.setNextAttempt(job.orderId(), job.status(), now.plus(jobs.delay(kind(job), RESCUE_ATTEMPT)));
+                resend.add(job);
             }
-            return overdue;
+            return resend;
         });
         for (LostJob job : lost) {
             log.warn("The job for order {} ({}) never ran, scheduling it again", job.orderId(), job.status());
@@ -78,6 +89,11 @@ public class SafetyNet {
     }
 
     private static JobKind kind(LostJob job) {
-        return job.status() == PaymentStatus.UNKNOWN ? JobKind.RECHECK : JobKind.REFUND;
+        return switch (job.status()) {
+            case CHARGE_DEFERRED -> JobKind.CHARGE;
+            case UNKNOWN -> JobKind.RECHECK;
+            case REFUND_PENDING -> JobKind.REFUND;
+            default -> throw new IllegalStateException("No job for a payment in " + job.status());
+        };
     }
 }

@@ -112,7 +112,7 @@ final class Consistency {
             return true;
         }
         return switch (payment) {
-            case "CHARGING", "UNKNOWN", "REFUND_PENDING" -> false;
+            case "CHARGING", "CHARGE_DEFERRED", "UNKNOWN", "REFUND_PENDING" -> false;
             case "SUCCEEDED" -> order.equals("CONFIRMED");
             case "REFUNDED" -> order.equals("REFUNDED");
             default -> true;

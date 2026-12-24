@@ -9,6 +9,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties("payment")
 public record PaymentProperties(
         @DefaultValue Bank bank,
+        @DefaultValue ChargeRetry chargeRetry,
         @DefaultValue Retrying recheck,
         @DefaultValue Retrying refund,
         @DefaultValue SafetyNet safetyNet) {
@@ -34,15 +35,32 @@ public record PaymentProperties(
             @DefaultValue("10s") Duration openFor) {
     }
 
-    /**
-     * How a background job (re-check of an unknown charge, refund) is spaced out: the first retry
-     * after firstDelay, the second after secondDelay, every later one after laterDelay, until giveUpAfter.
-     */
+    /** How a background job is spaced out: the first retry after firstDelay, the second after secondDelay, every later one after laterDelay. */
+    public interface Spacing {
+
+        Duration firstDelay();
+
+        Duration secondDelay();
+
+        Duration laterDelay();
+    }
+
+    /** Spacing of a job (re-check of an unknown charge, refund) that keeps going until giveUpAfter. */
     public record Retrying(
             @DefaultValue("1s") Duration firstDelay,
             @DefaultValue("5s") Duration secondDelay,
             @DefaultValue("30s") Duration laterDelay,
-            @DefaultValue("1h") Duration giveUpAfter) {
+            @DefaultValue("1h") Duration giveUpAfter) implements Spacing {
+    }
+
+    /**
+     * Spacing of the retries of a charge the circuit breaker refused. They stop at the hold deadline instead of
+     * after a fixed time. A half-open breaker refuses calls only until its trial calls finish, hence the short first wait.
+     */
+    public record ChargeRetry(
+            @DefaultValue("1s") Duration firstDelay,
+            @DefaultValue("5s") Duration secondDelay,
+            @DefaultValue("10s") Duration laterDelay) implements Spacing {
     }
 
     /** Finds payments that a crash left without anyone working on them. */
