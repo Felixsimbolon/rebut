@@ -58,6 +58,7 @@ services:
   caddy:
     profiles: [demo]
     image: caddy:2.11.9
+    # reverse-proxy flushes text/event-stream answers at once, so the event streams pass without a setting.
     mem_limit: 128m
     restart: unless-stopped
     command: ["caddy", "reverse-proxy", "--from", "${PUBLIC_HOST:?Set PUBLIC_HOST}", "--to", "demo:8085"]

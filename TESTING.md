@@ -35,6 +35,17 @@ docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up
 docker compose --profile demo down -v
 ```
 
+The event stream tests (see [Updates without polling](README.md#updates-without-polling)):
+
+| Where | What |
+| --- | --- |
+| `order-service` | `StatusPublisherUnitTests` (no Docker). `StatusPushTests` (Docker): a committed change is published once, a rolled back one is not, and with Redis paused the change still commits and health stays up. |
+| `gateway` | `OrderStreamTests` and `OrderStreamLimitTests` with a stubbed Order and no Redis: first event, another buyer's order, a change found by reading again, the end of the stream, heartbeats, the cap and the lifetime. `OrderStreamPushTests` (Docker): a published message reaches the stream. The classes in `stream` cover the rules on their own. |
+| `demo` | `StreamRelayTests`: bytes pass through as they arrive, and so does a 503 with `Retry-After`. |
+| `e2e-tests` | `PushTest`: an order stream reaches `CONFIRMED` sooner than the gateway would have read the order again. |
+
+The Playwright tests run in fixture mode, which has no streams, so they cover the page's polling and not its use of `EventSource`.
+
 The identity tests:
 
 | Where | What |
