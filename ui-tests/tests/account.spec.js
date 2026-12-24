@@ -18,6 +18,8 @@ test("a wrong password is refused with a message", async ({ page }) => {
   const user = newUser();
   await signUp(page, user);
   await page.getByRole("button", { name: "Log out" }).click();
+  // Logging out is a request; opening the next page before it is answered can still find the session.
+  await expect(page.getByRole("link", { name: "Log in" })).toBeVisible();
 
   await page.goto(url("/login.html"));
   await page.getByLabel("Username").fill(user.username);
