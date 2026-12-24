@@ -67,6 +67,19 @@ management:
 gateway:
   order-url: http://order-service:8080
   inventory-url: http://inventory-service:8080
+  identity-url: http://identity-service:8080
+  # Whose X-Forwarded-For is believed when limiting by address; compose names the demo here.
+  trusted-proxies: []
+  # Access tokens are checked here, with identity's public keys. The durations are starting values, not measured.
+  auth:
+    issuer: rebut-identity
+    audience: rebut-gateway
+    clock-skew: 5s
+    jwks-min-refetch-interval: 3s
+    jwks-max-age: 5m
+    jwks-timeout: 2s
+    # PEM or JWKS files trusted besides identity's keys. Empty here; only the test setups add the test key.
+    extra-public-keys: []
   # The limits below are starting values, not measured. Tune them from load test results.
   rate-limit:
     # POST /orders and POST /orders/{id}/pay: a short burst for a retry or a double click, then about one per refill-period.

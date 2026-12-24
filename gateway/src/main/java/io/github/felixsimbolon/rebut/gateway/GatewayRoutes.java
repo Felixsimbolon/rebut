@@ -12,7 +12,10 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
-/** Only the buyer-facing endpoints are routed; anything else, such as /admin, is a 404 at the gateway. */
+/**
+ * Only the buyer-facing endpoints are routed; anything else, such as /admin, is a 404 at the gateway. Who a request
+ * is from is settled before this, by the identity filter.
+ */
 @Configuration(proxyBeanMethods = false)
 class GatewayRoutes {
 
@@ -60,13 +63,13 @@ class GatewayRoutes {
                 .build();
     }
 
-    /** Anyone holding a payment code may pay it, but the gateway still needs a buyer id to count requests against. */
+    /** Anyone holding a payment code may pay it, so the request is counted against the client's address. */
     @Bean
     RouterFunction<ServerResponse> paymentCodePayRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
         return route("payment-code-pay")
                 .POST("/payments/{code}/pay", http())
                 .filter(UpstreamErrors.filter())
-                .filter(rateLimit.forBucket(BucketKind.WRITE))
+                .filter(rateLimit.forClientAddress(BucketKind.WRITE))
                 .before(uri(properties.orderUrl()))
                 .build();
     }
@@ -76,7 +79,7 @@ class GatewayRoutes {
         return route("payment-code-read")
                 .GET("/payments/{code}", http())
                 .filter(UpstreamErrors.filter())
-                .filter(rateLimit.forBucket(BucketKind.READ))
+                .filter(rateLimit.forClientAddress(BucketKind.READ))
                 .before(uri(properties.orderUrl()))
                 .build();
     }
@@ -88,8 +91,32 @@ class GatewayRoutes {
                 .GET("/events/{eventId}", http())
                 .GET("/events/**", http())
                 .filter(UpstreamErrors.filter())
-                .filter(rateLimit.forBucket(BucketKind.READ))
+                .filter(rateLimit.forClientAddress(BucketKind.READ))
                 .before(uri(properties.inventoryUrl()))
+                .build();
+    }
+
+    /** The account calls. Identity's other paths, the token mint among them, are not routed. */
+    @Bean
+    RouterFunction<ServerResponse> identityWriteRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("identity-write")
+                .POST("/auth/signup", http())
+                .POST("/auth/login", http())
+                .POST("/auth/refresh", http())
+                .POST("/auth/logout", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forClientAddress(BucketKind.WRITE))
+                .before(uri(properties.identityUrl()))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> identityReadRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("identity-read")
+                .GET("/auth/me", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forClientAddress(BucketKind.READ))
+                .before(uri(properties.identityUrl()))
                 .build();
     }
 }

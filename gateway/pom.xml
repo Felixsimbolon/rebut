@@ -12,7 +12,7 @@
 
     <artifactId>gateway</artifactId>
     <name>gateway</name>
-    <description>Public entry point: routes buyer requests to Order and Inventory and rate limits them per buyer.</description>
+    <description>Public entry point: checks access tokens, routes requests to the services and rate limits them.</description>
 
     <properties>
         <spring-cloud.version>2025.1.4</spring-cloud.version>
@@ -71,6 +71,13 @@
             <groupId>com.bucket4j</groupId>
             <artifactId>bucket4j_jdk17-lettuce</artifactId>
             <version>${bucket4j.version}</version>
+        </dependency>
+
+        <!-- Reads identity's JWKS and checks token signatures. -->
+        <dependency>
+            <groupId>com.nimbusds</groupId>
+            <artifactId>nimbus-jose-jwt</artifactId>
+            <version>${nimbus.version}</version>
         </dependency>
 
         <dependency>

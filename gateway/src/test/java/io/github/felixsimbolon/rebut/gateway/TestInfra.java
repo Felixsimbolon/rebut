@@ -11,6 +11,7 @@ final class TestInfra {
             new GenericContainer<>(DockerImageName.parse("redis:8.10.3")).withExposedPorts(6379);
     static final StubUpstream ORDER = new StubUpstream("order", false);
     static final StubUpstream INVENTORY = new StubUpstream("inventory", false);
+    static final StubUpstream IDENTITY = new StubUpstream("identity", false);
 
     static {
         REDIS.start();
@@ -22,6 +23,7 @@ final class TestInfra {
     static void register(DynamicPropertyRegistry registry) {
         registry.add("gateway.order-url", ORDER::url);
         registry.add("gateway.inventory-url", INVENTORY::url);
+        registry.add("gateway.identity-url", IDENTITY::url);
         registry.add("spring.data.redis.host", REDIS::getHost);
         registry.add("spring.data.redis.port", () -> REDIS.getMappedPort(6379));
     }

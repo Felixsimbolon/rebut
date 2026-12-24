@@ -126,8 +126,8 @@ class WaitingRoomQueueTests {
         Http publicPort = new Http(port);
         String eventId = client.newEvent(10)[0];
 
-        assertThat(publicPort.post("/events/" + eventId + "/queue", "").statusCode()).isEqualTo(400);
-        assertThat(publicPort.get("/events/" + eventId + "/queue/me").statusCode()).isEqualTo(400);
+        assertThat(publicPort.post("/events/" + eventId + "/queue", "").statusCode()).isEqualTo(401);
+        assertThat(publicPort.get("/events/" + eventId + "/queue/me").statusCode()).isEqualTo(401);
         HttpResponse<String> badEvent = publicPort.post("/events/not-an-id/queue", "", "X-Buyer-Id", "x");
         assertThat(badEvent.statusCode()).isEqualTo(400);
         assertThat(INVENTORY.received()).noneMatch(request -> request.path().contains("/queue"));
