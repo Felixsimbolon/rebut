@@ -9,7 +9,7 @@ What is tested in Rebut, with which tools, how to run each suite, and what is no
 | Unit | JUnit 5, AssertJ, Mockito | `*/src/test` of every service module (`*UnitTests`, `MaskTests`, `EmailComposerTests` and others) | Java 25 |
 | Component | Spring Boot Test, MockMvc, hand-written HTTP stubs (`StubBank`, `StubUpstream`) | the same folders, `@SpringBootTest` and MockMvc classes | Java 25 |
 | Integration | Testcontainers with real Postgres, Kafka, RabbitMQ and Redis | the same folders (`ContainersTestConfig`, `KafkaTestBase`, `TestInfrastructure`) | Docker |
-| Smoke | REST Assured, JUnit 5 tag `smoke` | `e2e-tests`, package `e2e.api`: `SmokeHealthTest`, `SmokeCriticalFlowTest` | the compose stack running |
+| Smoke | REST Assured, JUnit 5 tag `smoke` | `e2e-tests`, package `e2e.api`: `SmokeHealthTest`, `SmokeCriticalFlowTest`, `SmokeIdentityFlowTest` | the compose stack running |
 | API system | REST Assured, JUnit 5 tag `system` | `e2e-tests`, package `e2e.api` | the compose stack, with `--profile demo` for `DemoApiTest` |
 | End-to-end scenarios | JUnit 5, `java.net.http`, Awaitility, direct database checks | `e2e-tests`, package `e2e` (untagged) | the compose stack (`docker-compose.e2e.yml`) |
 | UI | Playwright (Chrome) | `ui-tests/` | Node; Docker only for stack mode |
@@ -34,6 +34,17 @@ docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up
 ./mvnw -B -Pe2e -pl e2e-tests -am verify -DexcludedGroups=smoke,system   # the end-to-end scenarios, about 12 minutes
 docker compose --profile demo down -v
 ```
+
+The identity tests:
+
+| Where | What |
+| --- | --- |
+| `identity-service` | Account rules, the sign up and login limits, access token claims, key rotation and publication, refresh rotation and reuse, the HTTP answers. The classes that run the SQL on a real Postgres need Docker. |
+| `gateway` | `AuthRoutingTests` and the classes in `auth`: tokens accepted and refused, `X-Buyer-Id` replaced, key fetching and caching, client addresses. They need no Docker. |
+| `demo` | Tokens staying in the session and out of every response, refreshing before expiry, the mint batches. `DemoContextTests` needs Docker. |
+| `e2e-tests` | `IdentityApiTest` and `SmokeIdentityFlowTest` through the gateway of the running stack. |
+
+The other e2e tests and the load simulations sign their own tokens with a test-only key that only `docker-compose.e2e.yml` and `docker-compose.load.yml` make the gateway trust; see [Identity](README.md#identity).
 
 Base URLs default to the local compose ports. Point them elsewhere with a system property or an environment variable, for example `-Drebut.gatewayUrl=...` or `REBUT_GATEWAY_URL=...`; the full list is in the README under "API tests".
 
@@ -71,6 +82,8 @@ Each simulation seeds its own event and categories through Inventory's admin API
 
 ## Results of the run that added the smoke, API, UI and performance suites (2026-12-02)
 
+This run is older than the identity service: its `OrderAccessTest` and `DemoApiTest` were the versions of that time.
+
 These are the surefire reports of the last full `-Pe2e` run on a laptop, which ran the tagged classes too.
 
 | Suite | Result |
@@ -87,18 +100,18 @@ These are the surefire reports of the last full `-Pe2e` run on a laptop, which r
 - Load, stress and soak have never run; the first short run may show problems in the simulations themselves.
 - UI stack mode has never run against the real demo service.
 - No `data-testid` attributes in the pages. The UI tests use roles and labels where they can, and ids or text elsewhere. Where a `data-testid` should go: the My orders card and its status chip (`store.js`, `buildTicket()`), `#o-status`, `#code-value` and `#choose-gate` in `index.html`, `#pay-chip` and `#pay-note` in `pay.html`, `#auth-message` in `login.html` and `signup.html`, `#new-event` and `#event-list` in `admin.html`, and in `rush.html` the inputs `#f-buyers`, `#f-tickets`, `#f-bots`, `#f-room`, the live values `#run-line` and `#h-sold`, and the Buy it yourself `#o-status`, `#pay-go` and `#buy-choose`.
-- The login lock-out of the demo service is not tested through the API, because it would block the logins of every test after it.
+- The login lock-out is not tested through the API, because it would block the logins of every test after it; `identity-service` tests it.
+- The identity service has not been run against the compose stack: its Testcontainers tests, `IdentityApiTest`, `SmokeIdentityFlowTest` and the reworked e2e tests are written and not yet run.
 - Mailpit is not read by the API tests; the end-to-end scenarios check notifications in Notification's database instead.
 
 ## Perlu dicek
 
-- **Identity at the gateway.** A buyer is whoever the `X-Buyer-Id` header says. A missing header gets `400`, not `401`, and nothing checks that the caller owns that id. The tests assert what the code does; whether the gateway should authenticate is a design question.
 - **Another buyer's order answers `404`**, the same as an unknown id. The tests assert it as intended (it hides whether the order exists), but this is not written down as a rule anywhere.
 - **`CrashTest` on a busy machine.** After Order was killed mid-rush, one buyer saw `503` for longer than the test's 2 minutes. The README already notes Order is slow to come back on a laptop. Whether that is the machine or a gap in the retry path was not looked into.
 - **`rush.html?fixture` starts a rush by itself** on load, and Start rush stays disabled until it ends. The UI test uses `?fixture&idle` to start one through the form. Whether the auto-start is wanted for the public demo.
 - **UI stack mode assumptions:** it picks the first event that has a price, which may have a waiting room, and its 10 second wait for `HELD` may then be too short.
 - **Performance targets:** p95, p99 and error-rate thresholds, the expected production rate (so the load and stress levels are guesses), and a pass or fail rule for soak drift are all undecided.
-- **Gateway read limit under load:** each simulated user is a new buyer, so the per-buyer limit should not cap the arrival rate; not confirmed by a run.
+- **Gateway read limit under load:** each simulated user is a new buyer with its own client address, so neither the per-buyer nor the per-address limit should cap the arrival rate; not confirmed by a run.
 
 ## Bugs found
 
