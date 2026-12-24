@@ -18,16 +18,18 @@ class QueueHandler {
     private static final int MAX_BUYER_ID_LENGTH = 128;
 
     /**
-     * @param status                 WAITING, ADMITTED, SOLD_OUT, NOT_IN_QUEUE or CLOSED (no room: orders need no token)
+     * @param status                 LOBBY (waiting for the draw, no place yet), WAITING, ADMITTED, SOLD_OUT,
+     *                               NOT_IN_QUEUE or CLOSED (no room: orders need no token)
      * @param position               1 for the next buyer to be let in; exact, only while WAITING
      * @param estimatedWaitSeconds   a guess from position and the admission rate, not a promise
      * @param pollAfterSeconds       when to ask again; asking is also what keeps the place
      * @param admissionToken         sent as X-Admission-Token on POST /orders; only when ADMITTED
      * @param tokenExpiresAt         after this the token stops working and the place is lost
+     * @param opensAt                when the lobby is drawn into a line; only in LOBBY
      */
     @JsonInclude(JsonInclude.Include.NON_NULL)
     record View(String status, Long position, Long estimatedWaitSeconds, Long pollAfterSeconds, String admissionToken,
-            Instant tokenExpiresAt) {
+            Instant tokenExpiresAt, Instant opensAt) {
     }
 
     private final RoomStore store;
@@ -75,21 +77,31 @@ class QueueHandler {
 
     private View view(RoomStore.Entry entry) {
         return switch (entry.state()) {
+            case LOBBY -> new View("LOBBY", null, null,
+                    pollAfter(Math.ceilDiv(Math.max(0, entry.msUntilOpen()), 1000), properties.maxPollSeconds(),
+                            entry.abandonMs()),
+                    null, null, Instant.ofEpochMilli(entry.opensAtMs()));
             case WAITING -> {
                 long perSecond = Math.max(1, entry.rate());
                 long estimate = Math.ceilDiv(entry.position(), perSecond);
-                yield new View("WAITING", entry.position(), estimate, pollAfter(estimate, entry.abandonMs()), null, null);
+                yield new View("WAITING", entry.position(), estimate,
+                        pollAfter(estimate, Math.ceilDiv(estimate, 4), entry.abandonMs()), null, null, null);
             }
             case ADMITTED -> new View("ADMITTED", null, null, null, entry.token(),
-                    Instant.ofEpochMilli(entry.expiresAtMs()));
-            default -> new View(entry.state().name(), null, null, null, null, null);
+                    Instant.ofEpochMilli(entry.expiresAtMs()), null);
+            default -> new View(entry.state().name(), null, null, null, null, null, null);
         };
     }
 
-    /** Polls far enough apart to stay cheap, and well inside the abandon timeout so a slow poll does not cost the place. */
-    private long pollAfter(long estimateSeconds, long abandonMs) {
+    /**
+     * Polls far enough apart to stay cheap, and well inside the abandon timeout so a slow poll does not cost the place.
+     *
+     * @param seconds what is left to wait; no poll is asked to sleep past it
+     * @param wanted  the interval to ask for when the other limits allow it
+     */
+    private long pollAfter(long seconds, long wanted, long abandonMs) {
         long ceiling = Math.max(1, Math.min(properties.maxPollSeconds(), abandonMs / 3000));
-        return Math.min(ceiling, Math.max(1, Math.ceilDiv(estimateSeconds, 4)));
+        return Math.max(1, Math.min(ceiling, Math.min(wanted, seconds)));
     }
 
 }

@@ -1,10 +1,12 @@
--- KEYS: config, queue, seen, admitted, soldout
--- ARGV: token key prefix, tick lock prefix, sweep limit, then one fresh token per buyer that may be admitted
+-- KEYS: config, queue, seen, admitted, soldout, lobby, drawn lobby, seq
+-- ARGV: token key prefix, tick lock prefix, sweep limit, draw seed (32 hex digits), then one fresh token per buyer
+--   that may be admitted
 -- The tick number comes from Redis time, so instances with different clocks still agree on which tick it is.
 local config, queue, seen, admitted, soldout = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
-local tokenPrefix, lockPrefix, sweepLimit = ARGV[1], ARGV[2], tonumber(ARGV[3])
+local lobby, drawnLobby, seq = KEYS[6], KEYS[7], KEYS[8]
+local tokenPrefix, lockPrefix, sweepLimit, seed = ARGV[1], ARGV[2], tonumber(ARGV[3]), ARGV[4]
 
-local cfg = redis.call('HMGET', config, 'open', 'rate', 'tokenWindowMs', 'abandonMs', 'tickMs')
+local cfg = redis.call('HMGET', config, 'open', 'rate', 'tokenWindowMs', 'abandonMs', 'tickMs', 'opensAtMs', 'drawn')
 if cfg[1] ~= '1' then
   return {'CLOSED'}
 end
@@ -26,11 +28,54 @@ for _, buyer in ipairs(stale) do
   redis.call('ZREM', seen, buyer)
 end
 
-if redis.call('EXISTS', soldout) == 1 then
-  return {'SOLD_OUT', 0, #stale, redis.call('ZCARD', queue)}
+-- xorshift128. LotteryDraw.java does the same steps, so anyone holding the seed and the lobby can redo the draw.
+local function generator(hex)
+  local s = {}
+  for i = 1, 4 do
+    s[i] = bit.tobit(tonumber(string.sub(hex, i * 8 - 7, i * 8), 16))
+  end
+  return function()
+    local v = bit.bxor(s[1], bit.lshift(s[1], 11))
+    s[1], s[2], s[3] = s[2], s[3], s[4]
+    s[4] = bit.bxor(s[4], bit.rshift(s[4], 19), v, bit.rshift(v, 8))
+    return s[4] % 4294967296
+  end
 end
 
-local batch = math.min(math.ceil(rate * tickMs / 1000), #ARGV - 3)
+local drawn = -1
+local opensAt = tonumber(cfg[6])
+if opensAt ~= nil and cfg[7] ~= '1' and nowMs >= opensAt then
+  local late = 1099511627776
+  local behind = redis.call('ZRANGEBYSCORE', queue, string.format('%.0f', late), '+inf')
+  local buyers = redis.call('SMEMBERS', lobby)
+  -- A set has no order of its own, so the draw starts from the sorted ids.
+  table.sort(buyers)
+  local next32 = generator(seed)
+  for i = #buyers, 2, -1 do
+    local j = next32() % i + 1
+    buyers[i], buyers[j] = buyers[j], buyers[i]
+  end
+  -- The abandon timeout of a lobby buyer starts now, so joining early is never held against them.
+  local nowText = string.format('%.0f', nowMs)
+  for _, buyer in ipairs(buyers) do
+    redis.call('ZADD', queue, redis.call('INCR', seq), buyer)
+    redis.call('ZADD', seen, nowText, buyer)
+  end
+  for _, buyer in ipairs(behind) do
+    redis.call('ZADD', queue, redis.call('INCR', seq), buyer)
+  end
+  if #buyers > 0 then
+    redis.call('RENAME', lobby, drawnLobby)
+  end
+  drawn = #buyers
+  redis.call('HSET', config, 'drawn', '1', 'drawSeed', seed, 'lobbySize', drawn, 'drawnAtMs', nowText)
+end
+
+if redis.call('EXISTS', soldout) == 1 then
+  return {'SOLD_OUT', 0, #stale, redis.call('ZCARD', queue), drawn}
+end
+
+local batch = math.min(math.ceil(rate * tickMs / 1000), #ARGV - 4)
 local expiresAt = string.format('%.0f', nowMs + window)
 local heads = {}
 if batch > 0 then
@@ -40,8 +85,8 @@ for i, buyer in ipairs(heads) do
   redis.call('ZREM', queue, buyer)
   redis.call('ZREM', seen, buyer)
   local key = tokenPrefix .. buyer
-  redis.call('HSET', key, 'token', ARGV[3 + i], 'expiresAt', expiresAt, 'tick', string.format('%.0f', tick))
+  redis.call('HSET', key, 'token', ARGV[4 + i], 'expiresAt', expiresAt, 'tick', string.format('%.0f', tick))
   redis.call('PEXPIRE', key, window)
   redis.call('ZADD', admitted, expiresAt, buyer)
 end
-return {'OK', #heads, #stale, redis.call('ZCARD', queue)}
+return {'OK', #heads, #stale, redis.call('ZCARD', queue), drawn}

@@ -1,10 +1,10 @@
--- KEYS: config, queue, seq, seen, soldout
+-- KEYS: config, queue, seq, seen, soldout, lobby
 -- ARGV: buyer, join ('1' joins, '0' only looks), token key prefix
 -- Joining and looking share one script so a buyer is never queued twice and position is read in the same step.
-local config, queue, seq, seen, soldout = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5]
+local config, queue, seq, seen, soldout, lobby = KEYS[1], KEYS[2], KEYS[3], KEYS[4], KEYS[5], KEYS[6]
 local buyer, join, tokenPrefix = ARGV[1], ARGV[2], ARGV[3]
 
-local cfg = redis.call('HMGET', config, 'open', 'rate', 'abandonMs')
+local cfg = redis.call('HMGET', config, 'open', 'rate', 'abandonMs', 'opensAtMs', 'drawn')
 if cfg[1] ~= '1' then
   return {'CLOSED'}
 end
@@ -17,19 +17,30 @@ if token[1] then
 end
 
 local t = redis.call('TIME')
-local nowMs = string.format('%.0f', t[1] * 1000 + math.floor(t[2] / 1000))
+local nowMs = t[1] * 1000 + math.floor(t[2] / 1000)
+local opensAt = tonumber(cfg[4])
+local undrawn = opensAt ~= nil and cfg[5] ~= '1'
+-- Scores from here up are buyers who came after opensAt but before the draw ran; the draw puts them behind the lobby.
+local late = 1099511627776
 
 local rank = redis.call('ZRANK', queue, buyer)
+local inLobby = undrawn and redis.call('SISMEMBER', lobby, buyer) == 1
 -- A buyer told SOLD_OUT stops polling, so leaving them queued would hand them a token if tickets come back.
 if redis.call('EXISTS', soldout) == 1 then
   if rank then
     redis.call('ZREM', queue, buyer)
     redis.call('ZREM', seen, buyer)
   end
-  return {'SOLD_OUT', rank and 1 or 0}
+  if inLobby then
+    redis.call('SREM', lobby, buyer)
+  end
+  return {'SOLD_OUT', (rank or inLobby) and 1 or 0}
+end
+if inLobby then
+  return {'LOBBY', opensAt, opensAt - nowMs, tonumber(cfg[3]), 0}
 end
 if rank then
-  redis.call('ZADD', seen, nowMs, buyer)
+  redis.call('ZADD', seen, string.format('%.0f', nowMs), buyer)
 end
 
 local joined = 0
@@ -37,9 +48,21 @@ if not rank then
   if join ~= '1' then
     return {'NOT_IN_QUEUE'}
   end
-  redis.call('ZADD', queue, redis.call('INCR', seq), buyer)
-  redis.call('ZADD', seen, nowMs, buyer)
+  if undrawn and nowMs < opensAt then
+    redis.call('SADD', lobby, buyer)
+    return {'LOBBY', opensAt, opensAt - nowMs, tonumber(cfg[3]), 1}
+  end
+  local score = redis.call('INCR', seq)
+  if undrawn then
+    score = score + late
+  end
+  redis.call('ZADD', queue, string.format('%.0f', score), buyer)
+  redis.call('ZADD', seen, string.format('%.0f', nowMs), buyer)
   rank = redis.call('ZRANK', queue, buyer)
   joined = 1
 end
-return {'WAITING', rank + 1, redis.call('ZCARD', queue), tonumber(cfg[2]), tonumber(cfg[3]), joined}
+local position = rank + 1
+if undrawn and tonumber(redis.call('ZSCORE', queue, buyer)) >= late then
+  position = position + redis.call('SCARD', lobby)
+end
+return {'WAITING', position, redis.call('ZCARD', queue), tonumber(cfg[2]), tonumber(cfg[3]), joined}

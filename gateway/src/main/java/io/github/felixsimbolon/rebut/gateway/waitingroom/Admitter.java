@@ -5,6 +5,8 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Optional;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
@@ -14,6 +16,8 @@ import org.springframework.stereotype.Component;
  */
 @Component
 class Admitter {
+
+    private static final Logger log = LoggerFactory.getLogger(Admitter.class);
 
     private final RoomStore store;
     private final RoomDirectory directory;
@@ -50,11 +54,16 @@ class Admitter {
             metrics.roomClosed(eventId);
             return;
         }
-        RoomStore.AdmitResult result = store.admit(eventId, freshTokens(room.get()), properties.sweepLimit());
+        String seed = LotteryDraw.newSeed(random);
+        RoomStore.AdmitResult result = store.admit(eventId, freshTokens(room.get()), properties.sweepLimit(), seed);
         metrics.queueLength(eventId, result.ran() ? result.queued() : room.get().queued());
         if (result.ran()) {
             metrics.admitted(result.admitted());
             metrics.skippedAbandoned(result.skipped());
+            if (result.drawn() >= 0) {
+                log.info("Waiting room lottery of event {} drew {} buyers into the line with seed {}", eventId,
+                        result.drawn(), seed);
+            }
         }
     }
 

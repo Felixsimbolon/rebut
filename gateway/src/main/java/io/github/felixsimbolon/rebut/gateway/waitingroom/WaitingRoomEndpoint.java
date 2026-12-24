@@ -1,6 +1,7 @@
 package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -52,19 +53,22 @@ class WaitingRoomEndpoint {
         }
     }
 
-    /** Opens the room, or changes the settings of an open one. Settings left out take the defaults from application.yml. */
+    /**
+     * Opens the room, or changes the settings of an open one. Settings left out take the defaults from
+     * application.yml, except {@code opensAt}, which keeps what the room has.
+     */
     @WriteOperation
     public WebEndpointResponse<Map<String, Object>> open(@Selector String eventId, @Nullable Integer rate,
-            @Nullable Duration tokenWindow, @Nullable Duration abandonAfter) {
+            @Nullable Duration tokenWindow, @Nullable Duration abandonAfter, @Nullable String opensAt) {
         String event = EventIds.canonical(eventId);
         if (event == null) {
             return error(400, "The event id is not a valid id");
         }
-        int roomRate = rate != null ? rate : properties.defaultRate();
-        Duration window = tokenWindow != null ? tokenWindow : properties.defaultTokenWindow();
-        Duration abandon = abandonAfter != null ? abandonAfter : properties.defaultAbandonAfter();
-        if (roomRate < 1 || window.toMillis() < 1 || abandon.toMillis() < 1) {
-            return error(400, "rate, tokenWindow and abandonAfter must be positive");
+        RoomSettings settings;
+        try {
+            settings = RoomSettings.of(rate, tokenWindow, abandonAfter, opensAt, properties);
+        } catch (IllegalArgumentException e) {
+            return error(400, e.getMessage());
         }
         List<String> categoryIds;
         try {
@@ -78,7 +82,7 @@ class WaitingRoomEndpoint {
             return error(409, "The event has no categories, so there is nothing to put behind a room");
         }
         try {
-            store.open(event, roomRate, window, abandon, properties.tick(), categoryIds);
+            store.open(event, settings, properties.tick(), categoryIds);
             directory.add(event, categoryIds);
             return status(event);
         } catch (RoomUnavailable e) {
@@ -114,6 +118,16 @@ class WaitingRoomEndpoint {
         view.put("queued", room.queued());
         view.put("admitted", room.admitted());
         view.put("soldOut", room.soldOut());
+        if (room.opensAtMs() != null) {
+            view.put("opensAt", Instant.ofEpochMilli(room.opensAtMs()).toString());
+            view.put("lobby", room.lobby());
+            view.put("drawn", room.drawSeed() != null);
+            if (room.drawSeed() != null) {
+                view.put("drawSeed", room.drawSeed());
+                view.put("lobbySize", room.lobbySize());
+                view.put("drawnAt", Instant.ofEpochMilli(room.drawnAtMs()).toString());
+            }
+        }
         return view;
     }
 
