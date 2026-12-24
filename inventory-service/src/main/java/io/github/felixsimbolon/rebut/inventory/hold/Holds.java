@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.inventory.hold;
 
+import io.github.felixsimbolon.rebut.contracts.inventory.InventoryEvent.HoldRejected.Reason;
 import io.github.felixsimbolon.rebut.inventory.InventoryProperties;
 import io.micrometer.core.instrument.Counter;
 import io.micrometer.core.instrument.MeterRegistry;
@@ -9,11 +10,14 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.SavepointManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
@@ -24,16 +28,18 @@ public class Holds {
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
+    private final Seats seats;
     private final Clock clock;
     private final InventoryProperties properties;
     private final Counter held;
     private final Counter rejected;
     private final Counter repeated;
 
-    public Holds(JdbcClient jdbc, TransactionTemplate tx, Clock clock, InventoryProperties properties,
+    public Holds(JdbcClient jdbc, TransactionTemplate tx, Seats seats, Clock clock, InventoryProperties properties,
             MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.seats = seats;
         this.clock = clock;
         this.properties = properties;
         this.held = holdCounter(metrics, "held");
@@ -41,21 +47,29 @@ public class Holds {
         this.repeated = holdCounter(metrics, "repeat");
     }
 
-    /**
-     * Sets tickets aside for an order, or records that there were not enough.
-     * Calling it again for the same order returns the stored hold and changes nothing.
-     */
     public boolean allowedQuantity(int quantity) {
         return quantity >= 1 && quantity <= properties.maxTicketsPerOrder();
     }
 
     public Hold hold(UUID orderId, UUID categoryId, int quantity) {
+        return hold(orderId, categoryId, quantity, SeatChoice.BEST);
+    }
+
+    /**
+     * Sets tickets or seats aside for an order, or records why that was not possible.
+     * Calling it again for the same order returns the stored hold and changes nothing.
+     */
+    public Hold hold(UUID orderId, UUID categoryId, int quantity, SeatChoice choice) {
         if (!allowedQuantity(quantity)) {
             throw new IllegalArgumentException(
                     "Quantity must be between 1 and " + properties.maxTicketsPerOrder() + ", was " + quantity);
         }
+        if (!choice.seatIds().isEmpty()
+                && (choice.seatIds().size() != quantity || new HashSet<>(choice.seatIds()).size() != quantity)) {
+            throw new IllegalArgumentException("Name " + quantity + " different seats, got " + choice.seatIds());
+        }
         try {
-            Placed placed = tx.execute(status -> holdInTransaction(orderId, categoryId, quantity));
+            Placed placed = tx.execute(status -> holdInTransaction(orderId, categoryId, quantity, choice, status));
             placed.outcome().increment();
             return placed.hold();
         } catch (DataIntegrityViolationException e) {
@@ -63,47 +77,71 @@ public class Holds {
         }
     }
 
-    private Placed holdInTransaction(UUID orderId, UUID categoryId, int quantity) {
+    private Placed holdInTransaction(UUID orderId, UUID categoryId, int quantity, SeatChoice choice,
+            SavepointManager savepoints) {
         Instant now = clock.instant();
         Instant expiresAt = now.plus(properties.holdDuration());
 
         // A concurrent duplicate blocks on the unique index here, then sees the first one's row.
-        int claimed = jdbc.sql("""
+        Optional<UUID> claimed = jdbc.sql("""
                         INSERT INTO hold (order_id, category_id, quantity, status, expires_at, created_at, updated_at)
                         VALUES (:orderId, :categoryId, :quantity, 'HELD', :expiresAt, :now, :now)
                         ON CONFLICT (order_id) DO NOTHING
+                        RETURNING id
                         """)
                 .param("orderId", orderId)
                 .param("categoryId", categoryId)
                 .param("quantity", quantity)
                 .param("expiresAt", utc(expiresAt))
                 .param("now", utc(now))
-                .update();
-        if (claimed == 0) {
+                .query(UUID.class)
+                .optional();
+        if (claimed.isEmpty()) {
             return new Placed(find(orderId).orElseThrow(), repeated);
         }
 
-        // The hot row goes last, so its lock is held only until the commit that follows.
-        int taken = jdbc.sql("""
+        boolean reserved = jdbc.sql("SELECT kind = 'RESERVED' FROM ticket_category WHERE id = :categoryId")
+                .param("categoryId", categoryId)
+                .query(Boolean.class)
+                .single();
+        Reason rejection;
+        if (reserved) {
+            rejection = choice.seatIds().isEmpty()
+                    ? seats.takeBest(claimed.get(), categoryId, quantity, choice.together(), savepoints)
+                    : seats.takeExact(claimed.get(), categoryId, choice.seatIds());
+        } else if (!choice.seatIds().isEmpty()) {
+            rejection = Reason.INVALID_SEATS;
+        } else {
+            rejection = takeFromCounter(categoryId, quantity) ? null : Reason.SOLD_OUT;
+        }
+        if (rejection == null) {
+            List<String> labels = reserved ? seats.labelsOfOrder(orderId) : List.of();
+            return new Placed(
+                    new Hold(orderId, categoryId, quantity, HoldStatus.HELD, expiresAt, null, labels), held);
+        }
+
+        jdbc.sql("UPDATE hold SET status = 'REJECTED', expires_at = NULL, reason = :reason WHERE id = :id")
+                .param("reason", rejection.name())
+                .param("id", claimed.get())
+                .update();
+        return new Placed(
+                new Hold(orderId, categoryId, quantity, HoldStatus.REJECTED, null, rejection, List.of()), rejected);
+    }
+
+    // The hot row goes last, so its lock is held only until the commit that follows.
+    private boolean takeFromCounter(UUID categoryId, int quantity) {
+        return jdbc.sql("""
                         UPDATE ticket_category SET available = available - :quantity
                         WHERE id = :categoryId AND available >= :quantity
                         """)
                 .param("quantity", quantity)
                 .param("categoryId", categoryId)
-                .update();
-        if (taken == 1) {
-            return new Placed(new Hold(orderId, categoryId, quantity, HoldStatus.HELD, expiresAt), held);
-        }
-
-        jdbc.sql("UPDATE hold SET status = 'REJECTED', expires_at = NULL WHERE order_id = :orderId")
-                .param("orderId", orderId)
-                .update();
-        return new Placed(new Hold(orderId, categoryId, quantity, HoldStatus.REJECTED, null), rejected);
+                .update() == 1;
     }
 
     private static Counter holdCounter(MeterRegistry metrics, String outcome) {
         return Counter.builder("inventory.holds")
-                .description("Hold requests by outcome: held, rejected (sold out), or repeat of an earlier request")
+                .description("Hold requests by outcome: held, rejected, or repeat of an earlier request")
                 .tag("outcome", outcome)
                 .register(metrics);
     }
@@ -129,14 +167,21 @@ public class Holds {
      * deadline can still be confirmed if the sweeper has not expired it yet.
      */
     public ConfirmResult confirm(UUID orderId) {
-        int confirmed = jdbc.sql("""
+        return tx.execute(status -> confirmInTransaction(orderId));
+    }
+
+    private ConfirmResult confirmInTransaction(UUID orderId) {
+        Optional<UUID> confirmed = jdbc.sql("""
                         UPDATE hold SET status = 'CONFIRMED', updated_at = :now
                         WHERE order_id = :orderId AND status = 'HELD'
+                        RETURNING id
                         """)
                 .param("now", utc(clock.instant()))
                 .param("orderId", orderId)
-                .update();
-        if (confirmed == 1) {
+                .query(UUID.class)
+                .optional();
+        if (confirmed.isPresent()) {
+            seats.sell(confirmed.get());
             return ConfirmResult.CONFIRMED;
         }
         // Every status other than HELD is final, so this read cannot race with another change.
@@ -153,16 +198,19 @@ public class Holds {
     /** Gives held tickets back on request, for example after the bank declined. */
     public ReleaseResult release(UUID orderId) {
         return tx.execute(status -> {
-            Optional<Hold> released = jdbc.sql("""
+            record Released(UUID id, UUID categoryId, int quantity) {
+            }
+            Optional<Released> released = jdbc.sql("""
                             UPDATE hold SET status = 'RELEASED', updated_at = :now
                             WHERE order_id = :orderId AND status = 'HELD'
-                            RETURNING order_id, category_id, quantity, status, expires_at
+                            RETURNING id, category_id, quantity
                             """)
                     .param("now", utc(clock.instant()))
                     .param("orderId", orderId)
-                    .query(Holds::mapHold)
+                    .query(Released.class)
                     .optional();
             if (released.isPresent()) {
+                seats.free(List.of(released.get().id()));
                 giveBack(released.get().categoryId(), released.get().quantity());
                 return ReleaseResult.RELEASED;
             }
@@ -172,28 +220,42 @@ public class Holds {
         });
     }
 
+    /** Only a general category keeps a count; a reserved one gets its tickets back when the seats are freed. */
     void giveBack(UUID categoryId, int quantity) {
-        jdbc.sql("UPDATE ticket_category SET available = available + :quantity WHERE id = :categoryId")
+        jdbc.sql("""
+                        UPDATE ticket_category SET available = available + :quantity
+                        WHERE id = :categoryId AND kind = 'GENERAL'
+                        """)
                 .param("quantity", quantity)
                 .param("categoryId", categoryId)
                 .update();
     }
 
     public Optional<Hold> find(UUID orderId) {
-        return jdbc.sql("SELECT order_id, category_id, quantity, status, expires_at FROM hold WHERE order_id = :orderId")
+        return jdbc.sql("""
+                        SELECT order_id, category_id, quantity, status, expires_at, reason
+                        FROM hold WHERE order_id = :orderId
+                        """)
                 .param("orderId", orderId)
-                .query(Holds::mapHold)
+                .query(this::mapHold)
                 .optional();
     }
 
-    static Hold mapHold(ResultSet rs, int row) throws SQLException {
+    private Hold mapHold(ResultSet rs, int row) throws SQLException {
+        UUID orderId = rs.getObject("order_id", UUID.class);
         OffsetDateTime expiresAt = rs.getObject("expires_at", OffsetDateTime.class);
+        HoldStatus status = HoldStatus.valueOf(rs.getString("status"));
+        // Holds rejected before reserved seating have no stored reason: they were all sold out.
+        String reason = rs.getString("reason");
+        Reason rejection = status != HoldStatus.REJECTED ? null : reason == null ? Reason.SOLD_OUT : Reason.valueOf(reason);
         return new Hold(
-                rs.getObject("order_id", UUID.class),
+                orderId,
                 rs.getObject("category_id", UUID.class),
                 rs.getInt("quantity"),
-                HoldStatus.valueOf(rs.getString("status")),
-                expiresAt == null ? null : expiresAt.toInstant());
+                status,
+                expiresAt == null ? null : expiresAt.toInstant(),
+                rejection,
+                seats.labelsOfOrder(orderId));
     }
 
     static OffsetDateTime utc(Instant instant) {
