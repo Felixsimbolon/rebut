@@ -1,9 +1,11 @@
 # The live demo on a public server, behind Caddy with HTTPS. Used by deploy/gcp/, see deploy/gcp/README.md.
 #   docker compose -f docker-compose.yml -f docker-compose.public.yml --profile demo up -d --build
-# Needs PUBLIC_HOST (the name Caddy gets a certificate for) and DEMO_ADMIN_PASSWORD in the environment or in .env.
+# Needs PUBLIC_HOST (the name Caddy gets a certificate for), DEMO_ADMIN_PASSWORD and IDENTITY_KEY_ENCRYPTION_KEY
+# (openssl rand -base64 32) in the environment or in .env.
 # Every service restarts after a crash (an out-of-memory kill under a big rush, for example), so a public demo does
 # not stay half down until someone logs in to the VM. The Kill button is not undone by this: Docker does not restart
 # a container that was killed through its API, so it stays down until Start is pressed, as on a laptop.
+# db-init has no restart policy on purpose: it is meant to run once per deploy and exit.
 x-restart: &restart
   restart: unless-stopped
 
@@ -32,6 +34,13 @@ services:
     <<: *restart
   notification-service:
     <<: *restart
+  identity-service:
+    <<: *restart
+    environment:
+      # No public default here: compose stops if it is not set.
+      IDENTITY_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
+      IDENTITY_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
+      IDENTITY_KEY_ENCRYPTION_KEY: ${IDENTITY_KEY_ENCRYPTION_KEY:?Set IDENTITY_KEY_ENCRYPTION_KEY}
   gateway:
     <<: *restart
     ports: !reset []
@@ -41,11 +50,8 @@ services:
     environment:
       # Start rush, Stop rush, Kill and Start need the admin account: the demo holds the Docker socket.
       REBUT_DEMO_LOCK_CONTROLS: "true"
-      # No public default here: compose stops if it is not set.
-      REBUT_DEMO_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
-      REBUT_DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
-      # Caddy is on the compose network, which Tomcat trusts by default: the login limiter sees the visitor's
-      # address from X-Forwarded-For, and the session cookie is marked Secure because the visit is HTTPS.
+      # Caddy is on the compose network, which Tomcat trusts by default: the demo passes the visitor's address from
+      # X-Forwarded-For on to identity and the gateway, and the session cookie is marked Secure because the visit is HTTPS.
       SERVER_FORWARD_HEADERS_STRATEGY: native
     restart: unless-stopped
 

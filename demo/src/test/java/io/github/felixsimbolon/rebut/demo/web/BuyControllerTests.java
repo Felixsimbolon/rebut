@@ -11,11 +11,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import io.github.felixsimbolon.rebut.demo.buy.Buyer;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
+import io.github.felixsimbolon.rebut.demo.identity.AccessToken;
+import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
 import java.io.IOException;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
@@ -24,11 +28,20 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class BuyControllerTests {
 
     private static final String VISITOR = "abcd1234efgh5678";
-    private static final String BUYER = "you-" + VISITOR;
+    private static final AccessToken TOKEN = () -> "token-1";
+    private static final Buyer BUYER = new Buyer("you-" + VISITOR, TOKEN);
+    /** MockMvc's remote address. */
+    private static final String ADDRESS = "127.0.0.1";
     private static final UUID ORDER = UUID.randomUUID();
 
     private final BuyerProxy proxy = mock(BuyerProxy.class);
-    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new BuyController(proxy)).build();
+    private final SimTokens tokens = mock(SimTokens.class);
+    private final MockMvc mvc = MockMvcBuilders.standaloneSetup(new BuyController(proxy, tokens)).build();
+
+    @BeforeEach
+    void tokensForTheTab() {
+        when(tokens.of(BUYER.id())).thenReturn(TOKEN);
+    }
 
     @Test
     void theGatewaysStatusBodyAndRetryAfterGoThroughUnchanged() throws Exception {
@@ -65,9 +78,9 @@ class BuyControllerTests {
     @Test
     void oneEventIsReadWithTheVisitorAndKeepsItsStatus() throws Exception {
         UUID event = UUID.randomUUID();
-        when(proxy.event(BUYER, event)).thenReturn(new Proxied(200, "{\"venue\":\"Hall\"}", null));
+        when(proxy.event(ADDRESS, event)).thenReturn(new Proxied(200, "{\"venue\":\"Hall\"}", null));
         UUID unknown = UUID.randomUUID();
-        when(proxy.event(BUYER, unknown)).thenReturn(new Proxied(404, "{\"status\":404}", null));
+        when(proxy.event(ADDRESS, unknown)).thenReturn(new Proxied(404, "{\"status\":404}", null));
 
         mvc.perform(get("/api/buy/events/" + event).header("X-Visitor-Id", VISITOR))
                 .andExpect(status().isOk())
@@ -121,8 +134,8 @@ class BuyControllerTests {
     void theStoresCallsReachTheProxyWithTheEventId() throws Exception {
         UUID event = UUID.randomUUID();
         UUID category = UUID.randomUUID();
-        when(proxy.events(BUYER)).thenReturn(new Proxied(200, "[]", null));
-        when(proxy.categories(BUYER, event)).thenReturn(new Proxied(200, "[]", null));
+        when(proxy.events(ADDRESS)).thenReturn(new Proxied(200, "[]", null));
+        when(proxy.categories(ADDRESS, event)).thenReturn(new Proxied(200, "[]", null));
         when(proxy.join(BUYER, event)).thenReturn(new Proxied(200, "{\"status\":\"CLOSED\"}", null));
         when(proxy.queuePlace(BUYER, event)).thenReturn(new Proxied(200, "{\"status\":\"WAITING\"}", null));
         when(proxy.place(BUYER, event, new Place(category, 2, "t", "k", null))).thenReturn(new Proxied(202, "{}", null));

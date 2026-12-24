@@ -1,0 +1,76 @@
+# Defaults are for running from the IDE against the compose Postgres. docker-compose.yml overrides them with
+# SPRING_* and IDENTITY_* variables.
+spring:
+  application:
+    name: identity-service
+  threads:
+    virtual:
+      enabled: true
+  mvc:
+    problemdetails:
+      enabled: true
+  datasource:
+    url: jdbc:postgresql://localhost:5432/identity_db
+    username: identity_user
+    password: identity_pw
+
+server:
+  port: 8086
+
+# The lifetimes and limits below are starting values, not measured.
+identity:
+  # Written into every token; the gateway refuses any other value.
+  issuer: rebut-identity
+  audience: rebut-gateway
+  access-token-lifetime: 15m
+  # Tokens of the demo's simulated buyers. They have no refresh token; the demo asks for a new one.
+  sim-token-lifetime: 5m
+  refresh-token-lifetime: 7d
+  keys:
+    rotation-interval: 30d
+    # How often the age of the active key is checked, and retired keys and dead refresh tokens are deleted.
+    check-interval: 1h
+    # A retired key stays published this long after the longest token it could have signed has expired.
+    retention-margin: 5m
+    # The master key the private signing keys are encrypted under, base64 of 32 bytes. No default here: compose sets
+    # one, and a service run from the IDE needs the same one in its environment as whatever wrote the keys.
+    encryption-key: ${IDENTITY_KEY_ENCRYPTION_KEY:}
+  signup:
+    max-per-address: 20
+    window: 10m
+  internal:
+    # Most tokens one POST /internal/tokens may ask for.
+    max-subjects: 1000
+  admin:
+    # Created at startup when no account has this name. With no password nothing is created.
+    username: admin
+    password: ""
+
+management:
+  server:
+    # Health, metrics and key rotation stay off the main port. Compose does not publish this one.
+    port: 9086
+  tracing:
+    export:
+      otlp:
+        # Only docker-compose.tracing.yml turns this on. export.enabled=false would also drop propagation and log ids.
+        enabled: false
+    sampling:
+      # A setting, 1.0 in the tracing override. At 0 no span is recorded, but the trace id still reaches logs and the next hop.
+      probability: 0.0
+  logging:
+    export:
+      otlp:
+        # Logs are not sent to the trace backend.
+        enabled: false
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,signingkeys
+  metrics:
+    tags:
+      # Tells the services apart in Prometheus.
+      application: ${spring.application.name}
+  endpoint:
+    health:
+      show-components: always

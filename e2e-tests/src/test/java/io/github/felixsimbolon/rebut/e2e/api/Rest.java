@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.awaitility.Awaitility.await;
 
 import io.github.felixsimbolon.rebut.e2e.Stack;
+import io.github.felixsimbolon.rebut.e2e.TestTokens;
 import io.restassured.http.ContentType;
 import io.restassured.response.Response;
 import io.restassured.specification.RequestSpecification;
@@ -49,8 +50,10 @@ final class Rest {
         return given().baseUri(Stack.GATEWAY).accept(ContentType.JSON);
     }
 
+    /** With a token signed for this buyer, and an address of its own for the routes counted by address. */
     static RequestSpecification gatewayAs(String buyer) {
-        return gateway().header(BUYER, buyer);
+        return gateway().header("Authorization", "Bearer " + TestTokens.forBuyer(buyer))
+                .header("X-Forwarded-For", TestTokens.address(buyer));
     }
 
     static RequestSpecification inventory() {

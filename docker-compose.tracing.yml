@@ -44,6 +44,9 @@ services:
   fake-bank:
     environment: *tracing-env
     depends_on: *tracing-depends
+  identity-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
 
   # This directory holds the Prometheus data source of the base file again, next to Tempo's: a file added to the
   # base mount would be seen without this override too. Keep prometheus.yml in step with docker/grafana/provisioning.

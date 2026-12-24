@@ -23,7 +23,10 @@ import java.util.regex.Pattern;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-/** Buyer calls go through the gateway; admin and bank calls go straight to the service. */
+/**
+ * Buyer calls go through the gateway with a token signed for that buyer; admin and bank calls go straight to the
+ * service.
+ */
 final class Api {
 
     static final JsonMapper JSON = JsonMapper.builder().build();
@@ -109,14 +112,14 @@ final class Api {
     }
 
     static QueueView join(UUID eventId, String buyerId) {
-        return queueCall(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId + "/queue"))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId)
+        return queueCall(asBuyer(buyerId, Stack.GATEWAY + "/events/" + eventId + "/queue")
+                .timeout(Duration.ofSeconds(10))
                 .POST(HttpRequest.BodyPublishers.noBody()).build());
     }
 
     static QueueView queueStatus(UUID eventId, String buyerId) {
-        return queueCall(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId + "/queue/me"))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId).GET().build());
+        return queueCall(asBuyer(buyerId, Stack.GATEWAY + "/events/" + eventId + "/queue/me")
+                .timeout(Duration.ofSeconds(10)).GET().build());
     }
 
     /** One POST /orders carrying an admission token (or none, when the token is null), with no retry. */
@@ -230,8 +233,8 @@ final class Api {
 
     /** One GET of an event with no retry, so a test can look at a 404. */
     static Answer readEventOnce(UUID eventId) throws IOException {
-        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/events/" + eventId))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", "reader-" + UUID.randomUUID()).GET().build());
+        return exchange(asBuyer("reader-" + UUID.randomUUID(), Stack.GATEWAY + "/events/" + eventId)
+                .timeout(Duration.ofSeconds(10)).GET().build());
     }
 
     /** POST of an event with its details straight to Inventory, which is where /admin lives. */
@@ -260,33 +263,34 @@ final class Api {
                 .method("PATCH", HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(changes))).build());
     }
 
-    /** One GET of a payment code through the gateway with no retry. Any buyer id will do; the gateway only counts with it. */
-    static Answer lookupPaymentCode(String code, String anyBuyerId) throws IOException {
+    /** One GET of a payment code through the gateway with no retry. Needs no token; the name only picks an address. */
+    static Answer lookupPaymentCode(String code, String anyName) throws IOException {
         return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", anyBuyerId).GET().build());
+                .timeout(Duration.ofSeconds(10))
+                .header("X-Forwarded-For", TestTokens.address(anyName)).GET().build());
     }
 
     /** One pay by code through the gateway with no retry, so a test can look at a 410. */
-    static Answer payByCodeOnce(String code, String anyBuyerId, String key, String card) throws IOException {
+    static Answer payByCodeOnce(String code, String anyName, String key, String card) throws IOException {
         return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/payments/" + code + "/pay"))
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
-                .header("X-Buyer-Id", anyBuyerId)
+                .header("X-Forwarded-For", TestTokens.address(anyName))
                 .header("Idempotency-Key", key)
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("card", card)))).build());
     }
 
     /** One cancel through the gateway with no retry, so a test can look at a 409 or a 404. */
     static Answer cancelOrder(UUID orderId, String buyerId) throws IOException {
-        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/cancel"))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId)
+        return exchange(asBuyer(buyerId, Stack.GATEWAY + "/orders/" + orderId + "/cancel")
+                .timeout(Duration.ofSeconds(10))
                 .POST(HttpRequest.BodyPublishers.noBody()).build());
     }
 
     /** One GET of an order with no retry, so a test can look at a 429. */
     static Answer getOrderOnce(UUID orderId, String buyerId) throws IOException {
-        return exchange(HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId))
-                .timeout(Duration.ofSeconds(10)).header("X-Buyer-Id", buyerId).GET().build());
+        return exchange(asBuyer(buyerId, Stack.GATEWAY + "/orders/" + orderId)
+                .timeout(Duration.ofSeconds(10)).GET().build());
     }
 
     static void awaitOrderStatus(UUID orderId, String buyerId, String status, Duration timeout) {
@@ -345,10 +349,9 @@ final class Api {
     }
 
     private static HttpRequest payRequest(UUID orderId, String buyerId, String paymentMethod) {
-        return HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders/" + orderId + "/pay"))
+        return asBuyer(buyerId, Stack.GATEWAY + "/orders/" + orderId + "/pay")
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
-                .header("X-Buyer-Id", buyerId)
                 .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("paymentMethod", paymentMethod))))
                 .build();
     }
@@ -363,10 +366,9 @@ final class Api {
 
     private static HttpRequest placeRequest(String buyerId, String key, UUID categoryId, int quantity, String admissionToken) {
         String body = JSON.writeValueAsString(Map.of("categoryId", categoryId, "quantity", quantity));
-        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(Stack.GATEWAY + "/orders"))
+        HttpRequest.Builder request = asBuyer(buyerId, Stack.GATEWAY + "/orders")
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")
-                .header("X-Buyer-Id", buyerId)
                 .header("Idempotency-Key", key)
                 .POST(HttpRequest.BodyPublishers.ofString(body));
         if (admissionToken != null) {
@@ -429,9 +431,15 @@ final class Api {
         }
     }
 
+    /** A request for a buyer's own route or a public one; public routes ignore the token. */
+    private static HttpRequest.Builder asBuyer(String buyerId, String url) {
+        return HttpRequest.newBuilder(URI.create(url))
+                .header("Authorization", "Bearer " + TestTokens.forBuyer(buyerId))
+                .header("X-Forwarded-For", TestTokens.address(buyerId));
+    }
+
     private static JsonNode getHonouringLimit(String url, String buyerId) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url)).timeout(Duration.ofSeconds(10))
-                .header("X-Buyer-Id", buyerId).GET().build();
+        HttpRequest request = asBuyer(buyerId, url).timeout(Duration.ofSeconds(10)).GET().build();
         Instant giveUp = Instant.now().plus(PLACE_ORDER_DEADLINE);
         while (true) {
             try {

@@ -1,8 +1,10 @@
 package io.github.felixsimbolon.rebut.demo.web;
 
 import io.github.felixsimbolon.rebut.demo.account.AccountPrincipal;
+import io.github.felixsimbolon.rebut.demo.buy.Buyer;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
+import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -17,8 +19,8 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
 
 /**
- * The store's calls. Reading events is open and counted against the tab's visitor id; everything that orders or pays
- * needs a login and goes to the gateway as the account's own buyer id, so the orders follow the person to any device.
+ * The store's calls. Reading events is open and counted against the browser's address; everything that orders or pays
+ * needs a login and goes to the gateway with the account's own token, so the orders follow the person to any device.
  * The load test page keeps its tab-scoped /api/buy calls.
  */
 @RestController
@@ -38,20 +40,22 @@ class StoreController {
 
     @GetMapping("/events")
     ResponseEntity<String> events(@AuthenticationPrincipal AccountPrincipal who,
-            @RequestHeader(value = VISITOR, required = false) String visitor) {
-        return Forwarded.call(() -> proxy.events(reader(who, visitor)));
+            @RequestHeader(value = VISITOR, required = false) String visitor, HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.events(reader(who, visitor, request)));
     }
 
     @GetMapping("/events/{eventId}")
     ResponseEntity<String> event(@AuthenticationPrincipal AccountPrincipal who,
-            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId) {
-        return Forwarded.call(() -> proxy.event(reader(who, visitor), eventId));
+            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId,
+            HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.event(reader(who, visitor, request), eventId));
     }
 
     @GetMapping("/events/{eventId}/categories")
     ResponseEntity<String> categories(@AuthenticationPrincipal AccountPrincipal who,
-            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId) {
-        return Forwarded.call(() -> proxy.categories(reader(who, visitor), eventId));
+            @RequestHeader(value = VISITOR, required = false) String visitor, @PathVariable UUID eventId,
+            HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.categories(reader(who, visitor, request), eventId));
     }
 
     @PostMapping("/events/{eventId}/queue")
@@ -91,14 +95,18 @@ class StoreController {
     }
 
     /** The security rules already refuse an anonymous caller; this keeps a missing login from becoming a null pointer. */
-    private static String buyer(AccountPrincipal who) {
+    private static Buyer buyer(AccountPrincipal who) {
         if (who == null) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Log in to do this.");
         }
-        return who.buyerId();
+        return new Buyer(who.buyerId(), who.tokens());
     }
 
-    private static String reader(AccountPrincipal who, String visitor) {
-        return who != null ? who.buyerId() : BuyerProxy.visitorBuyer(visitor);
+    /** The address the read is counted against. A visitor without a login still has to name their tab. */
+    private static String reader(AccountPrincipal who, String visitor, HttpServletRequest request) {
+        if (who == null) {
+            BuyerProxy.visitorBuyer(visitor);
+        }
+        return request.getRemoteAddr();
     }
 }

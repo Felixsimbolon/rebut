@@ -9,7 +9,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -23,9 +22,6 @@ import tools.jackson.databind.json.JsonMapper;
 public class AdminProxy {
 
     private static final List<String> EVENT_DETAILS = List.of("venue", "city", "startsAt", "description");
-    private static final Pattern VISITOR_ID = Pattern.compile("[A-Za-z0-9-]{8,64}");
-    /** The buyer id for the gateway's read calls when the page sent no visitor id. */
-    private static final String ADMIN_BUYER = "demo-admin-page";
 
     private final DemoProperties props;
     private final Upstream http;
@@ -38,13 +34,13 @@ public class AdminProxy {
     }
 
     /** The events the gateway lists, newest first. Inventory's admin side has no list. */
-    public Proxied events(String visitorId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/events", reader(visitorId)));
+    public Proxied events(String address) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events", from(address)));
     }
 
     /** Name, price, total and available of each category, from the gateway's public list. */
-    public Proxied categories(String visitorId, UUID eventId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", reader(visitorId)));
+    public Proxied categories(String address, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", from(address)));
     }
 
     /** Total, available, held and sold per category, summed from the hold table by Inventory. */
@@ -183,14 +179,9 @@ public class AdminProxy {
         return new Proxied(reply.status(), json.writeValueAsString(Map.of("message", message)), null);
     }
 
-    private Map<String, String> reader(String visitorId) {
-        if (visitorId == null || visitorId.isBlank()) {
-            return Map.of("X-Buyer-Id", ADMIN_BUYER);
-        }
-        if (!VISITOR_ID.matcher(visitorId).matches()) {
-            throw new IllegalArgumentException("X-Visitor-Id must be 8 to 64 letters, digits or dashes");
-        }
-        return Map.of("X-Buyer-Id", "you-" + visitorId);
+    /** The gateway counts public reads per client address, so the browser's goes along. */
+    private static Map<String, String> from(String address) {
+        return Map.of("X-Forwarded-For", address);
     }
 
     private static String requiredName(String name) {

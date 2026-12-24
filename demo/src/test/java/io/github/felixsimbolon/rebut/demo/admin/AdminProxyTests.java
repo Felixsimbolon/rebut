@@ -210,23 +210,16 @@ class AdminProxyTests {
     }
 
     @Test
-    void theSummaryComesFromInventoryAndTheListsFromTheGatewayAsTheReader() throws Exception {
+    void theSummaryComesFromInventoryAndTheListsFromTheGatewayWithTheReadersAddress() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "[]"));
 
         proxy.summary(EVENT);
-        proxy.categories("abcd1234efgh", EVENT);
-        proxy.events("abcd1234efgh");
-        proxy.events(null);
+        proxy.categories("203.0.113.5", EVENT);
+        proxy.events("203.0.113.5");
 
         verify(http).get(INVENTORY + "/admin/events/" + EVENT + "/summary", Map.of());
-        verify(http).get(GATEWAY + "/events/" + EVENT + "/categories", Map.of("X-Buyer-Id", "you-abcd1234efgh"));
-        verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", "you-abcd1234efgh"));
-        verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", "demo-admin-page"));
-    }
-
-    @Test
-    void aBadVisitorIdIsRefused() {
-        assertThatThrownBy(() -> proxy.events("no")).isInstanceOf(IllegalArgumentException.class);
+        verify(http).get(GATEWAY + "/events/" + EVENT + "/categories", Map.of("X-Forwarded-For", "203.0.113.5"));
+        verify(http).get(GATEWAY + "/events", Map.of("X-Forwarded-For", "203.0.113.5"));
     }
 
     @Test

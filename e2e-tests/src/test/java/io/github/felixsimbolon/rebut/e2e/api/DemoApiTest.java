@@ -22,11 +22,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 /**
- * The demo service is the only place with accounts: a session cookie plus a CSRF token, then the store calls made as
- * that account. Skipped with a message when the stack was started without the demo profile.
+ * The demo's own login as the pages use it: a session cookie plus a CSRF token, with the account and its tokens in the
+ * identity service behind it, then the store calls made as that account. Skipped with a message when the stack was
+ * started without the demo profile.
  *
- * Wrong-password logins are kept to a few per run on purpose. The demo counts failures per client address (20 in
- * ten minutes) and a locked address cannot log in at all, so a lock-out test would break the tests after it.
+ * Wrong-password logins are kept to a few per run on purpose. Identity counts failures per client address (20 in ten
+ * minutes) and a locked address cannot log in at all, so a lock-out test would break the tests after it.
  */
 @Tag("system")
 class DemoApiTest {

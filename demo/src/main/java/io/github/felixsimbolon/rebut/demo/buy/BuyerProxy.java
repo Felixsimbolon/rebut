@@ -25,8 +25,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 /**
- * The calls of the Buy it yourself panel and the store, forwarded to the gateway as one buyer: a browser tab on the load test page, an account in the store. The panel never
- * talks to the gateway itself. The visitor's orders join the rush's orders, so the three promises check them too, and
+ * The calls of the Buy it yourself panel and the store, forwarded to the gateway with one buyer's token: a browser tab on
+ * the load test page, an account in the store. The panel never talks to the gateway itself. The visitor's orders join the rush's orders, so the three promises check them too, and
  * a follower keeps their status current when the page is closed.
  */
 @Component
@@ -79,63 +79,63 @@ public class BuyerProxy {
     }
 
     /** Joining again keeps the place. A CLOSED answer means this event has no room and the order needs no token. */
-    public Proxied join(String buyerId) throws IOException, InterruptedException {
-        return join(buyerId, currentRun().eventId);
+    public Proxied join(Buyer buyer) throws IOException, InterruptedException {
+        return join(buyer, currentRun().eventId);
     }
 
-    public Proxied join(String buyerId, UUID eventId) throws IOException, InterruptedException {
-        return forward(http.post(queueUrl(eventId), null, who(buyerId)));
+    public Proxied join(Buyer buyer, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.post(queueUrl(eventId), null, who(buyer)));
     }
 
-    public Proxied queuePlace(String buyerId) throws IOException, InterruptedException {
-        return queuePlace(buyerId, currentRun().eventId);
+    public Proxied queuePlace(Buyer buyer) throws IOException, InterruptedException {
+        return queuePlace(buyer, currentRun().eventId);
     }
 
-    public Proxied queuePlace(String buyerId, UUID eventId) throws IOException, InterruptedException {
-        return forward(http.get(queueUrl(eventId) + "/me", who(buyerId)));
+    public Proxied queuePlace(Buyer buyer, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(queueUrl(eventId) + "/me", who(buyer)));
     }
 
     /** Every event, newest first, as the gateway lists them. */
-    public Proxied events(String buyerId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/events", who(buyerId)));
+    public Proxied events(String address) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events", from(address)));
     }
 
     /** One event with its venue, city, start time and description, or the gateway's 404. */
-    public Proxied event(String buyerId, UUID eventId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/events/" + eventId, who(buyerId)));
+    public Proxied event(String address, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId, from(address)));
     }
 
-    public Proxied categories(String buyerId, UUID eventId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", who(buyerId)));
+    public Proxied categories(String address, UUID eventId) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/events/" + eventId + "/categories", from(address)));
     }
 
     /** This visitor's orders, newest first. The gateway scopes them by the buyer id, so no one sees another's. */
-    public Proxied orders(String buyerId) throws IOException, InterruptedException {
-        return forward(http.get(props.gatewayUrl() + "/orders", who(buyerId)));
+    public Proxied orders(Buyer buyer) throws IOException, InterruptedException {
+        return forward(http.get(props.gatewayUrl() + "/orders", who(buyer)));
     }
 
     /** The gateway answers 409 with a message when the order is no longer HELD, and 404 when it is not this buyer's. */
-    public Proxied cancel(String buyerId, UUID orderId) throws IOException, InterruptedException {
-        return forward(http.post(props.gatewayUrl() + "/orders/" + orderId + "/cancel", null, who(buyerId)));
+    public Proxied cancel(Buyer buyer, UUID orderId) throws IOException, InterruptedException {
+        return forward(http.post(props.gatewayUrl() + "/orders/" + orderId + "/cancel", null, who(buyer)));
     }
 
     /** The rush panel's order: the category must belong to the current rush's event. */
-    public Proxied place(String buyerId, Place place) throws IOException, InterruptedException {
+    public Proxied place(Buyer buyer, Place place) throws IOException, InterruptedException {
         RushRun run = currentRun();
-        return submit(buyerId, place, run, true);
+        return submit(buyer, place, run, true);
     }
 
     /**
      * The store's order, for any event. The visitor's orders on the rush's event also join the rush's tracking, so the
      * three promises check them; on any other event the gateway's answer is all there is to track.
      */
-    public Proxied place(String buyerId, UUID eventId, Place place) throws IOException, InterruptedException {
+    public Proxied place(Buyer buyer, UUID eventId, Place place) throws IOException, InterruptedException {
         RushRun run = driver.current();
         boolean inRush = run != null && run.eventId.equals(eventId);
-        return submit(buyerId, place, inRush ? run : null, false);
+        return submit(buyer, place, inRush ? run : null, false);
     }
 
-    private Proxied submit(String buyerId, Place place, RushRun run, boolean categoryInRun)
+    private Proxied submit(Buyer buyer, Place place, RushRun run, boolean categoryInRun)
             throws IOException, InterruptedException {
         int quantity = place.quantity() == null ? 0 : place.quantity();
         if (quantity < 1 || quantity > props.maxTicketsPerOrder()) {
@@ -152,7 +152,7 @@ public class BuyerProxy {
         if (categoryInRun && run.categories.stream().noneMatch(c -> c.id().equals(place.categoryId()))) {
             throw new IllegalStateException("That stand is not in the current event. Pick one again.");
         }
-        Map<String, String> headers = new HashMap<>(who(buyerId));
+        Map<String, String> headers = new HashMap<>(who(buyer));
         headers.put("Idempotency-Key", key);
         if (place.admissionToken() != null && !place.admissionToken().isBlank()) {
             headers.put("X-Admission-Token", place.admissionToken());
@@ -170,18 +170,18 @@ public class BuyerProxy {
         }
         if (reply.status() == 202 && run != null) {
             UUID orderId = UUID.fromString(json.readTree(reply.body()).path("orderId").asString());
-            OrderRecord fresh = new OrderRecord(orderId, buyerId, quantity, true);
+            OrderRecord fresh = new OrderRecord(orderId, buyer.id(), quantity, true);
             // A retry with the same key returns the same order, which already has its follower.
             if (run.addVisitorOrder(fresh) == fresh) {
-                follow(fresh);
+                follow(fresh, buyer);
             }
         }
         return forward(reply);
     }
 
     /** The order as the gateway shows it now, with this demo's clock so the page can count down to the hold deadline. */
-    public Proxied order(String buyerId, UUID orderId) throws IOException, InterruptedException {
-        Reply reply = http.get(props.gatewayUrl() + "/orders/" + orderId, who(buyerId));
+    public Proxied order(Buyer buyer, UUID orderId) throws IOException, InterruptedException {
+        Reply reply = http.get(props.gatewayUrl() + "/orders/" + orderId, who(buyer));
         if (reply.status() != 200) {
             return forward(reply);
         }
@@ -193,12 +193,12 @@ public class BuyerProxy {
         return forward(reply);
     }
 
-    public Proxied pay(String buyerId, UUID orderId, String card) throws IOException, InterruptedException {
+    public Proxied pay(Buyer buyer, UUID orderId, String card) throws IOException, InterruptedException {
         String token = card == null ? null : CARDS.get(card);
         if (token == null) {
             throw new IllegalArgumentException("The card must be one of " + new TreeSet<>(CARDS.keySet()));
         }
-        Map<String, String> headers = who(buyerId);
+        Map<String, String> headers = who(buyer);
         if (!payStarted.add(orderId)) {
             throw new IllegalStateException("This order is already paid or being paid.");
         }
@@ -239,8 +239,13 @@ public class BuyerProxy {
         return props.gatewayUrl() + "/events/" + eventId + "/queue";
     }
 
-    private static Map<String, String> who(String buyerId) {
-        return Map.of("X-Buyer-Id", buyerId);
+    private static Map<String, String> who(Buyer buyer) throws IOException, InterruptedException {
+        return Map.of("Authorization", "Bearer " + buyer.token().value());
+    }
+
+    /** A public read carries no token, only the address the gateway counts it against. */
+    private static Map<String, String> from(String address) {
+        return Map.of("X-Forwarded-For", address);
     }
 
     /** The buyer id of a browser tab with no account. The "you-" prefix keeps it apart from the simulated buyers' and the bots' ids. */
@@ -256,13 +261,13 @@ public class BuyerProxy {
     }
 
     /** The only writer of a visitor order's status, so the promises see it settle even when the page was closed. */
-    private void follow(OrderRecord order) {
+    private void follow(OrderRecord order, Buyer buyer) {
         Duration longest = props.followLimit();
         Thread.ofVirtual().name("visitor-" + order.id.toString().substring(0, 8)).start(() -> {
             long giveUp = System.nanoTime() + longest.toNanos();
             try {
                 while (System.nanoTime() < giveUp) {
-                    refresh(order);
+                    refresh(order, buyer);
                     if (settled(order)) {
                         return;
                     }
@@ -276,9 +281,9 @@ public class BuyerProxy {
         });
     }
 
-    private void refresh(OrderRecord order) throws InterruptedException {
+    private void refresh(OrderRecord order, Buyer buyer) throws InterruptedException {
         try {
-            Reply reply = http.get(props.gatewayUrl() + "/orders/" + order.id, Map.of("X-Buyer-Id", order.buyerId));
+            Reply reply = http.get(props.gatewayUrl() + "/orders/" + order.id, who(buyer));
             if (reply.status() == 200) {
                 order.update(json.readTree(reply.body()).path("status").asString());
             }

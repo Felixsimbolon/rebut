@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.demo.rush;
 import io.github.felixsimbolon.rebut.demo.DemoProperties;
 import io.github.felixsimbolon.rebut.demo.Upstream;
 import io.github.felixsimbolon.rebut.demo.Upstream.Reply;
+import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
 import io.github.felixsimbolon.rebut.demo.rush.Phases.Phase;
 import io.github.felixsimbolon.rebut.demo.rush.RushRun.CategoryRef;
 import java.io.IOException;
@@ -18,8 +19,8 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * What one buyer and one bot do, modelled on the load test's simulation: a buyer joins the queue if there is a room,
- * orders with the token, waits for held or sold out, pays, and follows the order to its end. A bot posts orders in a
- * loop with no token.
+ * orders with the admission token, waits for held or sold out, pays, and follows the order to its end. A bot posts
+ * orders in a loop without joining the queue. Both are signed in with tokens minted for simulated buyers.
  */
 final class Buyers {
 
@@ -43,12 +44,23 @@ final class Buyers {
     private final Upstream http;
     private final JsonMapper json;
     private final EventLog log;
+    private final SimTokens tokens;
 
-    Buyers(DemoProperties props, Upstream http, JsonMapper json, EventLog log) {
+    Buyers(DemoProperties props, Upstream http, JsonMapper json, EventLog log, SimTokens tokens) {
         this.gateway = props.gatewayUrl();
         this.http = http;
         this.json = json;
         this.log = log;
+        this.tokens = tokens;
+    }
+
+    // Identity only mints ids that start with rush- or you-, so a simulated buyer can never pass for an account.
+    static String buyerId(RushRun run, int index) {
+        return "rush-" + run.id + "-" + index;
+    }
+
+    static String botId(RushRun run, int index) {
+        return "rush-bot-" + run.id + "-" + index;
     }
 
     void buyer(RushRun run, int index, long arriveAfterMillis) {
@@ -56,8 +68,7 @@ final class Buyers {
         OrderRecord record = null;
         try {
             Thread.sleep(arriveAfterMillis);
-            String buyerId = "demo-" + run.id + "-" + index;
-            Map<String, String> who = Map.of("X-Buyer-Id", buyerId);
+            String who = buyerId(run, index);
             Random random = ThreadLocalRandom.current();
             int quantity = 1 + random.nextInt(4);
             CategoryRef category = pick(run, random);
@@ -103,7 +114,7 @@ final class Buyers {
                     return;
                 }
             }
-            record = new OrderRecord(orderId, buyerId, quantity);
+            record = new OrderRecord(orderId, who, quantity);
             run.orders.put(orderId, record);
 
             String status = await(record, who, HELD_OR_SOLD_OUT);
@@ -130,12 +141,12 @@ final class Buyers {
     }
 
     void bot(RushRun run, int index, Duration lasts) {
-        String botId = "bot-" + run.id + "-" + index;
+        String who = botId(run, index);
         long end = System.nanoTime() + lasts.toNanos();
         Random random = ThreadLocalRandom.current();
         try {
             while (System.nanoTime() < end) {
-                placeOrder(run.botOrders, run.botLatency, Map.of("X-Buyer-Id", botId), UUID.randomUUID().toString(), pick(run, random), 1, "");
+                placeOrder(run.botOrders, run.botLatency, who, UUID.randomUUID().toString(), pick(run, random), 1, "");
                 pause(BOT_PAUSE);
             }
         } catch (InterruptedException e) {
@@ -144,12 +155,12 @@ final class Buyers {
     }
 
     /** A token, an empty string when the room is closed, or null when the queue says sold out. */
-    private String joinQueue(RushRun run, Map<String, String> who) throws InterruptedException, GaveUp {
+    private String joinQueue(RushRun run, String who) throws InterruptedException, GaveUp {
         String base = gateway + "/events/" + run.eventId + "/queue";
         long giveUp = System.nanoTime() + QUEUE_GIVE_UP.toNanos();
         boolean joined = false;
         while (true) {
-            Reply reply = joined ? tryGet(base + "/me", who) : tryPost(base, null, who);
+            Reply reply = joined ? tryGet(base + "/me", who) : tryPost(base, null, who, Map.of());
             Duration wait = POLL;
             if (reply != null && reply.status() == 200) {
                 JsonNode view = json.readTree(reply.body());
@@ -182,22 +193,24 @@ final class Buyers {
         }
     }
 
-    private Reply placeOrder(Tally tally, Latency latency, Map<String, String> who, String key, CategoryRef category, int quantity, String token)
+    private Reply placeOrder(Tally tally, Latency latency, String who, String key, CategoryRef category, int quantity, String token)
             throws InterruptedException {
-        Map<String, String> headers = new HashMap<>(who);
+        Map<String, String> headers = new HashMap<>();
         headers.put("Idempotency-Key", key);
         if (!token.isEmpty()) {
             headers.put("X-Admission-Token", token);
         }
         String body = json.writeValueAsString(Map.of("categoryId", category.id(), "quantity", quantity));
+        // Fetched first, so a slow mint is not counted as the gateway's latency.
+        mintedAhead(who);
         long sent = System.nanoTime();
-        Reply reply = tryPost(gateway + "/orders", body, headers);
+        Reply reply = tryPost(gateway + "/orders", body, who, headers);
         latency.record(System.nanoTime() - sent);
         tally.record(reply == null ? 0 : reply.status());
         return reply;
     }
 
-    private String await(OrderRecord order, Map<String, String> who, Set<String> until) throws InterruptedException, GaveUp {
+    private String await(OrderRecord order, String who, Set<String> until) throws InterruptedException, GaveUp {
         long giveUp = System.nanoTime() + GIVE_UP.toNanos();
         while (true) {
             Reply reply = tryGet(gateway + "/orders/" + order.id, who);
@@ -218,11 +231,11 @@ final class Buyers {
         }
     }
 
-    private void pay(UUID orderId, Map<String, String> who, String method) throws InterruptedException, GaveUp {
+    private void pay(UUID orderId, String who, String method) throws InterruptedException, GaveUp {
         String body = json.writeValueAsString(Map.of("paymentMethod", method));
         long giveUp = System.nanoTime() + GIVE_UP.toNanos();
         while (true) {
-            Reply reply = tryPost(gateway + "/orders/" + orderId + "/pay", body, who);
+            Reply reply = tryPost(gateway + "/orders/" + orderId + "/pay", body, who, Map.of());
             if (reply != null && reply.status() == 202) {
                 return;
             }
@@ -267,18 +280,32 @@ final class Buyers {
         }
     }
 
-    // A refused connection or a timeout is an answer too: callers retry, so it comes back as null.
-    private Reply tryGet(String url, Map<String, String> headers) throws InterruptedException {
+    private Map<String, String> signed(String who, Map<String, String> headers) throws IOException, InterruptedException {
+        Map<String, String> signed = new HashMap<>(headers);
+        signed.put("Authorization", "Bearer " + tokens.token(who));
+        return signed;
+    }
+
+    private void mintedAhead(String who) throws InterruptedException {
         try {
-            return http.get(url, headers);
+            tokens.token(who);
+        } catch (IOException e) {
+            // The send that follows fails the same way and is counted there.
+        }
+    }
+
+    // A refused connection, a timeout or no token is an answer too: callers retry, so it comes back as null.
+    private Reply tryGet(String url, String who) throws InterruptedException {
+        try {
+            return http.get(url, signed(who, Map.of()));
         } catch (IOException e) {
             return null;
         }
     }
 
-    private Reply tryPost(String url, String body, Map<String, String> headers) throws InterruptedException {
+    private Reply tryPost(String url, String body, String who, Map<String, String> headers) throws InterruptedException {
         try {
-            return http.post(url, body, headers);
+            return http.post(url, body, signed(who, headers));
         } catch (IOException e) {
             return null;
         }

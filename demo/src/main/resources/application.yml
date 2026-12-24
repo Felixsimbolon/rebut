@@ -8,6 +8,7 @@ spring:
     problemdetails:
       enabled: true
   # Defaults are for running from the IDE against the compose Postgres; docker-compose.yml overrides them with SPRING_* variables.
+  # Accounts live in identity now; demo_db and its users table are left as they were and not written to.
   datasource:
     url: jdbc:postgresql://localhost:5432/demo_db
     username: demo_user
@@ -24,14 +25,6 @@ server:
         same-site: lax
       timeout: 12h
 
-rebut:
-  demo:
-    admin:
-      # The admin account is created at startup when no account has this name. With no password nothing is created.
-      # docker-compose.yml sets a documented local default; set your own anywhere that is not your own machine.
-      username: admin
-      password: ""
-
 management:
   endpoints:
     web:
@@ -43,6 +36,11 @@ demo:
   gateway-url: http://gateway:8080
   management-url: http://gateway:9081
   inventory-url: http://inventory-service:8080
+  # Accounts and tokens. The browser never sees the tokens; they stay in the server session.
+  identity:
+    url: http://identity-service:8080
+    # A token this close to its expiry is replaced before it is used. A starting value, not measured.
+    refresh-margin: 1m
   bank-url: http://fake-bank:8080
   # Every service serves /actuator/prometheus; the gateway serves it on its management port.
   metrics:

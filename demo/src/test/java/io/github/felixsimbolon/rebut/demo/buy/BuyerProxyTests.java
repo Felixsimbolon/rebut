@@ -40,7 +40,10 @@ class BuyerProxyTests {
 
     private static final String GATEWAY = "http://gateway:8080";
     private static final String VISITOR = "abcd1234efgh5678";
-    private static final String BUYER = "you-" + VISITOR;
+    private static final Buyer BUYER = new Buyer("you-" + VISITOR, () -> "token-1");
+    private static final Map<String, String> WHO = Map.of("Authorization", "Bearer token-1");
+    private static final String ADDRESS = "203.0.113.5";
+    private static final Map<String, String> FROM = Map.of("X-Forwarded-For", ADDRESS);
     private static final UUID EVENT = UUID.randomUUID();
     private static final UUID NORTH = UUID.randomUUID();
     private static final UUID ORDER = UUID.randomUUID();
@@ -82,7 +85,7 @@ class BuyerProxyTests {
 
         assertThat(joined.status()).isEqualTo(200);
         assertThat(joined.body()).contains("WAITING");
-        verify(http).post(eq(GATEWAY + "/events/" + EVENT + "/queue"), isNull(), eq(Map.of("X-Buyer-Id", BUYER)));
+        verify(http).post(eq(GATEWAY + "/events/" + EVENT + "/queue"), isNull(), eq(WHO));
     }
 
     @Test
@@ -91,7 +94,7 @@ class BuyerProxyTests {
 
         proxy.queuePlace(BUYER);
 
-        verify(http).get(GATEWAY + "/events/" + EVENT + "/queue/me", Map.of("X-Buyer-Id", BUYER));
+        verify(http).get(GATEWAY + "/events/" + EVENT + "/queue/me", WHO);
     }
 
     @Test
@@ -107,7 +110,7 @@ class BuyerProxyTests {
         for (String bad : new String[] {null, "", "short", "has space in it!", "x".repeat(65), "a/../b/../cccc"}) {
             assertThatThrownBy(() -> BuyerProxy.visitorBuyer(bad)).isInstanceOf(IllegalArgumentException.class);
         }
-        assertThat(BuyerProxy.visitorBuyer(VISITOR)).isEqualTo(BUYER);
+        assertThat(BuyerProxy.visitorBuyer(VISITOR)).isEqualTo(BUYER.id());
     }
 
     @Test
@@ -121,7 +124,7 @@ class BuyerProxyTests {
         ArgumentCaptor<Map<String, String>> headers = ArgumentCaptor.captor();
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(http).post(eq(GATEWAY + "/orders"), body.capture(), headers.capture());
-        assertThat(headers.getValue()).containsEntry("X-Buyer-Id", BUYER).containsEntry("Idempotency-Key", "key-1")
+        assertThat(headers.getValue()).containsEntry("Authorization", "Bearer token-1").containsEntry("Idempotency-Key", "key-1")
                 .containsEntry("X-Admission-Token", "token-1");
         assertThat(body.getValue()).contains(NORTH.toString()).contains("\"quantity\":2");
         OrderRecord tracked = run.orders.get(ORDER);
@@ -250,7 +253,7 @@ class BuyerProxyTests {
         await().atMost(Duration.ofSeconds(5)).until(() -> "CONFIRMED".equals(run.orders.get(ORDER).status()));
         assertThat(run.orders.get(ORDER).finalAtNanos()).isNotZero();
         Thread.sleep(150);
-        verify(http, times(3)).get(eq(GATEWAY + "/orders/" + ORDER), eq(Map.of("X-Buyer-Id", BUYER)));
+        verify(http, times(3)).get(eq(GATEWAY + "/orders/" + ORDER), eq(WHO));
     }
 
     @Test
@@ -292,7 +295,7 @@ class BuyerProxyTests {
         for (Map.Entry<String, String> card : tokens.entrySet()) {
             UUID order = UUID.randomUUID();
             proxy.pay(BUYER, order, card.getKey());
-            verify(http).post(eq(GATEWAY + "/orders/" + order + "/pay"), contains(card.getValue()), eq(Map.of("X-Buyer-Id", BUYER)));
+            verify(http).post(eq(GATEWAY + "/orders/" + order + "/pay"), contains(card.getValue()), eq(WHO));
         }
     }
 
@@ -335,32 +338,32 @@ class BuyerProxyTests {
     private static final UUID FLOOR = UUID.randomUUID();
 
     @Test
-    void theStoreListsEventsAndCategoriesThroughTheGatewayAsTheVisitor() throws Exception {
+    void theStoreListsEventsAndCategoriesWithTheVisitorsAddressAndNoToken() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "[]"));
 
-        proxy.events(BUYER);
-        proxy.categories(BUYER, OTHER_EVENT);
+        proxy.events(ADDRESS);
+        proxy.categories(ADDRESS, OTHER_EVENT);
 
-        verify(http).get(GATEWAY + "/events", Map.of("X-Buyer-Id", BUYER));
-        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/categories", Map.of("X-Buyer-Id", BUYER));
+        verify(http).get(GATEWAY + "/events", FROM);
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/categories", FROM);
     }
 
     @Test
-    void oneEventIsReadThroughTheGatewayAsTheVisitor() throws Exception {
+    void oneEventIsReadWithTheVisitorsAddress() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"venue\":\"Hall\"}"));
 
-        Proxied event = proxy.event(BUYER, OTHER_EVENT);
+        Proxied event = proxy.event(ADDRESS, OTHER_EVENT);
 
         assertThat(event.status()).isEqualTo(200);
         assertThat(event.body()).contains("Hall");
-        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT, Map.of("X-Buyer-Id", BUYER));
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT, FROM);
     }
 
     @Test
     void anUnknownEventKeepsTheGatewaysNotFound() throws Exception {
         when(http.get(anyString(), anyMap())).thenReturn(reply(404, "{\"status\":404}"));
 
-        assertThat(proxy.event(BUYER, OTHER_EVENT).status()).isEqualTo(404);
+        assertThat(proxy.event(ADDRESS, OTHER_EVENT).status()).isEqualTo(404);
     }
 
     @Test
@@ -372,8 +375,8 @@ class BuyerProxyTests {
         proxy.join(BUYER, OTHER_EVENT);
         proxy.queuePlace(BUYER, OTHER_EVENT);
 
-        verify(http).post(GATEWAY + "/events/" + OTHER_EVENT + "/queue", null, Map.of("X-Buyer-Id", BUYER));
-        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/me", Map.of("X-Buyer-Id", BUYER));
+        verify(http).post(GATEWAY + "/events/" + OTHER_EVENT + "/queue", null, WHO);
+        verify(http).get(GATEWAY + "/events/" + OTHER_EVENT + "/queue/me", WHO);
     }
 
     @Test
@@ -419,7 +422,7 @@ class BuyerProxyTests {
 
         assertThat(mine.status()).isEqualTo(200);
         assertThat(mine.body()).contains("HELD");
-        verify(http).get(GATEWAY + "/orders", Map.of("X-Buyer-Id", BUYER));
+        verify(http).get(GATEWAY + "/orders", WHO);
     }
 
     @Test
@@ -430,7 +433,7 @@ class BuyerProxyTests {
 
         assertThat(cancelled.status()).isEqualTo(200);
         assertThat(cancelled.body()).contains("CANCELLED");
-        verify(http).post(GATEWAY + "/orders/" + ORDER + "/cancel", null, Map.of("X-Buyer-Id", BUYER));
+        verify(http).post(GATEWAY + "/orders/" + ORDER + "/cancel", null, WHO);
     }
 
     @Test

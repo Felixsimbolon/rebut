@@ -1,6 +1,6 @@
 # Rebut
 
-Rebut is a backend for selling concert tickets when thousands of buyers try to buy a limited number at the same moment. There is no frontend; everything is used through the API. Buyers come in through a gateway, hold tickets in Inventory, pay through a fake bank and are told the outcome; the Java services behind the gateway talk through Kafka and RabbitMQ and each keeps its own database.
+Rebut is a backend for selling concert tickets when thousands of buyers try to buy a limited number at the same moment. There is no frontend; everything is used through the API. Buyers sign in with an identity service, come in through a gateway that checks their signed token, hold tickets in Inventory, pay through a fake bank and are told the outcome; the Java services behind the gateway talk through Kafka and RabbitMQ and each keeps its own database.
 
 ## The three promises
 
@@ -31,7 +31,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 - Mail failure, one run each. With Mailpit stopped, a confirmed order's send failed, the listener's retries ran out and the job went to the dead letter queue. After Mailpit was started again nothing arrived, which is the design above: no replay. The full address did not appear in any container's log of that run (counted over `docker compose logs`, 0 hits); the logs showed `l***@example.com`. With Mailpit paused instead, so that sends hung, and resumed right after the order was confirmed, one mail arrived and `notification.jobs` was empty again.
 - `docker compose --profile demo up --build --wait` ended with exit 1 and "rebut-demo-1 is unhealthy" in that run, because the demo service took 65 seconds to start on a busy machine; it was healthy shortly after and `up` without `--wait` is not affected. On 2026-11-29 the demo started in 44 seconds on an idle stack (the JVM reported 18.6 seconds of it), so the 65 seconds was not reproduced and its cause was not found.
 
-**Not run:** the panel through the waiting room, the slow and never-answers cards, a visitor order that expires and is refunded, the visitor's seats in the Stadium tab, bots, a second browser tab, a phone-sized screen, the email's text read in a mail client other than Mailpit, and any address that is not at `example.com`.
+**Not run:** the [identity service](#identity) and the gateway's token check against the compose stack (their unit and module tests that need no Docker passed on the laptop; the Testcontainers tests and the e2e cases are written and have not been run there), the panel through the waiting room, the slow and never-answers cards, a visitor order that expires and is refunded, the visitor's seats in the Stadium tab, bots, a second browser tab, a phone-sized screen, the email's text read in a mail client other than Mailpit, and any address that is not at `example.com`.
 
 **Not measured:**
 
@@ -50,7 +50,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 - [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
 - [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [paying](#paying), [telling the buyer](#telling-the-buyer)
-- [In front of the services](#in-front-of-the-services): [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [Pattern B](#pattern-b-a-redis-counter-in-front)
+- [In front of the services](#in-front-of-the-services): [identity](#identity), [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [Pattern B](#pattern-b-a-redis-counter-in-front)
 - [Observability](#observability): [metrics](#metrics-and-dashboards), [tracing](#tracing)
 - [Tests](#tests)
 - [Measured results](#measured-results)
@@ -66,7 +66,8 @@ flowchart LR
     buyer([Buyer])
 
     subgraph spring["Spring services"]
-        gw["Gateway<br/>routes, rate limit,<br/>waiting room"]
+        gw["Gateway<br/>token check, routes,<br/>rate limit, waiting room"]
+        identity["Identity<br/>accounts, tokens"]
         order["Order"]
         inv["Inventory"]
         pay["Payment"]
@@ -79,6 +80,7 @@ flowchart LR
         idb[("inventory_db")]
         pdb[("payment_db")]
         ndb[("notification_db")]
+        iddb[("identity_db")]
     end
 
     kafka{{"Kafka<br/>inventory.* and payment.* topics"}}
@@ -94,6 +96,8 @@ flowchart LR
     gw --> order
     gw --> inv
     gw --> redis
+    gw -->|"/auth, public keys"| identity
+    identity --> iddb
     inv --> redis
     pay -->|"charge, lookup, refund"| bank
 
@@ -112,6 +116,7 @@ flowchart LR
     order -.->|"stock counter, Pattern B"| redis
     order -.->|"available count, Pattern B"| inv
     demo -.->|"buyers and bots"| gw
+    demo -.->|"accounts and tokens"| identity
     demo -.->|"kill and start<br/>through the Docker socket"| spring
     prom -.->|"scrapes metrics"| spring
     graf -.-> prom
@@ -142,9 +147,11 @@ The first build downloads every Maven dependency and takes several minutes. Late
 | RabbitMQ | 5672, management UI on 15672 | |
 | Mailpit | the inbox at http://localhost:8025, on this computer only | the container's own check |
 
-Mailpit catches the confirmation emails that Notification sends and shows them in a web inbox at http://localhost:8025; its SMTP port stays inside the network and nothing is delivered outside it. The gateway is the only Spring service with a host port. Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
+Each service that uses Postgres has its own database and user. The `db-init` service creates the ones that are missing and exits, and those services wait for it, so a volume made before a database existed only needs the next `up`. It runs `docker/postgres/init/01-service-databases.sh`, the script Postgres itself runs on an empty volume; an existing user keeps its password.
 
-Once it is up, create an event and its categories as shown in [Inventory](#inventory), then place an order as shown in [Placing an order](#placing-an-order). A waiting room is opened as shown in [Waiting room](#waiting-room).
+Mailpit catches the confirmation emails that Notification sends and shows them in a web inbox at http://localhost:8025; its SMTP port stays inside the network and nothing is delivered outside it. The gateway is the only Spring service with a host port. Identity, Inventory, Order, Payment, Notification, the fake bank and Redis are reachable inside the compose network only; the infrastructure ports stay open so a service can be run from the IDE. `docker compose ps` shows each service's health. To call a service directly, for example Inventory's admin API, run `curl` inside its container as shown in [Inventory](#inventory); the e2e and load compose files open the service ports their tests need.
+
+Once it is up, create an event and its categories as shown in [Inventory](#inventory), then sign up and place an order as shown in [Placing an order](#placing-an-order). A waiting room is opened as shown in [Waiting room](#waiting-room).
 
 To work on one service from the IDE, start only the infrastructure and run that service's main class. Its defaults point at `localhost`. Redis has no host port, so Inventory run this way works without its category cache.
 
@@ -199,7 +206,7 @@ Grafana at http://localhost:3000 gets Tempo as a second data source, and Tempo's
 docker compose --profile demo up --build
 ```
 
-Then open http://localhost:8085 for the store; the page that runs a rush is http://localhost:8085/rush.html (see [Live demo](#live-demo)). The admin account for Manage events is `admin` with the password `admin-local-pw`, a public default for your own machine only: set `DEMO_ADMIN_USERNAME` and `DEMO_ADMIN_PASSWORD` before the first start to choose others (see [Accounts](#accounts)). The demo keeps its accounts in its own database, `demo_db`, which the Postgres init script creates only on an empty volume: a volume made before accounts existed needs `docker compose down -v` once. Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
+Then open http://localhost:8085 for the store; the page that runs a rush is http://localhost:8085/rush.html (see [Live demo](#live-demo)). The admin account for Manage events is `admin` with the password `admin-local-pw`, a public default for your own machine only: set `DEMO_ADMIN_USERNAME` and `DEMO_ADMIN_PASSWORD` before the first start to choose others (see [Accounts](#accounts)). Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
 
 ### Tests and load tests
 
@@ -246,14 +253,20 @@ An order is placed and its tickets held, then paid for, then confirmed. The sect
 ### Placing an order
 
 ```sh
+# Sign up once; later, POST /auth/login with the same username and password. Both answer with an access token.
+TOKEN=$(curl -s -X POST localhost:8080/auth/signup -H 'Content-Type: application/json' \
+  -d '{"username":"alice","password":"correct-horse-1"}' | sed -n 's/.*"accessToken":"\([^"]*\)".*/\1/p')
+
 curl -i -X POST localhost:8080/orders \
-  -H 'X-Buyer-Id: alice' -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
   -d '{"categoryId":"<id>","quantity":2}'
 # 202 Accepted, Location: /orders/<orderId>
 
-curl localhost:8080/orders/<orderId> -H 'X-Buyer-Id: alice'
+curl localhost:8080/orders/<orderId> -H "Authorization: Bearer $TOKEN"
 # {"orderId":"...","status":"HELD","holdExpiresAt":"...", ...}
 ```
+
+The buyer of an order is the account the token was signed for (see [Identity](#identity)). The token lasts 15 minutes; after that, log in again or use the refresh token from the same answer.
 
 The body may also carry an optional `"email"`: where the confirmation email goes (see [Telling the buyer](#telling-the-buyer)). The first answer comes at once and the buyer's app asks again until the order is settled. Order statuses so far: `PENDING`, `HELD`, `SOLD_OUT`, `FAILED` (unknown category), `EXPIRED`. Sending the same `Idempotency-Key` again with the same body returns the same order; with a different body it is refused with 422.
 
@@ -289,7 +302,7 @@ Order asks for holds, confirms and releases through Kafka. The admin API creates
 ```sh
 docker compose exec inventory-service curl -s -X POST localhost:8080/admin/events -H 'Content-Type: application/json' -d '{"name":"Concert"}'
 docker compose exec inventory-service curl -s -X POST localhost:8080/admin/events/{eventId}/categories -H 'Content-Type: application/json' -d '{"name":"CAT 1","total":100,"price":150000}'
-curl localhost:8080/events/{eventId}/categories -H 'X-Buyer-Id: alice'
+curl localhost:8080/events/{eventId}/categories
 ```
 
 `GET /admin/events/{eventId}/summary` gives total, available, held and sold per category, summed from the hold table in one statement and never from the cache; the live demo reads it.
@@ -313,7 +326,7 @@ The category list is served from a short-lived Redis cache, so the remaining cou
 ### Paying
 
 ```sh
-curl -i -X POST localhost:8080/orders/<orderId>/pay   -H 'X-Buyer-Id: alice' -H 'Content-Type: application/json'   -d '{"paymentMethod":"tok_ok"}'
+curl -i -X POST localhost:8080/orders/<orderId>/pay -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"paymentMethod":"tok_ok"}'
 # 202 Accepted; poll GET /orders/<orderId> until CONFIRMED
 ```
 
@@ -373,11 +386,69 @@ Known limit: a charge request delayed in the network could, in theory, reach a r
 
 ## In front of the services
 
+### Identity
+
+`identity-service` owns the accounts and signs the tokens that say who a buyer is. Before it existed the gateway believed a plain `X-Buyer-Id` header from anyone, and the accounts lived inside the demo's backend, where they protected the demo's pages and nothing else. It is a separate service so that the gateway and every client trust one issuer, and so that password hashes and signing keys are in a database only it can open (`identity_db`, user `identity_user`).
+
+| Call | Body | Answer |
+| --- | --- | --- |
+| `POST /auth/signup` | `username`, `password`, optional `email` | 201 with tokens; 400, 409 or 429 |
+| `POST /auth/login` | `username`, `password` | 200 with tokens; 401 or 429 |
+| `POST /auth/refresh` | `refreshToken` | 200 with tokens; 401 |
+| `POST /auth/logout` | `refreshToken` | 204 |
+| `GET /auth/me` | `Authorization: Bearer` | 200 with the account; 401 |
+
+Buyers reach these through the gateway. The answer with tokens is `accessToken`, `tokenType`, `expiresAt`, `expiresIn`, `refreshToken` and `account` (`id`, `username`, `role`, `email`).
+
+**Accounts.** A username is 3 to 32 characters of `a-z 0-9 . _ -`, kept in lowercase; a password is at least 8 characters and at most 72 bytes, because BCrypt reads no more; the email is optional. Passwords are stored as BCrypt hashes. A wrong password and an unknown name get the same message. After 5 wrong passwords for one username, or 20 from one address, within 10 minutes, logging in answers 429 with `Retry-After`. Sign up takes at most 20 accounts per address in 10 minutes (`identity.signup.max-per-address` and `identity.signup.window`). Both sets of numbers are starting values, not measured; the counts are in memory and start over with the service, and a per-username limit means someone else can keep a username locked for that window. One admin account is created at startup from `identity.admin.username` and `identity.admin.password` when no account has that name; an existing account is never changed.
+
+**Access tokens** are JWTs signed with RS256, valid for 15 minutes. The header carries `kid`; the claims are `sub` (`user-<account id>`, which Order, Inventory and the waiting room see as the buyer id), `iss` (`rebut-identity`), `aud` (`rebut-gateway`), `exp`, `iat`, `jti` and `role` (`USER` or `ADMIN`). The public keys are at `GET /.well-known/jwks.json` on identity, which the gateway does not route.
+
+**The gateway verifies them itself** and calls identity only to fetch keys: signature, `exp` with 5 seconds of clock skew, `iss` and `aud`. It removes any `X-Buyer-Id` the client sent, sets it from `sub` and does not forward the token. A missing, forged or expired token on a buyer route is 401 with `WWW-Authenticate: Bearer`. The keys are cached: an unknown `kid` makes the gateway fetch them again, at most once every 3 seconds, and it refreshes them after 5 minutes. When it meets a `kid` it does not know and cannot read the keys, it answers 503 with `Retry-After`; tokens signed with a key it already holds keep working while identity is down. These durations are under `gateway.auth` and are starting values, not measured.
+
+The price of checking locally is that **an access token cannot be revoked**. Logging out, or the theft detection below, ends the refresh tokens, but an access token already handed out is accepted until it expires, up to 15 minutes later. A change of role also shows from the next token. Asking identity on every request would close that and would make identity a single point of failure for every order.
+
+**Refresh tokens** are 32 random bytes, stored only as a SHA-256 hash, valid for 7 days and good for one use: each refresh answers with a new one. All tokens descended from one login form a family. A token presented a second time means somebody else has a copy, and there is no telling which holder is the thief, so the whole family is revoked and the answer is 401. Logging out revokes the family too. The cost is that a client which retries a refresh after losing the answer looks the same as a thief and has to log in again. The 7 days count from each new token, so a family that is used keeps living.
+
+**Signing keys** are in the `signing_key` table. One is active; a partial unique index keeps two instances starting at once from both creating one. The first is generated on first start, and a new one every 30 days (`identity.keys.rotation-interval`) or on demand on the management port, which is not published:
+
+```sh
+docker compose exec identity-service curl -s -X POST localhost:9086/actuator/signingkeys   # rotate
+docker compose exec identity-service curl -s localhost:9086/actuator/signingkeys           # active and published kids
+```
+
+A retired key stays published until the access token lifetime plus 5 minutes has passed, so tokens signed just before a rotation keep working. A gateway that fetched the keys within the last 3 seconds refuses the new `kid` until that interval is over. Rotation is not revocation: after it a leaked key stays trusted for those 20 minutes.
+
+**Revoking a leaked key** deletes it and, when it was the signing one, makes a new one at once:
+
+```sh
+docker compose exec identity-service curl -s -X DELETE localhost:9086/actuator/signingkeys/<kid>
+docker compose exec gateway curl -s -X POST localhost:9081/actuator/issuerkeys   # each gateway instance
+```
+
+Identity stops publishing and accepting the key with the first command. The gateway still has it cached: the second command drops it immediately. Without it, the gateway drops it when it first meets a token signed with the new key, and in any case on the first request after its cached keys are 5 minutes old (`gateway.auth.jwks-max-age`). While identity cannot be reached the gateway keeps what it has, the revoked key included. Every access token signed with that key is refused, the honest ones too. Refresh tokens still work, so an API client refreshes and goes on; in the demo a logged-in visitor is logged out at the next page load and logs in again, and simulated buyers of a running rush are refused for up to 5 minutes, until the demo asks for new tokens.
+
+**The private keys are encrypted in the database** (envelope encryption). In plain words: each private key is locked in its own box with a key made only for it (the data key, AES-GCM), and that small data key is then locked with one master key, `IDENTITY_KEY_ENCRYPTION_KEY`, which is not in the database. The table holds only the two locked things, so a stolen database or backup cannot sign tokens by itself. `docker-compose.yml` sets a public local default, `docker-compose.public.yml` refuses to start without your own value (`openssl rand -base64 32`), and `deploy/gcp` generates one on the VM. A service run from the IDE needs the variable set too. With another master key than the one the rows were written under, identity does not start and says so; restore the old value, or delete the rows of `signing_key` and restart, which makes a new key. Changing the master key on purpose is that same procedure: there is no re-wrapping step.
+
+The tradeoff that remains: the master key sits in an environment variable, so whoever can read the container's settings (or `rebut.env` on the VM) and the database has everything, and identity itself holds the decrypted private key in memory. A real system would keep the master key in a KMS or an HSM, which unwraps data keys without ever handing the key out.
+
+**The demo keeps the tokens on its side.** It stays the backend of its pages: the browser has the `REBUT_SESSION` cookie and the CSRF token, and the access and refresh tokens are only in the server session, never sent to the browser. The demo refreshes the access token shortly before it expires and revokes the family at log out. Refreshing is single-flight per session: a second request of the same browser that arrives during a refresh waits and takes its result, a failed one too, so two requests never send the same refresh token and get the login revoked as theft. A script injected into a page therefore finds no token to take away, although it could still act through the open session.
+
+**Tokens for simulated buyers.** A rush has buyers that are not accounts. `POST /internal/tokens` on identity, with `{"subjects":["rush-...", "you-..."]}`, returns tokens with `role` `BUYER_SIM` that last 5 minutes, up to 1,000 per call. The gateway does not route it and it has no authentication: **anything inside the compose network can call it** and place orders as any simulated buyer, though not as an account, because `user-` subjects are refused. That is the same trust the Inventory admin API gets. A real system would make the demo authenticate to identity.
+
+**The test issuer.** The e2e tests and the load runs need many buyers, and signing each one up would measure identity instead of the purchase flow, so they sign their own tokens with a key pair that exists only for tests (`test-only-jwt-private-key.txt` in the test resources of `e2e-tests`, `load-tests` and `gateway`). `docker-compose.e2e.yml` and `docker-compose.load.yml` mount the public half into the gateway and set `gateway.auth.extra-public-keys`; `docker-compose.yml` and `docker-compose.public.yml` do not. The private key is in this public repository, so **a gateway started with either test override accepts a token from anyone**: never use them on a server others can reach.
+
+#### Accounts from before
+
+Accounts made before the identity service existed are in `demo_db` and are **not migrated**: sign up again. The demo no longer reads or writes that database.
+
+A Postgres volume from before needs nothing done by hand for the new database: the one-shot `db-init` service creates whatever database or user is missing at every start (see [The base stack](#the-base-stack)).
+
 ### Gateway and rate limit
 
-Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
+Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory, and `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and `GET /auth/me` to [Identity](#identity). The buyer routes, which need a token, are `/orders/**`, `POST /events/{id}/queue` and `GET /events/{id}/queue/me`; the rest are public. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
 
-**What is limited.** Each buyer, named by the `X-Buyer-Id` header (a request without it is refused with 400), has two token buckets in Redis. The write bucket covers `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel` and `POST /payments/{code}/pay`; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. The id is a plain header with no authentication, so this limits a client that keeps one id, not one that invents a new id for every request.
+**What is limited.** Each buyer, taken from the access token, has two token buckets in Redis; on the public routes the buckets belong to the client's address instead. The write bucket covers `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `POST /payments/{code}/pay` and the `POST /auth/**` calls; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. The address is the connection's own, or the one in `X-Forwarded-For` when the connection comes from a proxy named in `gateway.trusted-proxies` (compose names the demo), so a client cannot choose its own. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. A new buyer id now costs a sign up, which is limited per address, so this limits a client with a few accounts; one with many addresses can still collect many.
 
 **When Redis is down the gateway lets requests through.** If Redis does not answer within the command timeout (500 ms) or cannot be reached, that request goes through unlimited, a warning is logged and `gateway_ratelimit_failopen_total` counts it. One failed or slow call does not switch limiting off: after 3 failed calls in a row Redis is not tried for 2 seconds, and then the next request tries it again. Calls that were in flight together when the first one failed (a gateway pause times them all out at once) count as one failure, and one successful call resets the count. The timeout, the count and the interval are settings, not measurements; the first version switched limiting off for 5 seconds after a single 200 ms timeout, which on a busy laptop let most requests through (the gateway counted 13,975 requests let through over the e2e work, and 795 and 821 in the first two load runs of [Measured results](#measured-results)). The gateway also opens its Redis connection in the background at startup, so the first requests are limited too. This is safe for the three promises because none of them depends on the limit. Tickets are protected by the database statement in Inventory, held tickets by their deadline and the sweeper, and money by one charge per order and the refund path; all of those also hold when a buyer repeats a request, because of the idempotency key. The limit only protects capacity. Failing closed would turn a Redis outage into an outage of selling, which is the worse failure. The price is that during an outage a client can send as much as it likes; the e2e tests check both sides.
 
@@ -389,23 +460,23 @@ The admin can open a waiting room for an event. While it is open, buyers for tha
 
 ```sh
 # 1. Join. Joining again keeps the place.
-curl -s -X POST localhost:8080/events/<eventId>/queue -H 'X-Buyer-Id: alice'
+curl -s -X POST localhost:8080/events/<eventId>/queue -H "Authorization: Bearer $TOKEN"
 # {"status":"WAITING","position":<n>,"estimatedWaitSeconds":<n>,"pollAfterSeconds":<n>}
 
 # 2. Poll every pollAfterSeconds. Polling is what keeps the place.
-curl -s localhost:8080/events/<eventId>/queue/me -H 'X-Buyer-Id: alice'
+curl -s localhost:8080/events/<eventId>/queue/me -H "Authorization: Bearer $TOKEN"
 # {"status":"ADMITTED","admissionToken":"...","tokenExpiresAt":"..."}
 
 # 3. Order with the token.
 curl -i -X POST localhost:8080/orders \
-  -H 'X-Buyer-Id: alice' -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
+  -H "Authorization: Bearer $TOKEN" -H 'Idempotency-Key: 7f1c...' -H 'Content-Type: application/json' \
   -H 'X-Admission-Token: <admissionToken>' \
   -d '{"categoryId":"<id>","quantity":2}'
 ```
 
-The status is one of `WAITING` (the position is exact; the wait is an estimate worked out from the position and the admission rate, not a promise), `ADMITTED` (the answer carries the token), `SOLD_OUT`, `NOT_IN_QUEUE` (never joined, dropped for not polling, or admitted but the token ran out unused: join again, at the back) and `CLOSED` (there is no room for this event, so orders need no token). Both queue calls use the read bucket of the rate limit, so polling never uses up the allowance for placing orders, and both need `X-Buyer-Id`.
+The status is one of `WAITING` (the position is exact; the wait is an estimate worked out from the position and the admission rate, not a promise), `ADMITTED` (the answer carries the token), `SOLD_OUT`, `NOT_IN_QUEUE` (never joined, dropped for not polling, or admitted but the token ran out unused: join again, at the back) and `CLOSED` (there is no room for this event, so orders need no token). Both queue calls use the read bucket of the rate limit, so polling never uses up the allowance for placing orders, and both need an access token.
 
-**The token.** A random string kept in Redis for one event and one buyer, made when the buyer is let in. It lives for the room's token window, which the admin sets per room and which defaults to `gateway.waiting-room.default-token-window`. It can be used for several orders and for retries of the same order inside the window, and `POST /orders` for a category of that event is refused with a 403 problem when the token is missing, belongs to another buyer or has expired; that request is not passed on to Order. Paying and reading an order need no token, and neither do orders for categories whose event has no open room. A token that runs out unused gives the place back: the buyer joins again at the back. The buyer id is a plain header with no authentication, as for the rate limit, so the token ties an order to the id that queued, not to a person; one client can still queue under many ids.
+**The token.** A random string kept in Redis for one event and one buyer, made when the buyer is let in. It lives for the room's token window, which the admin sets per room and which defaults to `gateway.waiting-room.default-token-window`. It can be used for several orders and for retries of the same order inside the window, and `POST /orders` for a category of that event is refused with a 403 problem when the token is missing, belongs to another buyer or has expired; that request is not passed on to Order. Paying and reading an order need no token, and neither do orders for categories whose event has no open room. A token that runs out unused gives the place back: the buyer joins again at the back. The buyer id comes from the access token, so an admission token only works for the account that queued. It ties an order to an account, not to a person: one person with several accounts can queue several times.
 
 **Who goes first.** Join order comes from a counter in Redis, not from any gateway's clock. Every gateway instance runs an admitter every tick; for each room and tick Redis lets exactly one of them in (`SET NX PX`), and that one lets in up to the room's rate, in join order. Adding instances does not raise the rate and losing one does not stop the room. A buyer who has not polled for the room's abandon timeout is removed from the queue when the admitter next runs, wherever they stand, and may join again at the back.
 
@@ -484,7 +555,7 @@ The tests that need Docker ran on 2026-11-23 with the rest of the build (the end
 
 ### Metrics and dashboards
 
-Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes. The command, the URLs and the note that Grafana lets anyone in as admin are under [Run it](#start-prometheus-and-grafana). Prometheus scrapes the six Spring services every 5 seconds.
+Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes. The command, the URLs and the note that Grafana lets anyone in as admin are under [Run it](#start-prometheus-and-grafana). Prometheus scrapes the seven Spring services every 5 seconds.
 
 The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gateway and notifications. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
 
@@ -601,11 +672,13 @@ The `e2e-tests` module also holds API tests written with REST Assured and JUnit 
 
 | Class | Covers |
 | --- | --- |
-| `SmokeHealthTest` (smoke) | Actuator health of the gateway (management port), Inventory, Order, Payment, Notification and the fake bank. |
+| `SmokeHealthTest` (smoke) | Actuator health of the gateway and identity (management ports), Inventory, Order, Payment, Notification and the fake bank. |
+| `SmokeIdentityFlowTest` (smoke) | Log in through the gateway and place an order with the token. |
+| `IdentityApiTest` | Sign up, wrong password, refresh rotation and reuse, log out, expired and forged tokens, a client's `X-Buyer-Id` being ignored, internal paths being unrouted, key rotation and revocation. |
 | `SmokeCriticalFlowTest` (smoke) | Create an event and a category, place an order through the gateway, wait for `HELD`, pay with `tok_ok`, wait for `CONFIRMED`. |
 | `OrderFlowTest` | Place, read, list, pay, cancel, pay by payment code, event and category reads. |
 | `OrderValidationTest` | Quantity 0, negative, the maximum (read from `order.max-tickets-per-order`) and one above it, missing or malformed fields, unknown category, missing key, wrong content type. |
-| `OrderAccessTest` | No `X-Buyer-Id` (`400` at the gateway), another buyer's order (`404`, the same as an unknown one), unknown order, event and payment code. |
+| `OrderAccessTest` | No token (`401` at the gateway), another buyer's order (`404`, the same as an unknown one), unknown order, event and payment code. |
 | `OrderStateTest` | Cancel a confirmed order, pay a cancelled or expired one, pay twice, cancel twice. |
 | `InventoryAdminApiTest` | Event dates and size limits at the boundary, category totals and prices, conflicts and unknown ids. |
 | `DemoApiTest` | Sign up and login rules, CSRF, admin routes without login and as a plain user, the store as two different accounts. Skipped with a message when the demo service is not running. |
@@ -619,15 +692,15 @@ The `e2e-tests` module also holds API tests written with REST Assured and JUnit 
 
 Start the stack with `--profile demo` as well to run the demo cases: `docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up --build --wait`. Without `-Dgroups` the whole e2e suite runs as before, API tests included.
 
-The tests aim at the local compose ports by default. To aim the whole e2e module at another host, set a system property or an environment variable (the property wins): `rebut.gatewayUrl` or `REBUT_GATEWAY_URL` (default `http://localhost:8080`), `rebut.gatewayManagementUrl` or `REBUT_GATEWAY_MANAGEMENT_URL` (9081), `rebut.inventoryUrl` or `REBUT_INVENTORY_URL` (8081), `rebut.orderUrl`, `rebut.paymentUrl`, `rebut.notificationUrl`, `rebut.bankUrl` (8082, 8083, 8084, 8090) and `rebut.demoUrl` or `REBUT_DEMO_URL` (8085). The ticket limit can be set with `rebut.maxTicketsPerOrder`, and the demo admin login with `rebut.demoAdminUsername` and `rebut.demoAdminPassword` (default `admin` and `admin-local-pw`).
+The tests aim at the local compose ports by default. To aim the whole e2e module at another host, set a system property or an environment variable (the property wins): `rebut.gatewayUrl` or `REBUT_GATEWAY_URL` (default `http://localhost:8080`), `rebut.gatewayManagementUrl` or `REBUT_GATEWAY_MANAGEMENT_URL` (9081), `rebut.inventoryUrl` or `REBUT_INVENTORY_URL` (8081), `rebut.orderUrl`, `rebut.paymentUrl`, `rebut.notificationUrl`, `rebut.bankUrl` (8082, 8083, 8084, 8090) `rebut.identityManagementUrl` or `REBUT_IDENTITY_MANAGEMENT_URL` (9086), and `rebut.demoUrl` or `REBUT_DEMO_URL` (8085). The ticket limit can be set with `rebut.maxTicketsPerOrder`, and the demo admin login with `rebut.demoAdminUsername` and `rebut.demoAdminPassword` (default `admin` and `admin-local-pw`).
 
 Nothing here needs WireMock. The only third parties are the bank and the mailbox, and both are sandboxes that run in the compose stack. The API tests pay through the fake bank; they do not read the mailbox: the fake bank (cards `tok_ok`, `tok_decline`, `tok_slow`, `tok_no_reply`) and Mailpit.
 
-Each test uses a new buyer id, because the gateway's write limit is five requests per buyer and then one every five seconds. The demo counts failed logins per address, so the wrong password cases are few on purpose, and a lock-out test is left out because it would block the logins of every test after it.
+Each test uses a new buyer id, because the gateway's write limit is five requests per buyer and then one every five seconds; it signs a token for that id with the [test key](#identity). Identity counts failed logins per address, so the wrong password cases are few on purpose, and a lock-out test is left out because it would block the logins of every test after it.
 
 ## Measured results
 
-A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per ticket arrive over 10 seconds, each asks for 1 to 4 tickets, polls once a second, and pays at once if the tickets are held. Afterwards the three promises are checked against both databases and the bank's records.
+A Gatling simulation runs a ticket rush against the compose stack: 5 buyers per ticket arrive over 10 seconds, each asks for 1 to 4 tickets, polls once a second, and pays at once if the tickets are held. Afterwards the three promises are checked against both databases and the bank's records. The runs below were made before the gateway checked tokens (see [Identity](#identity)), so none of the numbers includes that work; what it costs has not been measured.
 
 | Buyers : tickets | Requests | Failed | Place order p50 / p95 | Buyer's wait for "held" or "sold out" p50 / p95 |
 | --- | --- | --- | --- | --- |
@@ -697,16 +770,13 @@ The demo service reaches Inventory's admin endpoints and the gateway's managemen
 
 ### Accounts
 
-The store has accounts so that an order belongs to a person and not to a browser tab. They are deliberately simple: a username and a password, no Google or other outside login.
+The store has accounts so that an order belongs to a person and not to a browser tab. They are deliberately simple: a username and a password, no Google or other outside login. The accounts, the passwords and the limits on guessing are in [Identity](#identity); the demo is the backend of its own pages (a BFF) and a client of it.
 
-- **Where they live.** In the demo service, which is the backend of its own pages (a BFF). It has its own database, `demo_db`, with its own user `demo_user`, like every other service, and a Flyway migration makes the `users` table (`id`, `username` unique, `password_hash`, `email`, `role`, `created_at`). No other service reads it.
-- **Sign up and log in.** `POST /api/signup` takes a username (3 to 32 characters, `a-z 0-9 . _ -`, kept in lowercase), a password (at least 8 characters, at most 72 bytes, because BCrypt reads no more) and an optional email, and logs the new account in. `POST /api/login` answers one message, "Wrong username or password.", whether the name exists or not. `POST /api/logout` ends the session, `GET /api/me` says who is logged in (`{"authenticated": false}` when nobody is, with status 200, so a page that is not logged in gets no error in its console). Passwords are stored as BCrypt hashes (Spring Security).
-- **Guessing.** After 5 wrong passwords for one username, or 20 from one address, within 10 minutes, the login answers 429 with `Retry-After` until the oldest failure leaves the window. The counts are in memory and start over when the demo restarts; the price of a per-username limit is that someone else can keep a username locked for that window. These numbers are starting settings, not tuned. Sign up has no limit.
+- **Sign up and log in.** `POST /api/signup` and `POST /api/login` pass to identity, with the browser's address, and log the person in. `POST /api/logout` ends the session, `GET /api/me` says who is logged in (`{"authenticated": false}` when nobody is, with status 200, so a page that is not logged in gets no error in its console). When identity does not answer, signing up and logging in answer 502.
 - **The session.** A session cookie, `REBUT_SESSION`, `HttpOnly` and `SameSite=Lax`, lasting 12 hours. Every request that changes something needs the CSRF token: the demo sends it as the cookie `XSRF-TOKEN`, which the page's script can read, and the page sends it back in the `X-XSRF-TOKEN` header, which a page on another site cannot do. This covers the load test page's own POSTs (start and stop a rush, kill and start a service) too, so those pages send the header as well. The cookies are not marked `Secure`, because the demo is served over plain HTTP on localhost.
-- **Orders follow the account.** For a logged-in person the demo sends `X-Buyer-Id: user-<account id>` to the gateway, so My orders shows the same orders on any device. A browser tab without an account can still look at events, as `you-<tab id>`; the load test page's panel keeps that per-tab buyer.
-- **The admin.** Manage events needs the role `ADMIN`. One admin account is created at startup from `rebut.demo.admin.username` and `rebut.demo.admin.password` when no account has that name yet; an existing account is never changed. With an empty password (the default outside compose) no admin is created. `docker-compose.yml` sets `admin` / `admin-local-pw` as a documented local default; set `DEMO_ADMIN_USERNAME` and `DEMO_ADMIN_PASSWORD` to choose others.
-- **The known limit.** The gateway still trusts the `X-Buyer-Id` header from whoever calls it, and it publishes port 8080, so a client that calls the gateway directly can claim any buyer id, including `user-<someone's id>`. The accounts protect the store's pages, not the gateway. A real system would have the gateway verify a signed token (for example a JWT the demo issues) instead of a plain header; that is not done here.
-- **Tested how.** Unit and MockMvc tests in the demo module cover sign up, log in, the generic failure, the login limit, log out, the CSRF token, `/api/me`, the 401 and 403 rules, the `user-` buyer id and the Rebut Pay proxy; two Testcontainers tests run the migration and the users table on a real Postgres and start the whole demo context to check the seeded admin, a login and the 403 for a normal account (they need Docker, so they run in CI and are skipped on a machine without it). The pages were clicked through in `?fixture` mode in headless Chrome at 390 and 1280 pixels, light and dark. The accounts have not been run against the full compose stack yet.
+- **Orders follow the account.** For a logged-in person the demo calls the gateway with that account's access token, so My orders shows the same orders on any device. A browser tab without an account can still look at events. The load test page's panel keeps its per-tab buyer, `you-<tab id>`, with a token for simulated buyers.
+- **The admin.** Manage events needs the role `ADMIN`. `docker-compose.yml` sets `admin` / `admin-local-pw` on identity as a documented local default; set `DEMO_ADMIN_USERNAME` and `DEMO_ADMIN_PASSWORD` before the first start to choose others.
+- **Tested how.** Unit and MockMvc tests in the demo module cover what is passed to and from identity, the tokens staying out of every response, refreshing, log out, the CSRF token, `/api/me` and the 401 and 403 rules; one Testcontainers test starts the whole demo context (it needs Docker, so it runs in CI and is skipped on a machine without it). The account rules are tested in the identity module. The pages did not change and were clicked through in `?fixture` mode earlier; the demo with identity has not been run against the full compose stack yet.
 
 [A recording of one demo run](docs/demo.webm) (webm, 37 seconds: the Stadium tab filling, `order-service` killed and started, the three promises passing). It is a recording of a demo run, not a measurement, and the minutes spent waiting for Order to come back are cut to a few sampled frames.
 
@@ -723,7 +793,7 @@ What the page shows:
 | Panel | What it shows |
 | --- | --- |
 | Rush | Buyers, tickets, bots, waiting room on or off and its admit rate, Start and Stop. One rush at a time. Each rush creates a new event with four stands and splits the tickets between them. The form refuses sizes over the limits in `demo/src/main/resources/application.yml` (`demo.limits`): 5000 buyers, 2000 tickets, 100 bots, an admit rate of 500 per second and a ramp of 120 seconds. They are settings that keep a click from swamping the machine, and sizes near them were not tried (only the defaults were, see below). |
-| Buy it yourself | A visitor buys tickets like in a normal ticket app, next to the simulated buyers and bots: pick a stand and a quantity (up to `demo.max-tickets-per-order`, which must match `order.max-tickets-per-order`), join the waiting room if the event has one and watch the place and the estimated wait, order with the admission token and a fresh idempotency key, count down the hold, pay (always with `tok_ok`, the card the fake bank approves, because the panel is there to follow an order through the rush, not to try bank failures; the store and Rebut Pay still offer all four test cards; no real money moves) and follow the order to its final status with a plain explanation. An optional email field says the confirmation goes to the Mailpit inbox at http://localhost:8025 and nowhere else; the page checks its shape before the visitor joins the queue. A 429 is shown with its `Retry-After`. The page talks only to the demo service (`/api/buy/...`), which sends each browser tab's calls to the gateway under its own buyer id (`you-` plus an id kept in `sessionStorage`). The pay button is disabled while a payment is being sent, and the demo refuses a second pay for the same order before it reaches the gateway (Order also never charges an order twice). It needs an event, so it says to start a rush first when there is none; a finished rush's event still sells what is left. |
+| Buy it yourself | A visitor buys tickets like in a normal ticket app, next to the simulated buyers and bots: pick a stand and a quantity (up to `demo.max-tickets-per-order`, which must match `order.max-tickets-per-order`), join the waiting room if the event has one and watch the place and the estimated wait, order with the admission token and a fresh idempotency key, count down the hold, pay (always with `tok_ok`, the card the fake bank approves, because the panel is there to follow an order through the rush, not to try bank failures; the store and Rebut Pay still offer all four test cards; no real money moves) and follow the order to its final status with a plain explanation. An optional email field says the confirmation goes to the Mailpit inbox at http://localhost:8025 and nowhere else; the page checks its shape before the visitor joins the queue. A 429 is shown with its `Retry-After`. The page talks only to the demo service (`/api/buy/...`), which sends each browser tab's calls to the gateway under its own buyer id (`you-` plus an id kept in `sessionStorage`), with a token for that id. The pay button is disabled while a payment is being sent, and the demo refuses a second pay for the same order before it reaches the gateway (Order also never charges an order twice). It needs an event, so it says to start a rush first when there is none; a finished rush's event still sells what is left. |
 | Tickets, Stands tab | One tile per ticket, per stand, read from Inventory's own database through `GET /admin/events/{eventId}/summary` (not the cache the gateway serves). Available is an outline, held is dashed with a fill, sold is solid, so colour is not the only cue. The Stands tab stays as the view for browsers without WebGL. |
 | Tickets, Stadium tab | The same counts drawn as a concert venue: a stage at one end and one curved stand per category, with one seat for each ticket. The first seats of a stand are the sold ones, then the held ones, then the available ones, so the seats show counts and not which buyer has which seat. Held and sold differ in brightness as well as colour. Click a stand, or use the list under the view, to see the stage from that stand; Back to overview returns. Dragging turns the overview. Without WebGL it says so and points to the Stands tab, and it draws nothing while its tab is hidden. |
 | Buyers and orders | Buyers by step, and the rush's orders by status as the buyers last saw them. |
@@ -753,6 +823,7 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 | `contracts` | Records for the messages services send each other. No logic. |
 | `messaging` | Outbox, inbox, dead letter handling and the carrying of a trace across a message, shared by the services. Mechanism only, no business rules. |
 | `inventory-service` | Ticket counts per category, holds, and the sweeper. |
+| `identity-service` | Accounts, signed access tokens and their keys, refresh tokens. |
 | `order-service` | Accepts purchase requests and coordinates each purchase. |
 | `payment-service` | Charges and refunds through the fake bank. |
 | `notification-service` | Takes notification jobs from RabbitMQ, records each order outcome once, logs it and, when the order has an address, sends the confirmation email to Mailpit. |
@@ -760,7 +831,7 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 | `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
 | `demo` | A browser page that runs a ticket rush through the gateway, shows it live, can kill and start services through the Docker socket, and re-checks the three promises. Only under the `demo` compose profile. See "Live demo". |
-| `gateway` | The public entry point. Routes buyer requests to Order and Inventory, limits each buyer's request rate with buckets in Redis, and runs the waiting room for events that have one. |
+| `gateway` | The public entry point. Takes the buyer from a verified token, routes buyer requests to Order, Inventory and Identity, limits each buyer's request rate with buckets in Redis, and runs the waiting room for events that have one. |
 
 ## Design decisions and tradeoffs
 
@@ -773,7 +844,8 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 - **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
 - **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ holds jobs: Payment's "try again after a pause" and Notification's "tell the buyer".
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
-- **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed. The buyer id is a plain header, so the limit only holds a client that keeps its id.
+- **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed.
+- **The gateway verifies tokens itself.** Identity is not called per request, so an order does not depend on it being up; the price is that an access token works until it expires, even after a log out. See [Identity](#identity).
 - **The rate limit fails open.** When Redis cannot answer, requests go through unlimited. Nothing that keeps the three promises depends on the limit, and refusing everyone would stop sales. The cost, and the counts from the first version, are in [Gateway and rate limit](#gateway-and-rate-limit).
 - **The waiting room fails closed, unlike the rate limit.** When Redis cannot answer, the queue calls and orders for a category with a room get a 503 with `Retry-After`. The room exists to stop the flood and keep the order fair, and neither works if everyone is let through during an outage; the three promises hold either way. Events without a room are not affected. The cost is that selling for a roomed event pauses while Redis is away. See [Waiting room](#waiting-room).
 - **Redis keeps what the room needs and may drop the rest.** AOF with `appendfsync everysec` and `volatile-lru` under a 64 MB cap: keys with a TTL can be evicted, room settings, the category map and queues cannot, and a restart loses at most about a second. What happens when memory fills is in [Waiting room](#waiting-room).

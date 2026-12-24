@@ -20,5 +20,18 @@ services:
     ports:
       - "8090:8080"
   gateway:
+    environment:
+      # The public half of the test-only key, so tests can sign a token for any buyer id. Never in the base file.
+      GATEWAY_AUTH_EXTRAPUBLICKEYS: file:/etc/rebut/test-only-jwks.json
+      # Traffic from the host arrives from a private address, and tests name a client address per buyer.
+      GATEWAY_TRUSTEDPROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    volumes:
+      - ./e2e-tests/src/test/resources/test-only-jwks.json:/etc/rebut/test-only-jwks.json:ro
     ports:
       - "9081:9081"
+  identity-service:
+    environment:
+      # The demo API tests sign many accounts up from one address.
+      IDENTITY_SIGNUP_MAXPERADDRESS: "1000"
+    ports:
+      - "9086:9086"

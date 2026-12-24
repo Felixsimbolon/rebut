@@ -28,7 +28,7 @@ class PaymentProxyTests {
 
     private static final String GATEWAY = "http://gateway:8080";
     private static final String CODE = "1234567890123456";
-    private static final String PAYER = "pay-abcd1234";
+    private static final String PAYER = "203.0.113.5";
     private static final UUID EVENT = UUID.randomUUID();
     private static final UUID CATEGORY = UUID.randomUUID();
 
@@ -69,7 +69,7 @@ class PaymentProxyTests {
         assertThat(body.path("categoryName").asString()).isEqualTo("Floor");
         assertThat(body.path("city").asString()).isEqualTo("Bandung");
         assertThat(body.path("serverTime").asLong()).isPositive();
-        verify(http).get(GATEWAY + "/payments/" + CODE, Map.of("X-Buyer-Id", PAYER));
+        verify(http).get(GATEWAY + "/payments/" + CODE, Map.of("X-Forwarded-For", PAYER));
     }
 
     @Test
@@ -130,7 +130,7 @@ class PaymentProxyTests {
         verify(http, times(2)).post(eq(GATEWAY + "/payments/" + CODE + "/pay"), body.capture(), headers.capture());
         assertThat(body.getValue()).isEqualTo("{\"card\":\"tok_decline\"}");
         assertThat(headers.getAllValues()).allSatisfy(h -> assertThat(h)
-                .containsEntry("X-Buyer-Id", PAYER).containsEntry("Idempotency-Key", "click-7"));
+                .containsEntry("X-Forwarded-For", PAYER).containsEntry("Idempotency-Key", "click-7"));
     }
 
     @Test

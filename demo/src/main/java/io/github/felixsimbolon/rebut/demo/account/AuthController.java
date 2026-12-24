@@ -1,16 +1,21 @@
 package io.github.felixsimbolon.rebut.demo.account;
 
+import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
+import io.github.felixsimbolon.rebut.demo.identity.IdentityProperties;
+import io.github.felixsimbolon.rebut.demo.identity.SessionExpired;
+import io.github.felixsimbolon.rebut.demo.identity.SessionTokens;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import java.io.IOException;
+import java.time.Clock;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
-import org.springframework.security.authentication.AuthenticationManager;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -20,7 +25,10 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Sign up, log in and who am I. Log out is Spring Security's own POST /api/logout. */
+/**
+ * Sign up, log in and who am I, answered by asking identity. The page gets a session cookie as before; identity's
+ * tokens stay on this side. Log out is Spring Security's own POST /api/logout.
+ */
 @RestController
 class AuthController {
 
@@ -30,70 +38,89 @@ class AuthController {
     record Credentials(String username, String password) {
     }
 
-    /** One message for an unknown name and a wrong password, so the answer does not tell which usernames exist. */
-    static final String WRONG = "Wrong username or password.";
-
-    private final AccountService accounts;
-    private final AuthenticationManager authentication;
+    private final IdentityClient identity;
+    private final IdentityProperties properties;
     private final SecurityContextRepository contexts;
-    private final LoginLimiter limiter;
+    private final Clock clock;
 
-    AuthController(AccountService accounts, AuthenticationManager authentication, SecurityContextRepository contexts,
-            LoginLimiter limiter) {
-        this.accounts = accounts;
-        this.authentication = authentication;
+    AuthController(IdentityClient identity, IdentityProperties properties, SecurityContextRepository contexts,
+            Clock clock) {
+        this.identity = identity;
+        this.properties = properties;
         this.contexts = contexts;
-        this.limiter = limiter;
+        this.clock = clock;
     }
 
     /** Always 200, so a page that is not logged in does not put a red 401 in the console at every load. */
     @GetMapping("/api/me")
-    Map<String, Object> me(@AuthenticationPrincipal AccountPrincipal who) {
-        return view(who);
+    Map<String, Object> me(@AuthenticationPrincipal AccountPrincipal who, HttpServletRequest request)
+            throws InterruptedException {
+        if (who == null) {
+            return anonymous();
+        }
+        try {
+            Optional<IdentityClient.Account> account = identity.me(who.tokens().value());
+            if (account.isEmpty()) {
+                endSession(request);
+                return anonymous();
+            }
+            return view(account.get().username(), account.get().email(), account.get().role());
+        } catch (SessionExpired e) {
+            endSession(request);
+            return anonymous();
+        } catch (IOException e) {
+            // Identity is away; the session still says who this is.
+            return view(who.username(), who.email(), who.role());
+        }
     }
 
     @PostMapping("/api/signup")
-    ResponseEntity<Map<String, Object>> signUp(@RequestBody SignUp body, HttpServletRequest request, HttpServletResponse response) {
+    ResponseEntity<Map<String, Object>> signUp(@RequestBody SignUp body, HttpServletRequest request,
+            HttpServletResponse response) throws InterruptedException {
         try {
-            Account made = accounts.signUp(body.username(), body.password(), body.email());
-            AccountPrincipal who = AccountPrincipal.of(made).withoutHash();
-            startSession(who, request, response);
-            return ResponseEntity.status(HttpStatus.CREATED).body(view(who));
-        } catch (IllegalArgumentException e) {
-            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
-        } catch (Accounts.UsernameTaken e) {
-            return ResponseEntity.status(HttpStatus.CONFLICT).body(Map.of("message", "That username is taken. Pick another."));
+            return finish(identity.signUp(body.username(), body.password(), body.email(), request.getRemoteAddr()),
+                    HttpStatus.CREATED, request, response);
+        } catch (IOException e) {
+            return identityAway();
         }
     }
 
     @PostMapping("/api/login")
-    ResponseEntity<Map<String, Object>> login(@RequestBody Credentials body, HttpServletRequest request, HttpServletResponse response) {
-        String username = AccountService.normalize(body.username());
-        String address = request.getRemoteAddr();
-        long wait = limiter.waitSeconds(username, address);
-        if (wait > 0) {
-            return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS).header(HttpHeaders.RETRY_AFTER, Long.toString(wait))
-                    .body(Map.of("message", "Too many wrong tries. Wait " + wait + " seconds and try again."));
-        }
-        if (username.isEmpty() || body.password() == null || body.password().isEmpty()) {
-            limiter.failed(username, address);
-            return wrong();
-        }
-        Authentication checked;
+    ResponseEntity<Map<String, Object>> login(@RequestBody Credentials body, HttpServletRequest request,
+            HttpServletResponse response) throws InterruptedException {
         try {
-            checked = authentication.authenticate(UsernamePasswordAuthenticationToken.unauthenticated(username, body.password()));
-        } catch (AuthenticationException e) {
-            limiter.failed(username, address);
-            return wrong();
+            return finish(identity.logIn(body.username(), body.password(), request.getRemoteAddr()),
+                    HttpStatus.OK, request, response);
+        } catch (IOException e) {
+            return identityAway();
         }
-        limiter.succeeded(username);
-        AccountPrincipal who = ((AccountPrincipal) checked.getPrincipal()).withoutHash();
-        startSession(who, request, response);
-        return ResponseEntity.ok(view(who));
     }
 
-    private static ResponseEntity<Map<String, Object>> wrong() {
-        return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body(Map.of("message", WRONG));
+    private ResponseEntity<Map<String, Object>> finish(IdentityClient.Answer answer, HttpStatus success,
+            HttpServletRequest request, HttpServletResponse response) {
+        if (answer.grant() != null) {
+            IdentityClient.Account account = answer.grant().account();
+            AccountPrincipal who = new AccountPrincipal(account.id(), account.username(), account.email(),
+                    account.role(), new SessionTokens(identity, clock, properties.refreshMargin(), answer.grant()));
+            startSession(who, request, response);
+            return ResponseEntity.status(success).body(view(who.username(), who.email(), who.role()));
+        }
+        // The refusals identity words for the person pass through; anything else is our problem, not theirs.
+        return switch (answer.status()) {
+            case 400, 401, 409, 429 -> {
+                ResponseEntity.BodyBuilder refused = ResponseEntity.status(answer.status());
+                if (answer.retryAfter() != null) {
+                    refused.header(HttpHeaders.RETRY_AFTER, Long.toString(answer.retryAfter()));
+                }
+                yield refused.body(Map.of("message", answer.message()));
+            }
+            default -> identityAway();
+        };
+    }
+
+    private static ResponseEntity<Map<String, Object>> identityAway() {
+        return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
+                .body(Map.of("message", "Accounts are not reachable right now. Try again in a moment."));
     }
 
     /** A new session id after the login, so an id planted before it is worthless. */
@@ -107,14 +134,24 @@ class AuthController {
         contexts.saveContext(context, request, response);
     }
 
-    private static Map<String, Object> view(AccountPrincipal who) {
-        Map<String, Object> view = new LinkedHashMap<>();
-        view.put("authenticated", who != null);
-        if (who != null) {
-            view.put("username", who.getUsername());
-            view.put("email", who.email());
-            view.put("role", who.role());
+    static void endSession(HttpServletRequest request) {
+        HttpSession session = request.getSession(false);
+        if (session != null) {
+            session.invalidate();
         }
+        SecurityContextHolder.clearContext();
+    }
+
+    private static Map<String, Object> anonymous() {
+        return Map.of("authenticated", false);
+    }
+
+    private static Map<String, Object> view(String username, String email, String role) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("authenticated", true);
+        view.put("username", username);
+        view.put("email", email);
+        view.put("role", role);
         return view;
     }
 }

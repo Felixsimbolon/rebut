@@ -121,6 +121,7 @@ class RateLimitTests {
                 "Idempotency-Key", "k3", "Content-Type", "application/json").statusCode()).isEqualTo(429);
         assertThat(http.get("/payments/1234567890123456", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
 
+        // Each X-Buyer-Id here is also a client address of its own, which is what payment codes are counted by.
         String reader = "code-reader-" + UUID.randomUUID();
         for (int i = 0; i < 3; i++) {
             assertThat(http.get("/payments/1234567890123456", "X-Buyer-Id", reader).statusCode()).isEqualTo(200);
@@ -131,34 +132,25 @@ class RateLimitTests {
     }
 
     @Test
-    void aPaymentCodeCallWithoutABuyerIdIsRefusedBeforeReachingOrder() {
-        assertThat(http.get("/payments/1234567890123456").statusCode()).isEqualTo(400);
-        assertThat(http.post("/payments/1234567890123456/pay", "{}", "Idempotency-Key", "k",
-                "Content-Type", "application/json").statusCode()).isEqualTo(400);
-        assertThat(TestInfra.ORDER.received()).isEmpty();
-    }
-
-    @Test
-    void listingOrdersAndEventsShareTheReadBucket() {
+    void listingOrdersUsesTheBuyersBucketAndReadingEventsTheAddressBucket() {
         String buyer = "lister-" + UUID.randomUUID();
-        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
-        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
-        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        for (int i = 0; i < 3; i++) {
+            assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        }
+        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
 
-        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
-        assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
     }
 
     @Test
-    void readingOneEventSharesTheReadBucketWithTheListings() {
-        String buyer = "event-reader-" + UUID.randomUUID();
-        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
-        assertThat(http.get("/events", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
-        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+    void theListingsAndOneEventShareTheAddressBucket() {
+        String address = "203.0.113.20";
+        assertThat(http.get("/events/e1", "X-Forwarded-For", address).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events", "X-Forwarded-For", address).statusCode()).isEqualTo(200);
+        assertThat(http.get("/auth/me", "X-Forwarded-For", address).statusCode()).isNotEqualTo(429);
 
-        assertThat(http.get("/events/e1", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
-        assertThat(http.get("/orders", "X-Buyer-Id", buyer).statusCode()).isEqualTo(429);
-        assertThat(http.post("/orders/abc/cancel", "", "X-Buyer-Id", buyer).statusCode()).isEqualTo(200);
+        assertThat(http.get("/events/e1", "X-Forwarded-For", address).statusCode()).isEqualTo(429);
+        assertThat(http.get("/events/e1", "X-Forwarded-For", "203.0.113.21").statusCode()).isEqualTo(200);
     }
 
     @Test
@@ -184,16 +176,14 @@ class RateLimitTests {
     }
 
     @Test
-    void aRoutedRequestWithoutABuyerIdIsRefusedBeforeReachingAService() {
-        assertThat(http.get("/orders/abc").statusCode()).isEqualTo(400);
-        assertThat(http.get("/events/e1/categories").statusCode()).isEqualTo(400);
-        assertThat(http.post("/orders", "{}", "Content-Type", "application/json", "Idempotency-Key", "k")
-                .statusCode()).isEqualTo(400);
-        assertThat(http.post("/orders/abc/pay", "{}", "Content-Type", "application/json").statusCode())
-                .isEqualTo(400);
+    void aLimitedAddressCannotGetPastByNamingBuyers() {
+        String address = "203.0.113.30";
+        for (int i = 0; i < 3; i++) {
+            Http.verbatim(port).get("/events", "X-Forwarded-For", address, "X-Buyer-Id", "name-" + i);
+        }
 
-        assertThat(TestInfra.ORDER.received()).isEmpty();
-        assertThat(TestInfra.INVENTORY.received()).isEmpty();
+        assertThat(Http.verbatim(port).get("/events", "X-Forwarded-For", address, "X-Buyer-Id", "another").statusCode())
+                .isEqualTo(429);
     }
 
     private double limitedCount(String bucket) {

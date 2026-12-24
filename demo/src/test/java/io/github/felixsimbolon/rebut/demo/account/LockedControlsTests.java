@@ -14,15 +14,15 @@ import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
+import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
+import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
 import io.github.felixsimbolon.rebut.demo.rush.EventLog;
 import io.github.felixsimbolon.rebut.demo.rush.RushDriver;
 import io.github.felixsimbolon.rebut.demo.stream.SnapshotHub;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
-import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.test.annotation.DirtiesContext;
@@ -33,20 +33,15 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 /** With rebut.demo.lock-controls on, as on a public deploy, only the admin may start a rush or kill a container. */
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 @WebMvcTest(properties = "rebut.demo.lock-controls=true")
-@Import({SecurityConfig.class, AccountService.class, LockedControlsTests.Beans.class})
+@Import(SecurityConfig.class)
 class LockedControlsTests {
-
-    @TestConfiguration
-    static class Beans {
-
-        @Bean
-        TestAccounts accounts() {
-            return new TestAccounts();
-        }
-    }
 
     @Autowired
     MockMvc mvc;
+    @MockitoBean
+    IdentityClient identity;
+    @MockitoBean
+    SimTokens tokens;
     @MockitoBean
     BuyerProxy buyer;
     @MockitoBean

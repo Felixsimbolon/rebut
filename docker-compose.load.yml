@@ -14,5 +14,12 @@ services:
     ports:
       - "8090:8080"
   gateway:
+    environment:
+      # The public half of the test-only key, so the simulations can sign a token per virtual buyer and bot.
+      GATEWAY_AUTH_EXTRAPUBLICKEYS: file:/etc/rebut/test-only-jwks.json
+      # The load generator runs on the host and names a client address per virtual buyer.
+      GATEWAY_TRUSTEDPROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
+    volumes:
+      - ./e2e-tests/src/test/resources/test-only-jwks.json:/etc/rebut/test-only-jwks.json:ro
     ports:
       - "9081:9081"

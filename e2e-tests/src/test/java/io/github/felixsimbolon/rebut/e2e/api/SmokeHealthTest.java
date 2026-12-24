@@ -14,10 +14,11 @@ import org.junit.jupiter.params.provider.CsvSource;
 class SmokeHealthTest {
 
     @ParameterizedTest(name = "{0} is UP")
-    @CsvSource({"gateway", "inventory", "order", "payment", "notification", "fake-bank"})
+    @CsvSource({"gateway", "identity", "inventory", "order", "payment", "notification", "fake-bank"})
     void actuatorHealthIsUp(String part) {
         String base = switch (part) {
             case "gateway" -> Stack.GATEWAY_MANAGEMENT;
+            case "identity" -> Stack.IDENTITY_MANAGEMENT;
             case "inventory" -> Stack.INVENTORY;
             case "order" -> Stack.ORDER;
             case "payment" -> Stack.PAYMENT;
@@ -30,7 +31,7 @@ class SmokeHealthTest {
 
     @org.junit.jupiter.api.Test
     void gatewayPublicPortDoesNotExposeActuator() {
-        given().baseUri(Stack.GATEWAY).header(Rest.BUYER, Rest.newBuyer()).get("/actuator/health")
+        Rest.gatewayAs(Rest.newBuyer()).get("/actuator/health")
                 .then().statusCode(404);
     }
 }

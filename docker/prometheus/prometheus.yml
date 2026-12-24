@@ -24,6 +24,11 @@ scrape_configs:
     static_configs:
       # The gateway's management port; its public port 8080 does not serve /actuator.
       - targets: ["gateway:9081"]
+  - job_name: identity-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      # Its management port, like the gateway's.
+      - targets: ["identity-service:9086"]
   - job_name: notification-service
     metrics_path: /actuator/prometheus
     static_configs:
