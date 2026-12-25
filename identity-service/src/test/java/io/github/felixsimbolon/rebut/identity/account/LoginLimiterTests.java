@@ -32,7 +32,7 @@ class LoginLimiterTests {
     }
 
     private final Moving clock = new Moving();
-    private final LoginLimiter limiter = new LoginLimiter(clock);
+    private final LoginLimiter limiter = new LoginLimiter(clock, new TestAttemptLog());
 
     @Test
     void aUsernameIsLockedAfterFiveWrongTriesAndFreeAgainAfterTheWindow() {
@@ -67,6 +67,20 @@ class LoginLimiterTests {
         limiter.failed("alice", "10.0.0.1");
 
         assertThat(limiter.waitSeconds("alice", "10.0.0.2")).isZero();
+    }
+
+    @Test
+    void twoInstancesCountTheSameFailures() {
+        AttemptLog shared = new TestAttemptLog();
+        LoginLimiter first = new LoginLimiter(clock, shared);
+        LoginLimiter second = new LoginLimiter(clock, shared);
+
+        for (int i = 0; i < LoginLimiter.MAX_FAILS_PER_USERNAME; i++) {
+            (i % 2 == 0 ? first : second).failed("alice", "10.0.0." + i);
+        }
+
+        assertThat(first.waitSeconds("alice", "10.9.9.9")).isPositive();
+        assertThat(second.waitSeconds("alice", "10.9.9.9")).isPositive();
     }
 
     @Test

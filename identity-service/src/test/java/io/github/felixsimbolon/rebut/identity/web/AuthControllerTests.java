@@ -13,6 +13,7 @@ import io.github.felixsimbolon.rebut.identity.TestSettings;
 import io.github.felixsimbolon.rebut.identity.account.AccountService;
 import io.github.felixsimbolon.rebut.identity.account.LoginLimiter;
 import io.github.felixsimbolon.rebut.identity.account.SignUpLimiter;
+import io.github.felixsimbolon.rebut.identity.account.TestAttemptLog;
 import io.github.felixsimbolon.rebut.identity.account.TestAccounts;
 import io.github.felixsimbolon.rebut.identity.session.RefreshTokens;
 import io.github.felixsimbolon.rebut.identity.session.TestRefreshTokens;
@@ -41,8 +42,8 @@ class AuthControllerTests {
     private final KeyRing keys = new KeyRing(new TestSigningKeys(), new KeyCipher(settings), settings, clock);
     private final TokenIssuer issuer = new TokenIssuer(keys, settings, clock);
     private final MockMvc mvc = MockMvcBuilders.standaloneSetup(
-            new AuthController(new AccountService(accounts, new BCryptPasswordEncoder(4), clock), new LoginLimiter(clock),
-                    new SignUpLimiter(clock, 3, Duration.ofMinutes(10)), issuer, new TokenReader(keys, settings, clock),
+            new AuthController(new AccountService(accounts, new BCryptPasswordEncoder(4), clock), new LoginLimiter(clock, new TestAttemptLog()),
+                    new SignUpLimiter(clock, 3, Duration.ofMinutes(10), new TestAttemptLog()), issuer, new TokenReader(keys, settings, clock),
                     new RefreshTokens(new TestRefreshTokens(), settings, clock), clock),
             new JwksController(keys), new InternalTokenController(issuer, settings)).build();
     private final JsonMapper json = JsonMapper.builder().build();

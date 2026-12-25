@@ -15,7 +15,7 @@ class PasswordConfiguration {
     }
 
     @Bean
-    LoginLimiter loginLimiter(Clock clock) {
-        return new LoginLimiter(clock);
+    LoginLimiter loginLimiter(Clock clock, AttemptLog attempts) {
+        return new LoginLimiter(clock, attempts);
     }
 }

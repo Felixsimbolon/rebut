@@ -1,7 +1,12 @@
 package io.github.felixsimbolon.rebut.identity;
 
+import io.github.felixsimbolon.rebut.identity.account.AttemptLog;
+import io.github.felixsimbolon.rebut.identity.account.LoginLimiter;
 import io.github.felixsimbolon.rebut.identity.session.RefreshTokens;
 import io.github.felixsimbolon.rebut.identity.token.KeyRing;
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -18,9 +23,18 @@ class Maintenance implements ApplicationRunner {
     private final KeyRing keys;
     private final RefreshTokens refreshTokens;
 
-    Maintenance(KeyRing keys, RefreshTokens refreshTokens) {
+    private final AttemptLog attempts;
+    private final Duration longestWindow;
+    private final Clock clock;
+
+    Maintenance(KeyRing keys, RefreshTokens refreshTokens, AttemptLog attempts, IdentityProperties properties,
+            Clock clock) {
         this.keys = keys;
         this.refreshTokens = refreshTokens;
+        this.attempts = attempts;
+        Duration signup = properties.signup().window();
+        this.longestWindow = signup.compareTo(LoginLimiter.WINDOW) > 0 ? signup : LoginLimiter.WINDOW;
+        this.clock = clock;
     }
 
     @Override
@@ -33,6 +47,7 @@ class Maintenance implements ApplicationRunner {
         keys.rotateIfDue();
         int removed = keys.deleteExpired();
         int families = refreshTokens.deleteExpired();
+        attempts.forgetBefore(Instant.now(clock).minus(longestWindow));
         if (removed > 0 || families > 0) {
             log.info("Deleted {} retired signing keys and {} expired refresh token families.", removed, families);
         }
