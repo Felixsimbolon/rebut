@@ -108,6 +108,7 @@ function load() {
 }
 
 const state = load() || seed();
+if (!state.tickets) seedTickets();
 const places = new Map();
 
 function save() {
@@ -295,6 +296,226 @@ function newCode() {
   return code;
 }
 
+/* Tickets, transfer and resale, following Order's rules: one ticket per unit of a confirmed order, a claim code that
+   is kept only as a hash, a price cap, and a seller paid after the buyer has the ticket */
+
+const CLAIM_MS = 24 * 60 * 60 * 1000;
+const CAP_PERCENT = 100;
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+
+/** One offer from a made-up seller, so an event page has something on resale before the visitor sells anything. */
+function seedTickets() {
+  state.tickets = [];
+  state.listings = [];
+  state.resales = [];
+  const event = state.events.find((e) => e.name === "Orchestra of the Seven Hills");
+  if (!event) return;
+  const category = event.categories[0];
+  const ticket = { id: uuid(), orderId: uuid(), eventId: event.id, categoryId: category.id, seat: null,
+    faceValue: category.price, owner: "simulated seller", codeHash: null, claimExpiresAt: 0 };
+  state.tickets.push(ticket);
+  state.listings.push({ id: uuid(), ticketId: ticket.id, price: Math.round(category.price * 0.9), status: "LISTED" });
+}
+
+function resaleStatus(resale, now) {
+  if (!resale.paid) return now - resale.at < HOLD_MS ? "RESERVED" : "EXPIRED";
+  const since = now - resale.paid.at;
+  switch (resale.paid.card) {
+    case "ok":
+      return since < 1000 ? "PAYING" : since < 2500 ? "PAYOUT_PENDING" : "COMPLETED";
+    case "decline":
+      return since < 1000 ? "PAYING" : "PAYMENT_FAILED";
+    case "slow":
+      return since < 1500 ? "PAYING" : since < 6000 ? "PAYMENT_CHECKING" : since < 7500 ? "PAYOUT_PENDING" : "COMPLETED";
+    default:
+      return since < 1500 ? "PAYING" : since < 5000 ? "PAYMENT_CHECKING" : since < 7000 ? "PAYOUT_PENDING" : "COMPLETED";
+  }
+}
+
+const listingOf = (ticketId) => state.listings.find((l) => l.ticketId === ticketId && l.status === "LISTED");
+const reservedNow = (listingId) => state.resales.some((r) => r.listingId === listingId
+  && ["RESERVED", "PAYING", "PAYMENT_CHECKING"].includes(resaleStatus(r, Date.now())));
+
+/** Brings the tickets up to date with the clock: issues those of confirmed orders and moves the ones that were paid for. */
+function settle() {
+  let changed = false;
+  for (const order of state.orders) {
+    if (order.issued || statusNow(order) !== "CONFIRMED") continue;
+    const found = findCategory(order.categoryId);
+    if (!found) continue;
+    order.issued = true;
+    changed = true;
+    for (let unit = 0; unit < order.quantity; unit++) {
+      state.tickets.unshift({ id: uuid(), orderId: order.id, eventId: found.event.id, categoryId: order.categoryId,
+        seat: order.seats ? order.seats[unit] || null : null, faceValue: found.category.price, owner: order.owner,
+        codeHash: null, claimExpiresAt: 0 });
+    }
+  }
+  for (const resale of state.resales) {
+    if (resale.moved || !["PAYOUT_PENDING", "COMPLETED"].includes(resaleStatus(resale, Date.now()))) continue;
+    const listing = state.listings.find((l) => l.id === resale.listingId);
+    const ticket = state.tickets.find((t) => t.id === listing.ticketId);
+    listing.status = "SOLD";
+    ticket.owner = resale.buyer;
+    resale.moved = true;
+    changed = true;
+  }
+  if (changed) save();
+}
+
+const waitingClaim = (ticket) => Boolean(ticket.codeHash) && Date.now() < ticket.claimExpiresAt;
+const ticketStatus = (ticket) => (listingOf(ticket.id) ? "LISTED" : waitingClaim(ticket) ? "TRANSFER_PENDING" : "ACTIVE");
+
+function ticketView(ticket) {
+  const listing = listingOf(ticket.id);
+  return {
+    ticketId: ticket.id, orderId: ticket.orderId, eventId: ticket.eventId, categoryId: ticket.categoryId,
+    seat: ticket.seat, faceValue: ticket.faceValue, status: ticketStatus(ticket),
+    claimExpiresAt: waitingClaim(ticket) ? new Date(ticket.claimExpiresAt).toISOString() : null,
+    maxResalePrice: Math.floor((ticket.faceValue * CAP_PERCENT) / 100),
+    listing: listing ? { listingId: listing.id, price: listing.price, reserved: reservedNow(listing.id) } : null,
+  };
+}
+
+function resaleView(resale) {
+  const listing = state.listings.find((l) => l.id === resale.listingId);
+  const ticket = state.tickets.find((t) => t.id === listing.ticketId);
+  return {
+    resaleId: resale.id, listingId: resale.listingId, status: resaleStatus(resale, Date.now()), amount: resale.amount,
+    reservedUntil: new Date(resale.at + HOLD_MS).toISOString(), eventId: ticket.eventId, categoryId: ticket.categoryId,
+    seat: ticket.seat, serverTime: Date.now(),
+  };
+}
+
+// A claim code in the shape of Order's, and the form it is hashed in.
+const newClaimCode = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => CODE_ALPHABET[b % CODE_ALPHABET.length])
+  .join("").replace(/(.{4})(?=.)/g, "$1-");
+const normalized = (code) => String(code).toUpperCase().replace(/[^A-Z0-9]/g, "");
+
+/** Runs a call of the logged-in account on a ticket it owns, after bringing the tickets up to date. */
+function withTicket(ticketId, call) {
+  const me = who();
+  if (!me) return noLogin();
+  settle();
+  const ticket = state.tickets.find((t) => t.id === ticketId && t.owner === me.username);
+  return ticket ? call(ticket) : reply(404, { detail: "Ticket not found" });
+}
+
+function busy(ticket) {
+  const status = ticketStatus(ticket);
+  if (status === "LISTED") return reply(409, { detail: "This ticket is listed for resale; cancel the listing first" });
+  if (status === "TRANSFER_PENDING") return reply(409, { detail: "This ticket has a transfer waiting to be claimed; cancel it first" });
+  return null;
+}
+
+function ticketApi() {
+  return {
+    tickets() {
+      const me = who();
+      if (!me) return noLogin();
+      settle();
+      return reply(200, state.tickets.filter((t) => t.owner === me.username).map(ticketView));
+    },
+    transfer: (ticketId) => withTicket(ticketId, async (ticket) => {
+      if (busy(ticket)) return busy(ticket);
+      const code = newClaimCode();
+      ticket.codeHash = await sha256(normalized(code));
+      ticket.claimExpiresAt = Date.now() + CLAIM_MS;
+      save();
+      return reply(201, { ticketId, claimCode: code, claimExpiresAt: new Date(ticket.claimExpiresAt).toISOString() });
+    }),
+    cancelTransfer: (ticketId) => withTicket(ticketId, (ticket) => {
+      if (!waitingClaim(ticket)) return reply(409, { detail: "This ticket has no transfer waiting" });
+      ticket.codeHash = null;
+      save();
+      return reply(200, ticketView(ticket));
+    }),
+    async claim(code) {
+      const me = who();
+      if (!me) return noLogin();
+      const hash = await sha256(normalized(code));
+      settle();
+      const ticket = state.tickets.find((t) => t.codeHash === hash && waitingClaim(t));
+      if (!ticket) return reply(404, { detail: "This claim code does not work: it was used, cancelled or has expired" });
+      if (ticket.owner === me.username) return reply(409, { detail: "This ticket is already yours; send the code to the person it is for" });
+      ticket.owner = me.username;
+      ticket.codeHash = null;
+      save();
+      return reply(200, ticketView(ticket));
+    },
+    list: (ticketId, price) => withTicket(ticketId, (ticket) => {
+      if (busy(ticket)) return busy(ticket);
+      const most = ticketView(ticket).maxResalePrice;
+      if (!whole(price)) return reply(400, { message: "The price must be a whole number above zero." });
+      if (price > most) return reply(422, { detail: "The price can be at most " + most + " (" + CAP_PERCENT + "% of the face value)" });
+      state.listings.push({ id: uuid(), ticketId, price, status: "LISTED" });
+      save();
+      return reply(201, ticketView(ticket));
+    }),
+    cancelListing: (ticketId) => withTicket(ticketId, (ticket) => {
+      const listing = listingOf(ticketId);
+      if (!listing) return reply(409, { detail: "This ticket is not listed" });
+      if (reservedNow(listing.id)) return reply(409, { detail: "A buyer is paying for this ticket right now" });
+      listing.status = "CANCELLED";
+      save();
+      return reply(200, ticketView(ticket));
+    }),
+    listings(eventId) {
+      settle();
+      const offers = [];
+      for (const listing of state.listings) {
+        if (listing.status !== "LISTED" || reservedNow(listing.id)) continue;
+        const ticket = state.tickets.find((t) => t.id === listing.ticketId);
+        if (ticket.eventId !== eventId) continue;
+        offers.push({ listingId: listing.id, categoryId: ticket.categoryId, seat: ticket.seat, price: listing.price,
+          faceValue: ticket.faceValue });
+      }
+      return reply(200, offers);
+    },
+    reserve(listingId, key) {
+      const me = who();
+      if (!me) return noLogin();
+      settle();
+      const known = state.resales.find((r) => r.key === key && r.buyer === me.username);
+      if (known) return reply(200, resaleView(known));
+      const listing = state.listings.find((l) => l.id === listingId);
+      if (!listing) return reply(404, { detail: "Listing not found" });
+      const ticket = state.tickets.find((t) => t.id === listing.ticketId);
+      if (ticket.owner === me.username) return reply(409, { detail: "You cannot buy your own listing" });
+      if (listing.status !== "LISTED" || reservedNow(listingId)) return reply(409, { detail: "This ticket is not on sale any more" });
+      const resale = { id: uuid(), listingId, buyer: me.username, key, amount: listing.price, at: Date.now(), paid: null };
+      state.resales.unshift(resale);
+      save();
+      return reply(201, resaleView(resale));
+    },
+    resales() {
+      const me = who();
+      if (!me) return noLogin();
+      settle();
+      return reply(200, state.resales.filter((r) => r.buyer === me.username).map(resaleView));
+    },
+    resale(resaleId) {
+      const me = who();
+      if (!me) return noLogin();
+      settle();
+      const resale = state.resales.find((r) => r.id === resaleId && r.buyer === me.username);
+      return resale ? reply(200, resaleView(resale)) : reply(404, { detail: "Resale not found" });
+    },
+    payResale(resaleId, card) {
+      const me = who();
+      if (!me) return noLogin();
+      const resale = state.resales.find((r) => r.id === resaleId && r.buyer === me.username);
+      if (!resale) return reply(404, { detail: "Resale not found" });
+      if (resale.paid || resaleStatus(resale, Date.now()) !== "RESERVED") {
+        return reply(409, { detail: "This purchase cannot be paid now." });
+      }
+      resale.paid = { card, at: Date.now() };
+      save();
+      return reply(202, resaleView(resale));
+    },
+  };
+}
+
 /* Accounts: kept in this browser, the session in this tab */
 
 let memoryAccounts = {};
@@ -399,6 +620,7 @@ const whole = (n) => Number.isInteger(n) && n >= 1;
 
 export function storeApi() {
   return {
+    ...ticketApi(),
     events: () => reply(200, state.events.map(eventView)),
     event(eventId) {
       const event = findEvent(eventId);
