@@ -85,6 +85,10 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      # The broker is its own controller and fences itself when a heartbeat is late. The default 9 s session was
+      # outlasted by a 10.7 s GC pause on a busy laptop: 17 fences in 51 minutes, each moving 66 partitions and
+      # reloading the group offsets, which kept the CPU busy and made the next heartbeat late too.
+      KAFKA_BROKER_SESSION_TIMEOUT_MS: "30000"
       # Topics are declared by the services; a misspelled name should fail, not create a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     ports:
