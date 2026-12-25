@@ -1,0 +1,34 @@
+# Used instead of prometheus.yml by docker-compose.scale.yml: the same jobs with both instances of each service. The
+# "replica" label comes from the services themselves. Keep the job names in step with prometheus.yml.
+global:
+  scrape_interval: 5s
+
+scrape_configs:
+  - job_name: inventory-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["inventory-service:8080", "inventory-service-2:8080"]
+  - job_name: order-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["order-service:8080", "order-service-2:8080"]
+  - job_name: payment-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["payment-service:8080", "payment-service-2:8080"]
+  - job_name: fake-bank
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["fake-bank:8080"]
+  - job_name: gateway
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["gateway:9081", "gateway-2:9081"]
+  - job_name: identity-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["identity-service:9086", "identity-service-2:9086"]
+  - job_name: notification-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["notification-service:8080", "notification-service-2:8080"]

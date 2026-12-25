@@ -1,0 +1,29 @@
+# Give after docker-compose.scale.yml on a machine with room for them: both instances of each service get the base file's
+# memory limits back. The load scripts and deploy/gcp/ add it with SCALE=1, because a run that is measured, or a demo
+# that takes rushes, should not have the lower limits that file sets for correctness runs on one laptop.
+x-inventory: &inventory
+  mem_limit: 512m
+x-order: &order
+  mem_limit: 768m
+x-payment: &payment
+  mem_limit: 512m
+x-notification: &notification
+  mem_limit: 384m
+x-identity: &identity
+  mem_limit: 384m
+x-gateway: &gateway
+  mem_limit: 512m
+
+services:
+  inventory-service: *inventory
+  inventory-service-2: *inventory
+  order-service: *order
+  order-service-2: *order
+  payment-service: *payment
+  payment-service-2: *payment
+  notification-service: *notification
+  notification-service-2: *notification
+  identity-service: *identity
+  identity-service-2: *identity
+  gateway: *gateway
+  gateway-2: *gateway

@@ -78,6 +78,29 @@ Performance. Start `docker compose -f docker-compose.yml -f docker-compose.load.
 
 Each simulation seeds its own event and categories through Inventory's admin API before it starts, so it never runs against an empty database. Knobs, short modes and what to watch (p95 and p99, throughput, error rate, CPU and memory, the Hikari pool) are in `load-tests/SCENARIOS.md`. The p95, p99 and error-rate thresholds are loose placeholders marked TODO: no targets are decided.
 
+## Two of every service
+
+| Test | Level | What it checks |
+| --- | --- | --- |
+| `ScaleComposeTests` (gateway) | Unit, no Docker | Reads the compose files and `nginx.conf`: each second instance is the first apart from its names, under every override; no host port twice; `lb` listens where it is called and names real services; `non_idempotent` is absent; the limits file gives back the base limits. It merges the files by its own rules and does not run compose. |
+| `LoginLimiterTests`, `SignUpLimiterTests` (identity) | Unit | Two limiters over one log count as one. |
+| `JdbcAttemptLogTests` (identity) | Integration | The attempt table on a real Postgres, and parallel sign ups not passing the limit. |
+| `BackendMetricsTests` (demo) | Unit | The metrics of two instances are added up, and one that does not answer is left out. |
+| `StockReconcilerUnitTests` (order) | Unit | An instance counts only the intervals it reconciled. |
+| `ScaleTest` (`e2e-tests`, tag `scale`) | End-to-end | The scenarios in the README's table "With two of every service". |
+
+Run the last one against the scale stack:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=scale -Drebut.scale=true
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml down -v
+```
+
+Without `-Drebut.scale=true` `ScaleTest` is skipped, so the other e2e commands are unaffected. `ScaleTest`, `JdbcAttemptLogTests` and the scale stack itself have not been run.
+
+What `ScaleTest` does not cover: the expiry of a ticket claim code (it lasts too long for a test), a lost `lb`, Payment with one instance killed, and behaviour under load.
+
 ## Waiting room: lottery and adaptive rate
 
 | Test | Level | What it checks |
@@ -138,6 +161,7 @@ The integration, API and end-to-end rows of this table have been compiled and ha
 | Unit, component and integration tests | every pull request and push to main | `./mvnw -B verify` |
 | Smoke and API system tests | every pull request and push to main | starts the stack with the demo profile, checks the database users, runs smoke, then the API system tests only if smoke passed. Any failure fails the pipeline. |
 | End-to-end scenarios | push to main and manual runs, not pull requests | the untagged kill, rush and outage scenarios |
+| End-to-end scenarios at scale | push to main and manual runs, not pull requests | `ScaleTest` against two of every service |
 | UI tests | every pull request and push to main | Playwright in fixture mode |
 
 `.github/workflows/perf.yml` runs one Gatling scenario on a manual trigger only (`workflow_dispatch`, with the scenario and extra `-D` properties as inputs) and uploads the report. A shared runner's numbers are not measurements to compare.

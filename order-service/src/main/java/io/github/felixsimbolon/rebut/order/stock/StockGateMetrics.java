@@ -24,6 +24,7 @@ class StockGateMetrics {
     private Counter skippedInventoryDown;
     private Counter skippedRedisDownTick;
     private Counter skippedCounterMoved;
+    private Counter reconcileRuns;
 
     StockGateMetrics(StockGateProperties properties, MeterRegistry registry) {
         registered = properties.enabled();
@@ -49,6 +50,9 @@ class StockGateMetrics {
         skippedInventoryDown = reconcileSkipped(registry, "inventory_down");
         skippedRedisDownTick = reconcileSkipped(registry, "redis_down");
         skippedCounterMoved = reconcileSkipped(registry, "counter_moved");
+        reconcileRuns = Counter.builder("order.stockgate.reconcile_runs")
+                .description("Intervals in which this instance won the claim and reconciled; one instance per interval does")
+                .register(registry);
     }
 
     void passed() {
@@ -102,6 +106,12 @@ class StockGateMetrics {
     void filled() {
         if (registered) {
             filled.increment();
+        }
+    }
+
+    void reconcileRan() {
+        if (registered) {
+            reconcileRuns.increment();
         }
     }
 

@@ -11,13 +11,20 @@ cd "$(dirname "$0")/../../.."
 out=${1:?output dir}; shift
 mkdir -p "$out"
 compose=(docker compose -f docker-compose.yml -f docker-compose.load.yml)
+recreated=(order-service gateway)
+# run.sh reads SCALE itself. The watchdog below probes the first gateway and Order only.
+if [[ "${SCALE:-0}" == 1 ]]; then
+  compose=(docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml
+    -f docker-compose.load.yml)
+  recreated+=(order-service-2 gateway-2)
+fi
 say() { echo "[series $(date +%H:%M:%S) $(date +%s)] $*" | tee -a "$out/driver.log"; }
 
 for label in "$@"; do
   room=0; [[ "$label" == on* ]] && room=1
   mkdir -p "$out/$label"
   say "$label: recreate order-service and gateway"
-  "${compose[@]}" up -d --force-recreate --wait order-service gateway > "$out/$label.recreate.log" 2>&1
+  "${compose[@]}" up -d --force-recreate --wait "${recreated[@]}" > "$out/$label.recreate.log" 2>&1
   say "$label: recreate exit $?"
   docker ps --no-trunc --format '{{.ID}} {{.Names}}' | sed "s/^\(............\)[^ ]*/$(date +%s) \1/" >> "$out/container-ids.txt"
   load-tests/experiments/stall-watch/watchdog.sh "$out/$label" 5 > /dev/null 2>&1 &

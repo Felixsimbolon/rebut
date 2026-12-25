@@ -32,6 +32,23 @@ public final class Stack {
     /** Only exists when the stack was started with the demo profile. */
     public static final String DEMO = url("demoUrl", "REBUT_DEMO_URL", "http://localhost:8085");
 
+    // With docker-compose.scale.yml: GATEWAY is the load balancer, the addresses above are the first instance of each
+    // service, and these the second. The two gateways can also be reached one at a time, past the load balancer.
+    static final String INVENTORY_2 = url("inventory2Url", "REBUT_INVENTORY_2_URL", "http://localhost:18081");
+    static final String ORDER_2 = url("order2Url", "REBUT_ORDER_2_URL", "http://localhost:18082");
+    static final String PAYMENT_2 = url("payment2Url", "REBUT_PAYMENT_2_URL", "http://localhost:18083");
+    static final String NOTIFICATION_2 = url("notification2Url", "REBUT_NOTIFICATION_2_URL", "http://localhost:18084");
+    static final String GATEWAY_2_MANAGEMENT =
+            url("gateway2ManagementUrl", "REBUT_GATEWAY_2_MANAGEMENT_URL", "http://localhost:19081");
+    static final String IDENTITY_2_MANAGEMENT =
+            url("identity2ManagementUrl", "REBUT_IDENTITY_2_MANAGEMENT_URL", "http://localhost:19086");
+    static final String GATEWAY_1_DIRECT = url("gateway1Url", "REBUT_GATEWAY_1_URL", "http://localhost:18080");
+
+    private static final List<String> FILES = List.of("docker-compose.yml", "docker-compose.e2e.yml");
+    /** The scale file goes right after the base file, so that the e2e file's ports are added after it takes them off. */
+    private static final List<String> SCALE_FILES =
+            List.of("docker-compose.yml", "docker-compose.scale.yml", "docker-compose.e2e.yml");
+
     // Surefire runs with the module directory as working directory, and the compose files sit one level up.
     private static final Path REPO_ROOT = Path.of("").toAbsolutePath().getParent();
 
@@ -48,8 +65,21 @@ public final class Stack {
     }
 
     static String compose(String... args) {
-        List<String> command = new ArrayList<>(List.of("docker", "compose",
-                "-f", "docker-compose.yml", "-f", "docker-compose.e2e.yml"));
+        return run(FILES, args);
+    }
+
+    /** Compose with the scale override. {@code extra} is one more override file, or null. */
+    static String composeAtScale(String extra, String... args) {
+        List<String> files = new ArrayList<>(SCALE_FILES);
+        if (extra != null) {
+            files.add(extra);
+        }
+        return run(files, args);
+    }
+
+    private static String run(List<String> files, String... args) {
+        List<String> command = new ArrayList<>(List.of("docker", "compose"));
+        files.forEach(file -> command.addAll(List.of("-f", file)));
         command.addAll(List.of(args));
         try {
             Process process = new ProcessBuilder(command)

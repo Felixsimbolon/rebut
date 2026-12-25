@@ -9,6 +9,7 @@
 #   LABELS      the runs, in order (default: off1 on1 off2 on2 off3 on3, as on 2026-11-29; "on" labels open the waiting room)
 #   RUN_NAME    the output directory name under load-tests/target (default: gcp-<date and time>)
 #   SKIP_SMOKE  1 skips the small run before the series (see below)
+#   SCALE       1 runs the series against two of each service behind the load balancer
 set -euo pipefail
 
 self=$(readlink -f "$0")
@@ -28,6 +29,11 @@ results_dir=$HOME/rebut-results
 # The compose project name comes from the directory name, and run.sh and the watchdog address containers as rebut-*-1.
 [[ "$(basename "$repo")" == rebut ]] || { echo "The code must be in a directory named rebut, not $(basename "$repo")." >&2; exit 1; }
 compose=(docker compose -f docker-compose.yml -f docker-compose.load.yml)
+if [[ "${SCALE:-0}" == 1 ]]; then
+  export SCALE
+  compose=(docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml
+    -f docker-compose.load.yml)
+fi
 say() { echo "[cloud $(date +%H:%M:%S)] $*"; }
 
 mkdir -p "$series_dir" "$results_dir"

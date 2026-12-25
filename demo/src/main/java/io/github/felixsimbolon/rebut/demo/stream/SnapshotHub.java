@@ -139,7 +139,7 @@ public class SnapshotHub {
             long started = System.nanoTime();
             return new Promises.Charges(backend.charges(), started);
         }, this::wanted);
-        gatewayMetrics = new Polled<>(Duration.ofSeconds(2), () -> backend.metrics(props.managementUrl()), this::wanted);
+        gatewayMetrics = new Polled<>(Duration.ofSeconds(2), backend::gatewayMetrics, this::wanted);
         serviceMetrics = new Polled<>(Duration.ofSeconds(2), this::readServiceMetrics, this::wanted);
         docker = new Polled<>(Duration.ofSeconds(1), containers::states, this::wanted);
     }

@@ -9,7 +9,8 @@ import org.junit.jupiter.api.Test;
 class SignUpLimiterTests {
 
     private final MovingClock clock = new MovingClock();
-    private final SignUpLimiter limiter = new SignUpLimiter(clock, 3, Duration.ofMinutes(10));
+    private final SignUpLimiter limiter = new SignUpLimiter(clock, 3, Duration.ofMinutes(10),
+            new TestAttemptLog());
 
     @Test
     void anAddressIsStoppedAtTheLimitAndAnotherOneIsNot() {
@@ -19,6 +20,18 @@ class SignUpLimiterTests {
 
         assertThat(limiter.tryAcquire("192.0.2.1")).isBetween(599L, 601L);
         assertThat(limiter.tryAcquire("192.0.2.2")).isZero();
+    }
+
+    @Test
+    void twoInstancesAllowNoMoreThanOne() {
+        AttemptLog shared = new TestAttemptLog();
+        SignUpLimiter first = new SignUpLimiter(clock, 3, Duration.ofMinutes(10), shared);
+        SignUpLimiter second = new SignUpLimiter(clock, 3, Duration.ofMinutes(10), shared);
+
+        assertThat(first.tryAcquire("192.0.2.9")).isZero();
+        assertThat(second.tryAcquire("192.0.2.9")).isZero();
+        assertThat(first.tryAcquire("192.0.2.9")).isZero();
+        assertThat(second.tryAcquire("192.0.2.9")).isPositive();
     }
 
     @Test

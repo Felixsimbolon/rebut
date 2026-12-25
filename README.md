@@ -34,7 +34,7 @@ The system is meant to keep four promises, each checked by tests (what has run a
 
 **Not run:** the [identity service](#identity) and the gateway's token check against the compose stack (their unit and module tests that need no Docker passed on the laptop; the Testcontainers tests and the e2e cases are written and have not been run there), the panel through the waiting room, the slow and never-answers cards, a visitor order that expires and is refunded, the visitor's seats in the Stadium tab, bots, a second browser tab, a phone-sized screen, the email's text read in a mail client other than Mailpit, and any address that is not at `example.com`.
 
-**Written and not yet run:** the waiting room's lottery and adaptive rate, and [numbered seats](#numbered-seats). Their tests that need no Docker pass, and so do the pages in Playwright's simulated mode; their Testcontainers tests and end-to-end scenarios need Docker and have not run. The same holds for [tickets, transfer and resale](#tickets-transfer-and-resale), and so for the fourth promise: the tests that need no Docker and the simulated pages pass, the rest has been compiled only.
+**Written and not yet run:** the waiting room's lottery and adaptive rate, and [numbered seats](#numbered-seats). Their tests that need no Docker pass, and so do the pages in Playwright's simulated mode; their Testcontainers tests and end-to-end scenarios need Docker and have not run. The same holds for [tickets, transfer and resale](#tickets-transfer-and-resale), and so for the fourth promise: the tests that need no Docker and the simulated pages pass, the rest has been compiled only. [Two of every service](#two-of-every-service-behind-a-load-balancer) is in the same state: the compose files are checked by a test that reads them, the scale scenarios compile, and neither the stack nor the nginx configuration has been run.
 
 **Not measured:**
 
@@ -212,6 +212,41 @@ docker compose --profile demo up --build
 
 Then open http://localhost:8085 for the store; the page that runs a rush is http://localhost:8085/rush.html (see [Live demo](#live-demo)). The admin account for Manage events is `admin` with the password `admin-local-pw`, a public default for your own machine only: set `DEMO_ADMIN_USERNAME` and `DEMO_ADMIN_PASSWORD` before the first start to choose others (see [Accounts](#accounts)). Without `--profile demo` nothing changes: the demo service is not started. Stop it with `docker compose --profile demo down -v`. Tickets are held for 10 minutes unless `HOLD_DURATION` is set; for a quicker demo use `HOLD_DURATION=1m docker compose --profile demo up --build`. What the page shows is in [Live demo](#live-demo).
 
+#### Two of every service behind a load balancer
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build --wait
+```
+
+This runs two of the gateway, Order, Inventory, Payment, Notification and Identity (`gateway-2`, `order-service-2` and so on) behind one nginx container, `lb`, which takes over port 8080. Postgres, Kafka, RabbitMQ, Redis, the fake bank, the demo and `lb` itself stay single, so this shows that the services can be doubled, not that the system survives losing a machine. Profiles work as before (`--profile demo`, `--profile observability`). Give the scale file right after `docker-compose.yml` and before any other override, and give the same files to `down -v`.
+
+The second instances are written in `docker-compose.yml` under the profile `scale`, which the scale file takes off them. They are there and not in the scale file because a YAML anchor reaches only within one file, and `extends` would hand them the first instance's published ports. The scale file lowers the memory limits so that a functional run fits one machine; for a run that is measured, or a public demo, add `-f docker-compose.scale.limits.yml` after it, which gives the base limits back.
+
+**What the load balancer retries.** nginx sends requests to the two instances of a service in turn. A connection that is refused or not made within 2 seconds goes to the other instance, and an instance that failed is left alone for 5 seconds. A request that reads (`GET`, `HEAD`), and also a `PUT` or `DELETE`, may be sent to the other instance when the first one broke off or did not answer. A `POST` or `PATCH` that may have reached an instance is **never** sent again: the caller gets the error and repeats it with the same `Idempotency-Key`, as with the gateway's own rule. The two event stream paths are not buffered and may stay quiet for 10 minutes. `lb` adds the caller's address to `X-Forwarded-For` and the gateway trusts it, so the limits per address still see the buyer. The settings are in `docker/nginx/nginx.conf`.
+
+**How two instances share the work.**
+
+| Work | What keeps it from being done twice |
+| --- | --- |
+| Kafka messages | Consumer groups split the 3 partitions of a topic; the inbox skips a message seen before. |
+| Outbox relay, hold sweeper, resale sweeper, payment safety net | Each row is taken with `FOR UPDATE SKIP LOCKED`. |
+| Ticket claim expiry | One conditional `UPDATE`. |
+| RabbitMQ jobs | One queue, each job handed to one consumer. |
+| Notifications | One row per order and kind. |
+| Waiting room admission, rate adjustment, sold out check, stock gate reconciliation | One instance takes the interval in Redis. |
+| Signing keys | A unique index allows one active key, and each instance reads it from the database. |
+| Log in and sign up limits | Counted in `identity_db`. |
+
+Two outbox relays can publish unrelated rows out of order. The consumers only need a cause to arrive before its effect, and that holds, because an effect is written by someone who has already read the cause.
+
+**What stays per instance.**
+
+- The gateway's cached signing keys. After [revoking a key](#identity), send `POST /actuator/issuerkeys` to `gateway` and to `gateway-2`; a gateway left out keeps the key for up to `gateway.auth.jwks-max-age`.
+- The gateway's list of categories with a waiting room, read from Redis every tick: a room opened through one gateway is enforced by the other up to one tick later.
+- The cap on open streams (`gateway.stream.max-open`) and the rate limiter's pause after Redis failures.
+- Payment's circuit breaker for the bank: each instance finds out for itself that the bank is down.
+- The demo page adds up the metrics of both instances, but its Kill and Start buttons act on the first instance only. So does the gateway watchdog of the load series.
+
 ### Tests and load tests
 
 ```sh
@@ -225,6 +260,14 @@ End-to-end tests, against a running stack (described in [End-to-end tests](#end-
 ```sh
 docker compose -f docker-compose.yml -f docker-compose.e2e.yml up --build --wait
 ./mvnw -B -Pe2e -pl e2e-tests -am verify
+```
+
+The scenarios for two of every service, against a stack started with the scale file (they are skipped without `-Drebut.scale=true`):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml up --build --wait
+./mvnw -B -Pe2e -pl e2e-tests -am verify -Dgroups=scale -Drebut.scale=true
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml down -v
 ```
 
 The tracing e2e test, against a stack started with the e2e and tracing files:
@@ -241,6 +284,14 @@ docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wai
 load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
 load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
 PUSH=1 load-tests/run.sh 700 140 10             # buyers hold event streams instead of polling
+```
+
+With two of every service, start the stack with the scale files and set `SCALE=1`, which makes the script call `lb` (no such run has been made):
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml -f docker-compose.load.yml up --build --wait
+SCALE=1 load-tests/run.sh 700 140 10
+SCALE=1 load-tests/run.sh 700 140 10 order-service-2    # kill one of the two
 ```
 
 The rush above is the spike scenario. The load, stress and soak scenarios, which have no targets decided yet, are in `load-tests/SCENARIOS.md`:
@@ -490,7 +541,7 @@ buyer ──reserve, pay──▶ Order ──ChargePayment (RESALE)──▶ Pa
 
 Buyers reach these through the gateway. The answer with tokens is `accessToken`, `tokenType`, `expiresAt`, `expiresIn`, `refreshToken` and `account` (`id`, `username`, `role`, `email`).
 
-**Accounts.** A username is 3 to 32 characters of `a-z 0-9 . _ -`, kept in lowercase; a password is at least 8 characters and at most 72 bytes, because BCrypt reads no more; the email is optional. Passwords are stored as BCrypt hashes. A wrong password and an unknown name get the same message. After 5 wrong passwords for one username, or 20 from one address, within 10 minutes, logging in answers 429 with `Retry-After`. Sign up takes at most 20 accounts per address in 10 minutes (`identity.signup.max-per-address` and `identity.signup.window`). Both sets of numbers are starting values, not measured; the counts are in memory and start over with the service, and a per-username limit means someone else can keep a username locked for that window. One admin account is created at startup from `identity.admin.username` and `identity.admin.password` when no account has that name; an existing account is never changed.
+**Accounts.** A username is 3 to 32 characters of `a-z 0-9 . _ -`, kept in lowercase; a password is at least 8 characters and at most 72 bytes, because BCrypt reads no more; the email is optional. Passwords are stored as BCrypt hashes. A wrong password and an unknown name get the same message. After 5 wrong passwords for one username, or 20 from one address, within 10 minutes, logging in answers 429 with `Retry-After`. Sign up takes at most 20 accounts per address in 10 minutes (`identity.signup.max-per-address` and `identity.signup.window`). Both sets of numbers are starting values, not measured; the counts are in `identity_db`, so they survive a restart and two instances count together, and a per-username limit means someone else can keep a username locked for that window. One admin account is created at startup from `identity.admin.username` and `identity.admin.password` when no account has that name; an existing account is never changed.
 
 **Access tokens** are JWTs signed with RS256, valid for 15 minutes. The header carries `kid`; the claims are `sub` (`user-<account id>`, which Order, Inventory and the waiting room see as the buyer id), `iss` (`rebut-identity`), `aud` (`rebut-gateway`), `exp`, `iat`, `jti` and `role` (`USER` or `ADMIN`). The public keys are at `GET /.well-known/jwks.json` on identity, which the gateway does not route.
 
@@ -513,7 +564,7 @@ A retired key stays published until the access token lifetime plus 5 minutes has
 
 ```sh
 docker compose exec identity-service curl -s -X DELETE localhost:9086/actuator/signingkeys/<kid>
-docker compose exec gateway curl -s -X POST localhost:9081/actuator/issuerkeys   # each gateway instance
+docker compose exec gateway curl -s -X POST localhost:9081/actuator/issuerkeys   # and gateway-2 when there are two
 ```
 
 Identity stops publishing and accepting the key with the first command. The gateway still has it cached: the second command drops it immediately. Without it, the gateway drops it when it first meets a token signed with the new key, and in any case on the first request after its cached keys are 5 minutes old (`gateway.auth.jwks-max-age`). While identity cannot be reached the gateway keeps what it has, the revoked key included. Every access token signed with that key is refused, the honest ones too. Refresh tokens still work, so an API client refreshes and goes on; in the demo a logged-in visitor is logged out at the next page load and logs in again, and simulated buyers of a running rush are refused for up to 5 minutes, until the demo asks for new tokens.
@@ -728,7 +779,7 @@ The tests that need Docker ran on 2026-11-23 with the rest of the build (the end
 
 ### Metrics and dashboards
 
-Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`. A separate compose profile adds Prometheus and Grafana; without the profile nothing changes. The command, the URLs and the note that Grafana lets anyone in as admin are under [Run it](#start-prometheus-and-grafana). Prometheus scrapes the seven Spring services every 5 seconds.
+Each service serves Prometheus metrics at `/actuator/prometheus`, tagged with `application`, and with two of every service also with `replica` (`1` or `2`). A separate compose profile adds Prometheus and Grafana; without the profile nothing changes. The command, the URLs and the note that Grafana lets anyone in as admin are under [Run it](#start-prometheus-and-grafana). Prometheus scrapes the seven Spring services every 5 seconds.
 
 The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gateway and notifications. HTTP, JVM, Hikari and Kafka client metrics come from Spring Boot. The metrics below are ours:
 
@@ -855,6 +906,23 @@ End-to-end scenarios against the compose stack. After each one, every order is c
 | Payment succeeds after the hold expired | `REFUNDED`. |
 | Eight pay requests at once | One charge. |
 | Payment killed with SIGKILL during 40 payments | Half the charges take 5 seconds at the bank, and Payment is killed once the bank has recorded at least 10. Every order settles as `CONFIRMED`, `REFUNDED` or `EXPIRED`, and the bank holds money only for the confirmed ones. |
+
+#### With two of every service
+
+`ScaleTest` runs against the [scale stack](#two-of-every-service-behind-a-load-balancer). Buyers come in through `lb`; where a test has to know which instance did something it reads that instance's own metrics. Each scenario ends with the same consistency checks as above. **These have been compiled and not run.**
+
+| Scenario | What it is meant to show |
+| --- | --- |
+| Two sweepers | Holds run out with two Inventory instances: every one is expired once, both sweepers expire some, and nothing is sold twice. |
+| Order killed | One Order instance is killed during 300 orders. The other takes over all partitions, every buyer has exactly one order, and orders placed afterwards are paid. |
+| Room, two gateways | No admission tick lets in more than the room's rate, and the two gateways together admit every buyer once. |
+| Adaptive rate, two gateways | The rate changes at most once per interval. |
+| Stream across instances | A stream held on gateway 1 is told `CONFIRMED` for an order whose events Order 2 processes, sooner than the gateway would have read the order again. |
+| Two notification consumers | Both send some, and each outcome is sent once. |
+| Gateway killed | With one gateway gone the other still answers, and no order is doubled. |
+| Stock gate | With two Order instances the reconciliation runs once per interval. |
+| Reserved seats | With two Inventory instances no seat is sold twice. |
+| Resale through either instance | Reserved on one Order instance and paid on the other: the seller is paid once and the ticket has one owner. |
 
 #### API tests
 
@@ -1038,7 +1106,8 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 - **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ holds jobs: Payment's "try again after a pause" and Notification's "tell the buyer".
 - **Tickets and resale live in Order.** Moving a ticket and asking for the seller's payout are then one local transaction. A service of its own for tickets would need another saga step between the two.
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
-- **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed.
+- **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed. With two of every service nginx holds the port and passes everything to the two gateways.
+- **nginx between the instances, not client-side load balancing.** One configuration file covers every internal call and needs no discovery service. It is a single point of failure that a real deployment would double.
 - **The gateway verifies tokens itself.** Identity is not called per request, so an order does not depend on it being up; the price is that an access token works until it expires, even after a log out. See [Identity](#identity).
 - **The rate limit fails open.** When Redis cannot answer, requests go through unlimited. Nothing that keeps the three promises depends on the limit, and refusing everyone would stop sales. The cost, and the counts from the first version, are in [Gateway and rate limit](#gateway-and-rate-limit).
 - **The waiting room fails closed, unlike the rate limit.** When Redis cannot answer, the queue calls and orders for a category with a room get a 503 with `Retry-After`. The room exists to stop the flood and keep the order fair, and neither works if everyone is let through during an outage; the three promises hold either way. Events without a room are not affected. The cost is that selling for a roomed event pauses while Redis is away. See [Waiting room](#waiting-room).

@@ -2,6 +2,7 @@
 # Creates the VM if it does not exist, copies the committed code at HEAD to it and starts the live demo behind HTTPS.
 # Run it again after a new commit to update the demo. Meant for Google Cloud Shell, where gcloud is logged in already.
 #   deploy/gcp/deploy.sh
+#   SCALE=1 deploy/gcp/deploy.sh   two of each service behind the load balancer; without it, one of each again
 set -euo pipefail
 # shellcheck source=settings.sh
 source "$(dirname "$0")/settings.sh"
@@ -45,7 +46,7 @@ mkdir -p deploy/gcp/target
 archive=deploy/gcp/target/rebut-src.tar.gz
 git archive --format=tar.gz --prefix=rebut/ -o "$archive" HEAD
 gcloud compute scp "$archive" deploy/gcp/vm-up.sh "$VM_NAME:" --zone "$ZONE"
-gcloud compute ssh "$VM_NAME" --zone "$ZONE" --command "bash ~/vm-up.sh '$host' '$commit'"
+gcloud compute ssh "$VM_NAME" --zone "$ZONE" --command "bash ~/vm-up.sh '$host' '$commit' '${SCALE:-0}'"
 
 echo
 echo "The demo:     https://$host/"

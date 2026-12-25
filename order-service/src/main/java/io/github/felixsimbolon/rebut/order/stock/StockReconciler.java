@@ -51,6 +51,7 @@ class StockReconciler {
             if (!store.claimReconcile(properties.reconcileInterval())) {
                 return;
             }
+            metrics.reconcileRan();
             Set<UUID> categories = store.categories();
             for (UUID category : categories) {
                 reconcile(category);

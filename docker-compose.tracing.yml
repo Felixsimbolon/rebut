@@ -26,25 +26,44 @@ services:
     volumes:
       - ./docker/tempo/tempo.yaml:/etc/tempo.yaml:ro
 
+  # The -2 services exist only with docker-compose.scale.yml.
   gateway:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  gateway-2:
     environment: *tracing-env
     depends_on: *tracing-depends
   order-service:
     environment: *tracing-env
     depends_on: *tracing-depends
+  order-service-2:
+    environment: *tracing-env
+    depends_on: *tracing-depends
   inventory-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  inventory-service-2:
     environment: *tracing-env
     depends_on: *tracing-depends
   payment-service:
     environment: *tracing-env
     depends_on: *tracing-depends
+  payment-service-2:
+    environment: *tracing-env
+    depends_on: *tracing-depends
   notification-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  notification-service-2:
     environment: *tracing-env
     depends_on: *tracing-depends
   fake-bank:
     environment: *tracing-env
     depends_on: *tracing-depends
   identity-service:
+    environment: *tracing-env
+    depends_on: *tracing-depends
+  identity-service-2:
     environment: *tracing-env
     depends_on: *tracing-depends
 

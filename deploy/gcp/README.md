@@ -29,6 +29,19 @@ before are not migrated, the old admin login included: the admin is created agai
 
 To use your own domain, point its A record at the address and run `PUBLIC_HOST=demo.example.com deploy/gcp/deploy.sh`.
 
+## Two of every service
+
+```bash
+SCALE=1 deploy/gcp/deploy.sh
+```
+
+This deploys the stack of `docker-compose.scale.yml` (see the main README) with the base file's memory limits. Caddy
+and the demo stay as they are; the demo calls the load balancer. Leave `SCALE` out on the next deploy to go back to one
+of each. `start.sh` brings up whatever was deployed last.
+
+It has not been deployed this way. More containers need more memory: if the VM runs short, set `MACHINE_TYPE` before the
+VM is created. The demo's Kill and Start buttons act on the first instance of a service only.
+
 ## What a visitor can do
 
 - Browse the store, sign up, buy, pay on Rebut Pay, and watch the rush page live.

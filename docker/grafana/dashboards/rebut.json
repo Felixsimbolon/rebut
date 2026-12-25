@@ -298,7 +298,7 @@
             "uid": "prometheus"
           },
           "expr": "outbox_unpublished",
-          "legendFormat": "{{application}}",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -353,7 +353,7 @@
             "uid": "prometheus"
           },
           "expr": "outbox_oldest_unpublished_age_seconds",
-          "legendFormat": "{{application}}",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -418,8 +418,8 @@
     {
       "id": 9,
       "type": "timeseries",
-      "title": "Kafka consumer lag per group",
-      "description": "Largest lag over the partitions each consumer group reads. The group name is taken from the client id.",
+      "title": "Kafka consumer lag per service",
+      "description": "Largest lag over the partitions a service reads, over its instances. Each service has one consumer group.",
       "datasource": {
         "type": "prometheus",
         "uid": "prometheus"
@@ -462,8 +462,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "max by (application, group) (label_replace(kafka_consumer_fetch_manager_records_lag_max, \"group\", \"$1\", \"client_id\", \"consumer-(.*)-[0-9]+\"))",
-          "legendFormat": "{{group}}",
+          "expr": "max by (application) (kafka_consumer_fetch_manager_records_lag_max)",
+          "legendFormat": "{{application}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -696,7 +696,7 @@
             "uid": "prometheus"
           },
           "expr": "rate(inventory_sweeper_run_seconds_sum[1m]) / rate(inventory_sweeper_run_seconds_count[1m])",
-          "legendFormat": "average",
+          "legendFormat": "average {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -707,7 +707,7 @@
             "uid": "prometheus"
           },
           "expr": "max_over_time(inventory_sweeper_run_seconds_max[1m])",
-          "legendFormat": "max",
+          "legendFormat": "max {{replica}}",
           "refId": "B",
           "editorMode": "code",
           "range": true
@@ -897,7 +897,7 @@
             "uid": "prometheus"
           },
           "expr": "resilience4j_circuitbreaker_state{name=\"bank\"}",
-          "legendFormat": "{{state}}",
+          "legendFormat": "{{state}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -964,8 +964,8 @@
             "type": "prometheus",
             "uid": "prometheus"
           },
-          "expr": "sum by (application) (jvm_memory_used_bytes{area=\"heap\"})",
-          "legendFormat": "{{application}}",
+          "expr": "sum by (application, replica) (jvm_memory_used_bytes{area=\"heap\"})",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -1020,7 +1020,7 @@
             "uid": "prometheus"
           },
           "expr": "hikaricp_connections_active",
-          "legendFormat": "{{application}}",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -1075,7 +1075,7 @@
             "uid": "prometheus"
           },
           "expr": "hikaricp_connections_pending",
-          "legendFormat": "{{application}}",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -1130,7 +1130,7 @@
             "uid": "prometheus"
           },
           "expr": "process_cpu_usage",
-          "legendFormat": "{{application}}",
+          "legendFormat": "{{application}} {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true
@@ -1253,7 +1253,7 @@
             "uid": "prometheus"
           },
           "expr": "rate(gateway_ratelimit_failopen_total[1m])",
-          "legendFormat": "fail open",
+          "legendFormat": "fail open {{replica}}",
           "refId": "A",
           "editorMode": "code",
           "range": true

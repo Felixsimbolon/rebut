@@ -183,6 +183,17 @@ gcloud compute disks list
 
 Both should print `Listed 0 items.` (or only things you made yourself). A disk that is left behind keeps billing until you delete it: `gcloud compute disks delete <name> --zone asia-southeast2-a`. The budget alert from step 3 can stay.
 
+## A series with two of every service
+
+Set `SCALE=1` on the VM; the series and every run in it then use the scale files with the base file's memory limits:
+
+```sh
+load-tests/cloud/ssh-vm.sh "SCALE=1 ~/rebut/load-tests/cloud/run-series-vm.sh --detach"
+```
+
+This has not been run. The watchdog probes the first gateway and the first Order instance only, and `analyze.py` was
+written for one of each, so read what it says about containers with that in mind.
+
 ## The promise check
 
 The three promises (never more tickets sold than exist, held tickets always go back on sale, nobody charged without tickets or a refund; see the top of the main `README.md`) are checked by `run.sh` itself after every run: it starts `./mvnw -Pe2e -pl e2e-tests -am verify` with `VerifyLoadRunTest` on the VM host against the stack's published ports. On 2026-11-29 that step failed in all twelve calls because `series.sh` had exported `MSYS_NO_PATHCONV=1`, which stops Git Bash from converting the Maven wrapper's class path. The variable is unset for `run.sh` now, and on Linux it does nothing; on the VM the check ran in all 13 runs of 2026-11-29 (the smoke run, six warm-ups and six measured runs) and passed in each. The line `[e2e] load run: ...` is printed only after the check has passed, so `promises.txt` marks a run as "PROMISES HELD" when it is in the log and "NO RESULT" when it is not. Gatling's own pass or fail (over 1% of requests failed) is a different thing and is in the "gatling exit code" line.
