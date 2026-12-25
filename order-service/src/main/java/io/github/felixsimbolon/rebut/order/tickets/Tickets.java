@@ -1,5 +1,8 @@
 package io.github.felixsimbolon.rebut.order.tickets;
 
+import io.github.felixsimbolon.rebut.contracts.Queues;
+import io.github.felixsimbolon.rebut.contracts.notification.NotificationJob;
+import io.github.felixsimbolon.rebut.messaging.Outbox;
 import io.github.felixsimbolon.rebut.order.resale.ResaleProperties;
 import java.sql.ResultSet;
 import java.sql.SQLException;
@@ -39,15 +42,17 @@ public class Tickets {
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
+    private final Outbox outbox;
     private final Clock clock;
     private final ClaimCodes codes;
     private final TicketProperties properties;
     private final ResaleProperties resale;
 
-    Tickets(JdbcClient jdbc, TransactionTemplate tx, Clock clock, ClaimCodes codes, TicketProperties properties,
-            ResaleProperties resale) {
+    Tickets(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, ClaimCodes codes,
+            TicketProperties properties, ResaleProperties resale) {
         this.jdbc = jdbc;
         this.tx = tx;
+        this.outbox = outbox;
         this.clock = clock;
         this.codes = codes;
         this.properties = properties;
@@ -142,8 +147,9 @@ public class Tickets {
     /**
      * Gives the ticket of a claim code to the claimer. The owner changes in one UPDATE that also requires the same
      * owner, the same code and an unexpired claim, so of two claimers, or a claim against a cancel, one wins.
+     * The new owner is notified, by mail too when {@code email} is given.
      */
-    TicketView claim(String code, String claimerId) {
+    TicketView claim(String code, String claimerId, String email) {
         String hash = ClaimCodes.hash(code);
         return tx.execute(status -> {
             record Pending(UUID ticketId, String owner) {
@@ -172,16 +178,11 @@ public class Tickets {
             if (claimed == 0) {
                 throw deadCode();
             }
-            jdbc.sql("""
-                            INSERT INTO ticket_transfer (ticket_id, from_owner, to_owner, reason, created_at)
-                            VALUES (:ticketId, :from, :to, 'TRANSFER', :now)
-                            """)
-                    .param("ticketId", pending.ticketId())
-                    .param("from", pending.owner())
-                    .param("to", claimerId)
-                    .param("now", now)
-                    .update();
-            return find(pending.ticketId(), claimerId).orElseThrow();
+            UUID transferId = recordMove(pending.ticketId(), pending.owner(), claimerId, "TRANSFER");
+            TicketView ticket = find(pending.ticketId(), claimerId).orElseThrow();
+            outbox.addJob(Queues.NOTIFICATION_JOBS, new NotificationJob(UUID.randomUUID(), transferId, claimerId,
+                    NotificationJob.Kind.TRANSFER_RECEIVED, clock.instant(), ticket.categoryId(), 1, email));
+            return ticket;
         });
     }
 
@@ -240,6 +241,22 @@ public class Tickets {
                 .param("id", ticketId)
                 .param("owner", ownerId)
                 .update();
+    }
+
+    /** One row of ownership history; returns its id. */
+    private UUID recordMove(UUID ticketId, String from, String to, String reason) {
+        return jdbc.sql("""
+                        INSERT INTO ticket_transfer (ticket_id, from_owner, to_owner, reason, created_at)
+                        VALUES (:ticketId, :from, :to, :reason, :now)
+                        RETURNING id
+                        """)
+                .param("ticketId", ticketId)
+                .param("from", from)
+                .param("to", to)
+                .param("reason", reason)
+                .param("now", now())
+                .query(UUID.class)
+                .single();
     }
 
     /** Why an action that needs an ACTIVE ticket of this owner found none. */

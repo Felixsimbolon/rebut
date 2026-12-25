@@ -55,7 +55,12 @@ class TransferTests extends TicketTestBase {
         assertThat(ticketStatusOf(ticket)).isEqualTo("TRANSFER_PENDING");
 
         // Typed by hand: lower case, no hyphens.
-        assertThat(claim("bob", code.replace("-", "").toLowerCase())).hasStatusOk();
+        assertThat(postAs("bob", "/tickets/claim", "{\"code\":\"" + code.replace("-", "").toLowerCase()
+                + "\",\"email\":\"bob@example.com\"}")).hasStatusOk();
+        assertThat(jdbc.sql("""
+                        SELECT payload->>'buyerId' || ' ' || (payload->>'email') FROM outbox
+                        WHERE destination = 'RABBIT' AND payload->>'kind' = 'TRANSFER_RECEIVED'
+                        """).query(String.class).single()).isEqualTo("bob bob@example.com");
 
         assertThat(ownerOf(ticket)).isEqualTo("bob");
         assertThat(ticketStatusOf(ticket)).isEqualTo("ACTIVE");

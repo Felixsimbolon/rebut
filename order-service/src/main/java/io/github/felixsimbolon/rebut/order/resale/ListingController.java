@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.order.resale;
 
+import io.github.felixsimbolon.rebut.order.EmailShape;
 import io.github.felixsimbolon.rebut.order.tickets.TicketView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -21,12 +22,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class ListingController {
 
-    /** The same loose shape check as for orders: the mail server is the judge of whether an address exists. */
-    static final String EMAIL_SHAPE = "[^@\\s]+@[^@\\s]+\\.[^@\\s]+";
-
     /** {@code email} is optional: where the seller hears that the ticket was sold and paid for. */
     record NewListing(@NotNull @Positive Long price,
-            @Size(max = 254) @Pattern(regexp = EMAIL_SHAPE) String email) {
+            @Size(max = 254) @Pattern(regexp = EmailShape.REGEX) String email) {
     }
 
     private final Listings listings;

@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.order.orders;
 
+import io.github.felixsimbolon.rebut.order.EmailShape;
 import io.github.felixsimbolon.rebut.order.OrderProperties;
 import io.github.felixsimbolon.rebut.order.stock.StockGate;
 import jakarta.validation.Valid;
@@ -27,15 +28,12 @@ import org.springframework.web.server.ResponseStatusException;
 @RestController
 class OrderController {
 
-    /** Only a loose shape check: the mail server is the judge of whether an address exists. */
-    static final String EMAIL_SHAPE = "[^@\\s]+@[^@\\s]+\\.[^@\\s]+";
-
     /**
      * {@code email} is optional. The confirmation mail goes there; without it the buyer only gets the log line.
      * The rest is for a reserved category: seatIds names the seats, and quantity may then be left out; bestAvailable
      * (the same as sending only a quantity) picks them, side by side unless together is false.
      */
-    record PlaceOrder(@NotNull UUID categoryId, Integer quantity, @Size(max = 254) @Pattern(regexp = EMAIL_SHAPE) String email,
+    record PlaceOrder(@NotNull UUID categoryId, Integer quantity, @Size(max = 254) @Pattern(regexp = EmailShape.REGEX) String email,
             List<@NotNull UUID> seatIds, Boolean bestAvailable, Boolean together) {
 
         /** Whether the request is about seats, so the category is a reserved one, or one that will refuse it. */

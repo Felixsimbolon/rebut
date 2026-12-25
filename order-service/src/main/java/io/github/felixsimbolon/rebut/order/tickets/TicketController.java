@@ -1,7 +1,9 @@
 package io.github.felixsimbolon.rebut.order.tickets;
 
+import io.github.felixsimbolon.rebut.order.EmailShape;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
@@ -19,7 +21,9 @@ import org.springframework.web.bind.annotation.RestController;
 @RestController
 class TicketController {
 
-    record ClaimCode(@NotBlank @Size(max = 64) String code) {
+    /** {@code email} is optional: where the new owner hears that the ticket is theirs. */
+    record ClaimCode(@NotBlank @Size(max = 64) String code,
+            @Size(max = 254) @Pattern(regexp = EmailShape.REGEX) String email) {
     }
 
     record Started(UUID ticketId, String claimCode, Instant claimExpiresAt) {
@@ -51,6 +55,6 @@ class TicketController {
 
     @PostMapping("/tickets/claim")
     TicketView claim(@RequestHeader("X-Buyer-Id") @NotBlank String buyerId, @Valid @RequestBody ClaimCode request) {
-        return tickets.claim(request.code(), buyerId);
+        return tickets.claim(request.code(), buyerId, request.email());
     }
 }

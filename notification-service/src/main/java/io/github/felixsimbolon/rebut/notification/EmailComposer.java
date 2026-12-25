@@ -6,7 +6,7 @@ import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Component;
 
-/** Turns a job into the mail text: what was ordered, the final status, and what that status means. Plain text. */
+/** Turns a job into the mail text: what happened, what it is about, and what that means. Plain text. */
 @Component
 class EmailComposer {
 
@@ -32,6 +32,9 @@ class EmailComposer {
             case PAYMENT_FAILED -> "Payment did not go through" + what(quantity, name);
             case EXPIRED -> "Your ticket hold ran out" + what(quantity, name);
             case REFUNDED -> "Your payment was refunded" + what(quantity, name);
+            case TRANSFER_RECEIVED -> "A ticket was sent to you" + what(quantity, name);
+            case RESALE_BOUGHT -> "Your resale ticket is yours" + what(quantity, name);
+            case RESALE_SOLD -> "Your ticket was sold" + what(quantity, name);
         };
     }
 
@@ -46,7 +49,7 @@ class EmailComposer {
         List<String> lines = new ArrayList<>();
         lines.add(status(job.kind()));
         lines.add("");
-        lines.add("Order: " + job.orderId());
+        lines.add(idLabel(job.kind()) + ": " + job.orderId());
         if (name != null) {
             lines.add("Category: " + name);
         } else if (job.categoryId() != null) {
@@ -70,6 +73,9 @@ class EmailComposer {
             case PAYMENT_FAILED -> "Your payment did not go through.";
             case EXPIRED -> "The hold on your tickets ran out.";
             case REFUNDED -> "Your payment was refunded.";
+            case TRANSFER_RECEIVED -> "A ticket was transferred to you.";
+            case RESALE_BOUGHT -> "Your resale purchase is complete.";
+            case RESALE_SOLD -> "Your ticket was sold and you have been paid.";
         };
     }
 
@@ -81,6 +87,17 @@ class EmailComposer {
                     + "If a payment still goes through after this, you get one more email when it is refunded.";
             case REFUNDED -> "The payment arrived after the hold had run out and the tickets could not be confirmed for you, "
                     + "so the payment was refunded.";
+            case TRANSFER_RECEIVED -> "You claimed it with a transfer code, so it is now in your tickets and no longer in the sender's.";
+            case RESALE_BOUGHT -> "The payment went through and the ticket is now in your tickets.";
+            case RESALE_SOLD -> "The buyer paid, the ticket moved to them, and the bank then paid you the listing price.";
+        };
+    }
+
+    private static String idLabel(Kind kind) {
+        return switch (kind) {
+            case CONFIRMED, PAYMENT_FAILED, REFUNDED, EXPIRED -> "Order";
+            case TRANSFER_RECEIVED -> "Transfer";
+            case RESALE_BOUGHT, RESALE_SOLD -> "Resale";
         };
     }
 
