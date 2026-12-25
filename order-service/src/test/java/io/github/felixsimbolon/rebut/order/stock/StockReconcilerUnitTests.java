@@ -182,6 +182,19 @@ class StockReconcilerUnitTests {
         reconciler().tick();
 
         assertThat(store.counters.get(CATEGORY)).isEqualTo(2);
+        assertThat(registry.get("order.stockgate.reconcile_runs").counter().count()).isZero();
+    }
+
+    /** What the scale tests add up across instances: one for each interval in which this instance acted. */
+    @Test
+    void countsTheTicksInWhichItActed() {
+        StockReconciler reconciler = reconciler();
+
+        reconciler.tick();
+        store.lockHeldByAnother = true;
+        reconciler.tick();
+
+        assertThat(registry.get("order.stockgate.reconcile_runs").counter().count()).isEqualTo(1);
     }
 
     @Test
