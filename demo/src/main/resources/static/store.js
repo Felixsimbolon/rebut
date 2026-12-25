@@ -765,7 +765,8 @@ $("choose").addEventListener("submit", async (event) => {
   const count = picking ? seatMap.picked.size : Number(qty.value);
   if (picking && count === 0) return setMessage("Pick at least one seat on the map.", true);
   if (!Number.isInteger(count) || count < 1 || count > max) return setMessage("Pick between 1 and " + max + " tickets.", true);
-  if (count > category.available) return setMessage("Only " + category.available + " left in " + category.name + ".", true);
+  // Picked seats are free on the map, which is fresher than the category list, so Inventory decides about them.
+  if (!picking && count > category.available) return setMessage("Only " + category.available + " left in " + category.name + ".", true);
   const email = $("email").value.trim();
   if (email && (email.length > EMAIL_MAX || !EMAIL_SHAPE.test(email))) {
     return setMessage("That does not look like an email address. Use name@example.com or leave it empty.", true);
