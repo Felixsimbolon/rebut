@@ -11,8 +11,10 @@ x-spring-service: &spring-service
     interval: 5s
     timeout: 3s
     retries: 5
-    # Three JVMs starting at once on a small machine have needed over 90 seconds.
-    start_period: 180s
+    # Every JVM of the stack starting at once on a 4-CPU laptop with its CPU at 100%: Order needed 405 seconds and
+    # Payment 369. The start period only delays an unhealthy verdict; healthy is reported at the first passing check,
+    # so a fast machine waits no longer. Gateway, identity and demo needed under 210 seconds and keep 300.
+    start_period: 480s
 
 # The passwords of the service users, for the two places that create them.
 x-db-passwords: &db-passwords
@@ -42,6 +44,8 @@ services:
       interval: 5s
       timeout: 3s
       retries: 10
+      # A fresh volume runs the init scripts first, which on a slow laptop outlasted the ten retries.
+      start_period: 90s
 
   # Runs once at every start and exits: creates whichever service database or user is missing, so a volume made
   # before a service existed needs no hand work. The services that use Postgres wait for it to succeed.
@@ -81,6 +85,10 @@ services:
       KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
       KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
       KAFKA_HEAP_OPTS: -Xms512m -Xmx512m
+      # The broker is its own controller and fences itself when a heartbeat is late. The default 9 s session was
+      # outlasted by a 10.7 s GC pause on a busy laptop: 17 fences in 51 minutes, each moving 66 partitions and
+      # reloading the group offsets, which kept the CPU busy and made the next heartbeat late too.
+      KAFKA_BROKER_SESSION_TIMEOUT_MS: "30000"
       # Topics are declared by the services; a misspelled name should fail, not create a new topic.
       KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
     ports:
@@ -288,7 +296,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 180s
+      start_period: 300s
     depends_on:
       postgres:
         condition: service_healthy
@@ -320,7 +328,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 180s
+      start_period: 300s
     ports:
       - "8080:8080"
     depends_on:
@@ -359,7 +367,7 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
-      start_period: 60s
+      start_period: 300s
     ports:
       - "127.0.0.1:8085:8085"
     volumes:

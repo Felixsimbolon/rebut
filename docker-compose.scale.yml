@@ -11,8 +11,8 @@
 # the connection limit are settings for correctness runs, not for measuring.
 
 x-start: &start
-  # Twice as many JVMs start at once.
-  start_period: 420s
+  # Twice as many JVMs start at once; kept above the base file's 480 seconds and under the 900-second wait in CI.
+  start_period: 600s
 
 # The same for both instances of a service.
 x-inventory: &inventory
