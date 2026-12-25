@@ -15,16 +15,17 @@ class WaitingRoomRoutes {
 
     /**
      * Must come before the proxied {@code GET /events/**} route, which would otherwise take the status request.
-     * Both endpoints use the read bucket: joining is idempotent and polling is the point of the room, and neither
-     * should use up the small allowance for placing orders.
+     * All three use the read bucket: joining is idempotent and waiting is the point of the room, and neither should use
+     * up the small allowance for placing orders. A stream costs one read to open, however long it stays.
      */
     @Bean
     @Order(Ordered.HIGHEST_PRECEDENCE)
-    RouterFunction<ServerResponse> queueRoutes(QueueHandler handler, RateLimitFilter rateLimit,
-            WaitingRoomProperties properties) {
+    RouterFunction<ServerResponse> queueRoutes(QueueHandler handler, QueueStreamHandler streams,
+            RateLimitFilter rateLimit, WaitingRoomProperties properties) {
         return RouterFunctions.route()
                 .POST("/events/{eventId}/queue", handler::join)
                 .GET("/events/{eventId}/queue/me", handler::me)
+                .GET("/events/{eventId}/queue/me/stream", streams::stream)
                 .filter(rateLimit.forBucket(BucketKind.READ))
                 .filter(Problems.unavailableAs503(properties))
                 .build();

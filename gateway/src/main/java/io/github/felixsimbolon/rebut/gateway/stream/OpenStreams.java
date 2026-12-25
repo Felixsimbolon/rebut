@@ -15,9 +15,9 @@ import org.springframework.stereotype.Component;
 
 /** The streams this instance holds: the cap on them, their metrics, and closing them when the gateway stops. */
 @Component
-class OpenStreams {
+public class OpenStreams {
 
-    enum Kind {
+    public enum Kind {
         ORDER, QUEUE;
 
         private String label() {
@@ -51,7 +51,7 @@ class OpenStreams {
     }
 
     /** Takes a place for one stream; false means the client has to poll. Each true needs one {@link #closed}. */
-    boolean tryOpen(Kind kind, Mailbox<?> mailbox) {
+    public boolean tryOpen(Kind kind, Mailbox<?> mailbox) {
         if (total.incrementAndGet() > max || stopping) {
             total.decrementAndGet();
             refused.get(kind).increment();
@@ -66,13 +66,13 @@ class OpenStreams {
         return true;
     }
 
-    void closed(Kind kind, Mailbox<?> mailbox) {
+    public void closed(Kind kind, Mailbox<?> mailbox) {
         live.remove(mailbox);
         open.get(kind).decrementAndGet();
         total.decrementAndGet();
     }
 
-    void pushed(Kind kind) {
+    public void pushed(Kind kind) {
         pushed.get(kind).increment();
     }
 

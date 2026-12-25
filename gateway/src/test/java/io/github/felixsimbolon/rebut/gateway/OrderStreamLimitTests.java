@@ -17,7 +17,7 @@ import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 
-/** The cap on open streams and their lifetime. Needs no Docker: Redis points at a closed port. */
+/** The cap on open streams, their lifetime, and a queue stream without Redis. Needs no Docker: Redis points at a closed port. */
 @SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = {
         "gateway.stream.max-open=2",
         "gateway.stream.lifetime=4s",
@@ -28,6 +28,7 @@ class OrderStreamLimitTests {
 
     private static final Duration SOON = Duration.ofSeconds(10);
     private static final StubOrders ORDERS = new StubOrders();
+    private static final String QUEUE_STREAM = "/events/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11/queue/me/stream";
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) throws IOException {
@@ -70,6 +71,11 @@ class OrderStreamLimitTests {
                 assertThat(third.header("Retry-After")).isEqualTo("7");
             }
             assertThat(meters.counter("gateway.stream.refused", "kind", "order").count()).isEqualTo(refused + 1);
+            // The cap counts both kinds: a queue stream finds no place either.
+            try (SseClient queue = SseClient.open(port, QUEUE_STREAM, buyer)) {
+                assertThat(queue.status()).isEqualTo(503);
+                assertThat(queue.header("Retry-After")).isEqualTo("7");
+            }
 
             // The gateway notices a client that left when a heartbeat cannot be written.
             first.close();
@@ -94,6 +100,19 @@ class OrderStreamLimitTests {
 
         assertThat(Duration.ofNanos(System.nanoTime() - started)).isBetween(Duration.ofSeconds(4), SOON);
         await().atMost(SOON).until(() -> open() == 0);
+    }
+
+    @Test
+    void withRedisAwayAQueueStreamIsRefusedLikeThePoll() {
+        await().atMost(SOON).until(() -> open() == 0);
+
+        try (SseClient queue = SseClient.open(port, QUEUE_STREAM, "buyer-" + UUID.randomUUID())) {
+            assertThat(queue.status()).isEqualTo(503);
+            // The waiting room's own wait, not the one for a full instance.
+            assertThat(queue.header("Retry-After")).isEqualTo("5");
+            assertThat(queue.body()).contains("waiting room");
+        }
+        assertThat(meters.get("gateway.stream.open").tag("kind", "queue").gauge().value()).isZero();
     }
 
     private double open() {

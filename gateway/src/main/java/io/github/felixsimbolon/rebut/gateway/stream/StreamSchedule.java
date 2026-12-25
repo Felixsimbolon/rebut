@@ -3,7 +3,7 @@ package io.github.felixsimbolon.rebut.gateway.stream;
 import java.time.Duration;
 
 /** When one stream next has to do something, in {@link System#nanoTime} terms. Used by its own thread only. */
-final class StreamSchedule {
+public final class StreamSchedule {
 
     private final long end;
     private final long heartbeat;
@@ -11,7 +11,7 @@ final class StreamSchedule {
     private long lastWrite;
     private long lastNews;
 
-    StreamSchedule(long now, Duration lifetime, Duration heartbeat, Duration quiet) {
+    public StreamSchedule(long now, Duration lifetime, Duration heartbeat, Duration quiet) {
         this.end = now + lifetime.toNanos();
         this.heartbeat = heartbeat.toNanos();
         this.quiet = quiet.toNanos();
@@ -20,12 +20,12 @@ final class StreamSchedule {
     }
 
     /** The stream has lived its lifetime. */
-    boolean over(long now) {
+    public boolean over(long now) {
         return now - end >= 0;
     }
 
     /** Nothing has been written for a heartbeat. */
-    boolean heartbeatDue(long now) {
+    public boolean heartbeatDue(long now) {
         return now - lastWrite >= heartbeat;
     }
 
@@ -34,7 +34,7 @@ final class StreamSchedule {
         return now - lastNews >= quiet;
     }
 
-    void wrote(long now) {
+    public void wrote(long now) {
         lastWrite = now;
     }
 
@@ -43,7 +43,7 @@ final class StreamSchedule {
     }
 
     /** Nanoseconds until the first of the three falls due, never negative. */
-    long untilNext(long now) {
+    public long untilNext(long now) {
         long next = Math.min(end - now, Math.min(lastWrite + heartbeat - now, lastNews + quiet - now));
         return Math.max(0, next);
     }

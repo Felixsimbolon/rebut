@@ -11,7 +11,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.servlet.function.ServerRequest;
 import org.springframework.web.servlet.function.ServerResponse;
 
-/** The two buyer-facing queue endpoints, answered by the gateway itself and never forwarded. */
+/** The buyer-facing queue endpoints, answered by the gateway itself and never forwarded. */
 @Component
 class QueueHandler {
 
@@ -87,15 +87,31 @@ class QueueHandler {
 
     private ServerResponse enter(ServerRequest request, boolean join) {
         String eventId = EventIds.canonical(request.pathVariable("eventId"));
+        String buyerId = request.headers().firstHeader(BUYER_HEADER);
+        ServerResponse refusal = refusal(eventId, buyerId);
+        if (refusal != null) {
+            return refusal;
+        }
+        return ServerResponse.ok()
+                .contentType(MediaType.APPLICATION_JSON)
+                .cacheControl(CacheControl.noStore())
+                .body(answer(store.enter(eventId, buyerId, join)));
+    }
+
+    /** Null when the request names an event and a buyer; else the 400 to send. */
+    ServerResponse refusal(String eventId, String buyerId) {
         if (eventId == null) {
             return Problems.problem(HttpStatus.BAD_REQUEST, "The event id is not a valid id");
         }
-        String buyerId = request.headers().firstHeader(BUYER_HEADER);
         if (buyerId == null || buyerId.isBlank() || buyerId.length() > MAX_BUYER_ID_LENGTH) {
             return Problems.problem(HttpStatus.BAD_REQUEST,
                     BUYER_HEADER + " header is required and at most " + MAX_BUYER_ID_LENGTH + " characters");
         }
-        RoomStore.Entry entry = store.enter(eventId, buyerId, join);
+        return null;
+    }
+
+    /** What the buyer is told for an entry, counted once, whether it goes out as a poll's answer or on a stream. */
+    View answer(RoomStore.Entry entry) {
         if (entry.joined()) {
             metrics.joined();
         }
@@ -104,10 +120,7 @@ class QueueHandler {
         } else if (entry.first() && entry.state() == RoomStore.State.SOLD_OUT) {
             metrics.soldOutRemoved();
         }
-        return ServerResponse.ok()
-                .contentType(MediaType.APPLICATION_JSON)
-                .cacheControl(CacheControl.noStore())
-                .body(view(entry).with(entry.draw()));
+        return view(entry).with(entry.draw());
     }
 
     ServerResponse draw(ServerRequest request) {

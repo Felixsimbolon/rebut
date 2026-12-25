@@ -12,7 +12,7 @@ import org.springframework.http.MediaType;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Answers a stream request that gets no stream, from inside the response's write function. */
-final class StreamRefusals {
+public final class StreamRefusals {
 
     private static final JsonMapper JSON = new JsonMapper();
 
@@ -20,7 +20,7 @@ final class StreamRefusals {
     }
 
     /** 503 with Retry-After: the client keeps polling, which stays fully supported. */
-    static void unavailable(HttpServletResponse response, String detail, Duration retryAfter) throws IOException {
+    public static void unavailable(HttpServletResponse response, String detail, Duration retryAfter) throws IOException {
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1, retryAfter.toSeconds())));
         Map<String, Object> problem = new LinkedHashMap<>();
         problem.put("title", HttpStatus.SERVICE_UNAVAILABLE.getReasonPhrase());

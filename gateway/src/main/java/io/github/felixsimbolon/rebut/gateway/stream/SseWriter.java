@@ -8,7 +8,7 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 
 /** Writes Server-Sent Events on the request's own thread, flushing each so nothing waits in a buffer. */
-final class SseWriter {
+public final class SseWriter {
 
     private final OutputStream out;
     private long lastId;
@@ -22,7 +22,7 @@ final class SseWriter {
      * @param lastEventId the client's Last-Event-ID, so the ids go on from there; the client gets the current state
      *                    first either way, so nothing is replayed
      */
-    static SseWriter open(HttpServletResponse response, String lastEventId) throws IOException {
+    public static SseWriter open(HttpServletResponse response, String lastEventId) throws IOException {
         response.setStatus(HttpServletResponse.SC_OK);
         response.setContentType(MediaType.TEXT_EVENT_STREAM_VALUE);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
@@ -32,12 +32,12 @@ final class SseWriter {
     }
 
     /** @param data one line, for example compact JSON */
-    void event(String name, String data) throws IOException {
+    public void event(String name, String data) throws IOException {
         write("id: " + ++lastId + "\nevent: " + name + "\ndata: " + data + "\n\n");
     }
 
     /** A line the client ignores. Writing it fails once the client has gone. */
-    void heartbeat() throws IOException {
+    public void heartbeat() throws IOException {
         write(": keep-alive\n\n");
     }
 

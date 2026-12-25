@@ -101,7 +101,7 @@ gateway:
     redis-retry-interval: 2s
     # Idle buckets are dropped from Redis this long after they are full again.
     expiry-margin: 1m
-  # GET /orders/{id}/stream and GET /events/{id}/queue/stream, Server-Sent Events. A client refused a stream polls instead.
+  # GET /orders/{id}/stream and GET /events/{id}/queue/me/stream, Server-Sent Events. A client refused a stream polls instead.
   # Every value below is a setting, not a measurement.
   stream:
     # Streams one instance holds at once, both kinds together; above it 503 with Retry-After. Keep it well below
