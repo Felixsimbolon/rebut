@@ -56,6 +56,12 @@
             <artifactId>postgresql</artifactId>
             <scope>test</scope>
         </dependency>
+        <!-- ScaleTest works out which partition, and so which Order instance, an order's messages go to. -->
+        <dependency>
+            <groupId>org.apache.kafka</groupId>
+            <artifactId>kafka-clients</artifactId>
+            <scope>test</scope>
+        </dependency>
     </dependencies>
 
     <build>

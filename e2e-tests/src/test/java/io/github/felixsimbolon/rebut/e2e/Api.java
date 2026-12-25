@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -423,13 +424,45 @@ final class Api {
 
     /** The sum of a counter's samples in the gateway's own metrics, 0 if none exist yet. */
     static double gatewayCounter(String metric) {
+        return metric(Stack.GATEWAY_MANAGEMENT, metric);
+    }
+
+    /**
+     * The sum of the samples with this name in one instance's /actuator/prometheus whose labels contain every fragment,
+     * such as {@code outcome="published"}; 0 if there are none.
+     */
+    static double metric(String baseUrl, String name, String... labelFragments) {
         double sum = 0;
-        for (String line : scrape(Stack.GATEWAY_MANAGEMENT, "the gateway")) {
-            if (line.startsWith(metric + "{") || line.startsWith(metric + " ")) {
+        for (String line : scrape(baseUrl, baseUrl)) {
+            if ((line.startsWith(name + "{") || line.startsWith(name + " "))
+                    && Arrays.stream(labelFragments).allMatch(line::contains)) {
                 sum += Double.parseDouble(line.substring(line.lastIndexOf(' ') + 1));
             }
         }
         return sum;
+    }
+
+    /**
+     * One POST straight to an Order instance, past the gateway, naming the buyer in X-Buyer-Id as the gateway would.
+     * For a test that has to choose the instance. {@code body} may be null and {@code idempotencyKey} too.
+     */
+    static Answer writeToOrder(String orderUrl, String buyerId, String path, Object body, String idempotencyKey) {
+        HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(orderUrl + path)).timeout(Duration.ofSeconds(10))
+                .header("X-Buyer-Id", buyerId);
+        if (body == null) {
+            request.POST(HttpRequest.BodyPublishers.noBody());
+        } else {
+            request.header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        }
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
+        try {
+            return exchange(request.build());
+        } catch (IOException e) {
+            throw new AssertionError("POST " + orderUrl + path + " failed", e);
+        }
     }
 
     /**

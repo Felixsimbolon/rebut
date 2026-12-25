@@ -29,7 +29,12 @@ final class EventStream implements AutoCloseable {
     }
 
     static EventStream open(String path, String buyerId) {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(Stack.GATEWAY + path))
+        return open(Stack.GATEWAY, path, buyerId);
+    }
+
+    /** A stream held by the gateway at {@code gatewayUrl}. */
+    static EventStream open(String gatewayUrl, String path, String buyerId) {
+        HttpRequest request = HttpRequest.newBuilder(URI.create(gatewayUrl + path))
                 .header("Authorization", "Bearer " + TestTokens.forBuyer(buyerId))
                 .header("X-Forwarded-For", TestTokens.address(buyerId))
                 .header("Accept", "text/event-stream")
