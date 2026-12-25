@@ -27,6 +27,10 @@
 #                  arrive earlier wait in the lobby and are drawn in random order. The queue wait then includes it.
 #   ADAPTIVE       1, with WAITING_ROOM=1, lets the gateway move the rate between MIN_RATE and MAX_RATE to keep the p95
 #                  of Order's answers under TARGET_P95 (a duration such as 500ms); those left out take its defaults
+#   PUSH           1 makes buyers hold event streams (Server-Sent Events), the queue's and then the order's, instead
+#                  of polling (the default).
+#                  The gateway holds 2000 streams at once (gateway.stream.max-open); buyers above that poll and are
+#                  counted as failed requests.
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and
 #                  simulation.log) and the per-buyer buyers.csv into, with report.txt from load-tests/report.sh;
 #                  without it the report's location is printed.
@@ -114,6 +118,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -DwaitingRoom="$([[ "$waiting_room" == 1 ]] && echo true || echo false)" -DadmitRate="${ADMIT_RATE:-0}" \
   -DopensAtDelay="${OPENS_AT_DELAY:-0}" -Dadaptive="$([[ "$adaptive" == 1 ]] && echo true || echo false)" \
   -DminRate="${MIN_RATE:-0}" -DmaxRate="${MAX_RATE:-0}" -DtargetP95="${TARGET_P95:-}" \
+  -Dpush="$([[ "${PUSH:-0}" == 1 ]] && echo true || echo false)" \
   -DmanagementUrl=http://gateway:9081 -DbuyersCsv=/src/load-tests/target/buyers.csv \
   -Dreserved="$([[ "${RESERVED:-0}" == 1 ]] && echo true || echo false)" \
   -DexactShare="${EXACT_SHARE:-50}" -DfrontSeats="${FRONT_SEATS:-40}" \

@@ -20,7 +20,8 @@ spring:
   data:
     redis:
       host: localhost
-      # Only used when order.stock-gate.enabled is true. The command timeout is order.stock-gate.redis-timeout.
+      # Status changes for the gateways' streams go out here, and the stock gate when it is on. A command waits at most
+      # order.stock-gate.redis-timeout.
       connect-timeout: 2s
   rabbitmq:
     host: localhost
@@ -65,7 +66,7 @@ management:
         http.server.requests: true
   health:
     redis:
-      # The stock gate fails open, so a Redis outage must not take Order out of rotation.
+      # The stock gate fails open and publishing is best effort, so a Redis outage must not take Order out of rotation.
       enabled: false
   endpoint:
     health:
@@ -74,7 +75,11 @@ management:
 # Placeholder value, see OrderProperties.
 order:
   max-tickets-per-order: 4
-  # Pattern B. Off is Pattern A, and then Order never calls Redis. The values below are settings, not measurements.
+  # After a status change commits, {orderId, status} is published on Redis for the gateways' streams.
+  status-push:
+    # Messages that may wait while Redis is slow; more are dropped and counted. A setting, not a measurement.
+    queue-capacity: 10000
+  # Pattern B. Off is Pattern A. The values below are settings, not measurements.
   stock-gate:
     enabled: false
     # A retry with the same Idempotency-Key inside this time does not take from the counter twice.

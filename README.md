@@ -52,7 +52,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 - [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
 - [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [numbered seats](#numbered-seats), [paying](#paying), [telling the buyer](#telling-the-buyer)
-- [In front of the services](#in-front-of-the-services): [identity](#identity), [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [Pattern B](#pattern-b-a-redis-counter-in-front)
+- [In front of the services](#in-front-of-the-services): [identity](#identity), [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [updates without polling](#updates-without-polling), [Pattern B](#pattern-b-a-redis-counter-in-front)
 - [Observability](#observability): [metrics](#metrics-and-dashboards), [tracing](#tracing)
 - [Tests](#tests)
 - [Measured results](#measured-results)
@@ -87,7 +87,7 @@ flowchart LR
 
     kafka{{"Kafka<br/>inventory.* and payment.* topics"}}
     rabbit{{"RabbitMQ<br/>notification jobs, payment retry jobs"}}
-    redis[("Redis<br/>rate limit buckets, rooms, tokens,<br/>category cache")]
+    redis[("Redis<br/>rate limit buckets, rooms, tokens,<br/>category cache, status channel")]
 
     prom["Prometheus"]:::optional
     graf["Grafana"]:::optional
@@ -115,6 +115,7 @@ flowchart LR
     pay <==> rabbit
     rabbit ==> notif
 
+    order -->|"publishes status changes"| redis
     order -.->|"stock counter, Pattern B"| redis
     order -.->|"available count, Pattern B"| inv
     demo -.->|"buyers and bots"| gw
@@ -238,6 +239,7 @@ Load tests, the runs of [Measured results](#measured-results):
 docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait
 load-tests/run.sh 700 140 10                    # buyers, tickets, ramp seconds
 load-tests/run.sh 700 140 10 payment-service    # kill a service during the rush
+PUSH=1 load-tests/run.sh 700 140 10             # buyers hold event streams instead of polling
 ```
 
 The rush above is the spike scenario. The load, stress and soak scenarios, which have no targets decided yet, are in `load-tests/SCENARIOS.md`:
@@ -475,7 +477,7 @@ A Postgres volume from before needs nothing done by hand for the new database: t
 
 ### Gateway and rate limit
 
-Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory, and `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and `GET /auth/me` to [Identity](#identity). The buyer routes, which need a token, are `/orders/**`, `POST /events/{id}/queue` and `GET /events/{id}/queue/me`; the rest are public, among them the waiting room's [draw record](#checking-the-draw) at `GET /events/{id}/queue/draw`, which takes a token if one is sent and never asks for one. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
+Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory, and `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and `GET /auth/me` to [Identity](#identity). The buyer routes, which need a token, are `/orders/**` (which includes the [order stream](#updates-without-polling)), `POST /events/{id}/queue`, `GET /events/{id}/queue/me` and its [stream](#updates-without-polling); the rest are public, among them the waiting room's [draw record](#checking-the-draw) at `GET /events/{id}/queue/draw`, which takes a token if one is sent and never asks for one. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
 
 **What is limited.** Each buyer, taken from the access token, has two token buckets in Redis; on the public routes the buckets belong to the client's address instead. The public read of a [lottery draw](#checking-the-draw) counts against the buyer when the request carries a valid token, and against the address when not. The write bucket covers `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `POST /payments/{code}/pay` and the `POST /auth/**` calls; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. The address is the connection's own, or the one in `X-Forwarded-For` when the connection comes from a proxy named in `gateway.trusted-proxies` (compose names the demo), so a client cannot choose its own. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. A new buyer id now costs a sign up, which is limited per address, so this limits a client with a few accounts; one with many addresses can still collect many.
 
@@ -492,7 +494,7 @@ The admin can open a waiting room for an event. While it is open, buyers for tha
 curl -s -X POST localhost:8080/events/<eventId>/queue -H "Authorization: Bearer $TOKEN"
 # {"status":"WAITING","position":<n>,"estimatedWaitSeconds":<n>,"pollAfterSeconds":<n>}
 
-# 2. Poll every pollAfterSeconds. Polling is what keeps the place.
+# 2. Poll every pollAfterSeconds (or hold the queue stream). Polling is what keeps the place.
 curl -s localhost:8080/events/<eventId>/queue/me -H "Authorization: Bearer $TOKEN"
 # {"status":"ADMITTED","admissionToken":"...","tokenExpiresAt":"..."}
 
@@ -503,11 +505,11 @@ curl -i -X POST localhost:8080/orders \
   -d '{"categoryId":"<id>","quantity":2}'
 ```
 
-The status is one of `LOBBY` (the sale has not opened: there is no position yet, and the answer carries `opensAt` and `pollAfterSeconds`), `WAITING` (the position is exact; the wait is an estimate worked out from the position and the admission rate, not a promise), `ADMITTED` (the answer carries the token), `SOLD_OUT`, `NOT_IN_QUEUE` (never joined, dropped for not polling, or admitted but the token ran out unused: join again, at the back) and `CLOSED` (there is no room for this event, so orders need no token). Both queue calls use the read bucket of the rate limit, so polling never uses up the allowance for placing orders, and both need an access token. In a room with a lottery, `LOBBY` answers also carry `drawCommitment`, and `WAITING`, `ADMITTED` and `SOLD_OUT` answers after the draw carry `drawCommitment`, `drawSeed`, `lobbySize` and `drawnAt` (see [Checking the draw](#checking-the-draw)).
+The status is one of `LOBBY` (the sale has not opened: there is no position yet, and the answer carries `opensAt` and `pollAfterSeconds`), `WAITING` (the position is exact; the wait is an estimate worked out from the position and the admission rate, not a promise), `ADMITTED` (the answer carries the token), `SOLD_OUT`, `NOT_IN_QUEUE` (never joined, dropped for not polling or holding a stream, or admitted but the token ran out unused: join again, at the back) and `CLOSED` (there is no room for this event, so orders need no token). Both queue calls use the read bucket of the rate limit, so polling never uses up the allowance for placing orders, and both need an access token. In a room with a lottery, `LOBBY` answers also carry `drawCommitment`, and `WAITING`, `ADMITTED` and `SOLD_OUT` answers after the draw carry `drawCommitment`, `drawSeed`, `lobbySize` and `drawnAt` (see [Checking the draw](#checking-the-draw)).
 
 **The token.** A random string kept in Redis for one event and one buyer, made when the buyer is let in. It lives for the room's token window, which the admin sets per room and which defaults to `gateway.waiting-room.default-token-window`. It can be used for several orders and for retries of the same order inside the window, and `POST /orders` for a category of that event is refused with a 403 problem when the token is missing, belongs to another buyer or has expired; that request is not passed on to Order. Paying and reading an order need no token, and neither do orders for categories whose event has no open room. A token that runs out unused gives the place back: the buyer joins again at the back. The buyer id comes from the access token, so an admission token only works for the account that queued. It ties an order to an account, not to a person: one person with several accounts can queue several times.
 
-**Who goes first.** Join order comes from a counter in Redis, not from any gateway's clock. Every gateway instance runs an admitter every tick; for each room and tick Redis lets exactly one of them in (`SET NX PX`), and that one lets in up to the room's rate, in join order. Adding instances does not raise the rate and losing one does not stop the room. A buyer who has not polled for the room's abandon timeout is removed from the queue when the admitter next runs, wherever they stand, and may join again at the back.
+**Who goes first.** Join order comes from a counter in Redis, not from any gateway's clock. Every gateway instance runs an admitter every tick; for each room and tick Redis lets exactly one of them in (`SET NX PX`), and that one lets in up to the room's rate, in join order. Adding instances does not raise the rate and losing one does not stop the room. A buyer who has neither polled nor held a [queue stream](#updates-without-polling) for the room's abandon timeout is removed from the queue when the admitter next runs, wherever they stand, and may join again at the back.
 
 #### The lottery
 
@@ -568,7 +570,7 @@ Settings in `gateway/src/main/resources/application.yml` under `gateway.waiting-
 | `tick` | `1s` | How often the admitter runs; one instance admits per room per tick. |
 | `default-rate` | `10` | Buyers let in per second when the admin gives no rate. |
 | `default-token-window` | `60s` | How long a token works. |
-| `default-abandon-after` | `30s` | How long a waiting buyer may go without polling. |
+| `default-abandon-after` | `30s` | How long a waiting buyer may go without polling or holding a queue stream. |
 | `sold-out-check-interval` | `5s` | Longest a room goes without reading Inventory's list, across all instances. |
 | `retry-after` | `5s` | `Retry-After` sent with a 503. |
 | `redis-timeout` | `2s` | Longest one room command waits for Redis before the 503. The rate limit keeps its own `redis-timeout` under `gateway.rate-limit`. |
@@ -583,6 +585,43 @@ Settings in `gateway/src/main/resources/application.yml` under `gateway.waiting-
 | `default-max-error-share` | `0.05` | Failed share an adaptive room accepts when the admin gives none. |
 
 The room's keys in Redis all start with `wr:`, so they cannot meet the rate limit's buckets or Inventory's cache. **What Redis keeps.** Redis in `docker-compose.yml` writes an append-only file (AOF, `appendfsync everysec`, in the named volume `redis-data`), so a restart or a kill loses at most about a second of writes: rooms, queues, places and tokens come back, and the e2e test below checks it. Its memory policy is `volatile-lru` with a 64 MB cap, so only keys that carry a TTL can be evicted: rate limit buckets, Inventory's category cache, admission tokens, the tick locks and the sold-out flags (checked in a running Redis). Room settings, the category map, the join counter and the queues have no TTL and are never evicted. If memory fills with those, writes fail: the room answers 503 (it fails closed) and the rate limiter lets requests through (it fails open), which is the split described above. The cost of the policy is that under memory pressure a token can be evicted before its window ends, and that buyer then loses the place. `docker compose down -v` removes the volume, and with it every room.
+
+### Updates without polling
+
+A buyer waiting in a queue or for an order can hold one connection open and be told when something changes, instead of asking every second or so. The gateway serves both as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events): one long HTTP answer that the server writes lines into.
+
+```sh
+curl -N localhost:8080/orders/<orderId>/stream -H "Authorization: Bearer $TOKEN"
+# id: 1
+# event: status
+# data: {"orderId":"...","status":"HELD"}
+
+curl -N localhost:8080/events/<eventId>/queue/me/stream -H "Authorization: Bearer $TOKEN"
+# id: 1
+# event: queue
+# data: {"status":"WAITING","position":<n>,"estimatedWaitSeconds":<n>,"pollAfterSeconds":<n>}
+```
+
+**The order stream.** The current status first, then every change. The stream ends after `CONFIRMED`, `SOLD_OUT`, `FAILED`, `PAYMENT_FAILED`, `CANCELLED`, `REFUNDED` or `EXPIRED`. A stranger's order answers `404`, as `GET /orders/{id}` does. Opening a stream takes one token of the buyer's read bucket, and the token is checked then, so a stream can outlive its access token by at most its lifetime.
+
+**The queue stream** sends, as events named `queue`, what `GET /events/{id}/queue/me` answers: at once, then each time the answer changes. That is the place, `LOBBY` with the opening time and the draw commitment, the draw's seed once there is one, and `ADMITTED` with the token, `SOLD_OUT`, `NOT_IN_QUEUE` or `CLOSED`, after any of which the stream ends. Joining stays `POST /events/{id}/queue`. Once per admission tick each gateway instance reads the places of all the queue streams it holds in one Redis pipeline, with the same script as the poll, so holding a stream keeps the place as polling does, and a stream costs no rate limit token after the one that opened it. A buyer who closes the page is noticed only when a write to them fails, at the latest a heartbeat or two later, and counts as present until then, so they can be dropped that much later than a polling buyer; a token issued meanwhile runs out unused. If Redis stops answering, open queue streams stay open and say nothing until it answers again, and opening one gets the poll's `503`.
+
+**The database stays the truth; a push is a hint.** After a transaction that changes an order commits (never one that rolls back), Order publishes `{orderId, status}` on the Redis channel `order:status`, and every gateway instance passes it to the streams it holds for that order. Redis pub/sub keeps nothing: a gateway that is restarting or reconnecting misses what was said meanwhile. So an order stream that has heard nothing for 30 seconds reads the order again, and a status it did not know is sent then. A published status is sent only when it is further along than the last one sent, so a late message cannot take an order backwards. Publishing runs on its own thread behind a bounded queue: with Redis down the order still commits, the failure is logged and counted (`order_status_push_total{outcome}`), and Order's health does not look at Redis. The price is that a lost message can delay a status by up to 30 seconds, and nothing else depends on it.
+
+**Polling still works.** `GET /orders/{id}` and `GET /events/{id}/queue/me` are unchanged, and a client that gets no stream uses them. The store page takes each queue event as it would a poll's answer, and polls once every 30 seconds besides. For an order it opens a stream, reads the order when the stream reports a change (the answer has what the event does not, the payment code among it) and once every 30 seconds besides, and goes back to polling every one or two seconds when the stream is refused or cut. An `EXPIRED` order that was charged late still moves on to a refund after its stream has ended; the page reads it until then. A browser's `EventSource` cannot send a Bearer header, so the demo opens the gateway's stream with the token it holds for the session and passes the bytes to the page as they arrive. The public setup's Caddy flushes `text/event-stream` answers at once, so it needs no setting for this.
+
+**Limits.** Settings under `gateway.stream` in `gateway/src/main/resources/application.yml`, chosen values and not measurements:
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `max-open` | `2000` | Streams one instance holds at once; above it `503` with `Retry-After`. |
+| `lifetime` | `5m` | The server ends a stream after this and the client connects again, which starts with the current state. |
+| `heartbeat` | `15s` | A comment line goes out after this long with nothing to say, which also finds a client that left. |
+| `quiet-reread` | `30s` | An order stream that heard nothing for this long reads the order again. |
+| `retry-after` | `5s` | `Retry-After` sent with a 503. |
+| `order-timeout` | `5s` | Longest one read of the order waits. |
+
+Each open stream holds a connection and a virtual thread on the gateway and on the demo. Over plain HTTP/1.1 a browser opens only six connections to one site, so several tabs waiting at once on `localhost` can hold each other up; over HTTPS, Caddy serves HTTP/2, which does not have that limit. What streams save in requests and gateway CPU has not been measured; `PUSH=1 load-tests/run.sh` is there for that.
 
 ### Pattern B: a Redis counter in front
 
@@ -602,7 +641,7 @@ Off by default. When it is on, Order keeps a count of the tickets left in each c
 
 **Redis trouble lets buyers through (fail open).** A failed or slow call passes that buyer, as the rate limit does; after `consecutive-failures-to-skip` failures in a row Redis is left alone for `redis-retry-interval`. The command timeout is its own setting, `redis-timeout`, so one slow call does not count as an outage. The promises do not depend on the counter, so failing open costs only the saving. Keys all start with `stock:`, so they cannot meet the gateway's `wr:` keys or its buckets, and counters have no TTL, so `volatile-lru` never evicts them; only the idempotency marks and the lock expire.
 
-**Switching it on.** `order.stock-gate.enabled` in `order-service/src/main/resources/application.yml`, default `false`; with it off Order makes no Redis call and registers no gate metric. To run it in compose add the override file `docker-compose.stock-gate.yml` (command under [Run it](#switch-on-pattern-b-the-stock-gate)). All other settings in that block are starting values, not measurements.
+**Switching it on.** `order.stock-gate.enabled` in `order-service/src/main/resources/application.yml`, default `false`; with it off the gate makes no Redis call and registers no metric of its own (Order still publishes [status changes](#updates-without-polling) to Redis). To run it in compose add the override file `docker-compose.stock-gate.yml` (command under [Run it](#switch-on-pattern-b-the-stock-gate)). All other settings in that block are starting values, not measurements.
 
 | Setting (`order.stock-gate`) | Default | Meaning |
 | --- | --- | --- |
@@ -649,11 +688,15 @@ The dashboard has rows for HTTP, Messaging, Inventory, Payment, Runtime, and Gat
 | `order_transitions_total{to}` | order | Orders that moved to a status, counted only when the guarded update changed a row. |
 | `gateway_ratelimit_decisions_total{bucket,outcome}` | gateway | Rate limit decisions: bucket `write` or `read`, outcome `allowed` or `limited`. |
 | `gateway_ratelimit_failopen_total` | gateway | Requests let through unlimited because Redis could not answer. |
+| `gateway_stream_open{kind}` | gateway | Event streams this instance holds now. |
+| `gateway_stream_events_total{kind}` | gateway | Events written to streams, heartbeats not counted. |
+| `gateway_stream_refused_total{kind}` | gateway | Streams refused because the instance was at its cap or stopping. |
+| `order_status_push_total{outcome}` | order | Status changes sent to Redis: `published`, `failed` or `dropped` (the queue in front of Redis was full). |
 | `gateway_waitingroom_joined_total` | gateway | Buyers who entered a queue; joining again while queued is not counted. |
 | `gateway_waitingroom_admitted_total` | gateway | Buyers given a token by this instance's admitter (the other instances count their own). |
 | `gateway_waitingroom_admitted_seen_total` | gateway | Buyers who read their token for the first time; set against `admitted` to see tokens nobody picked up. |
 | `gateway_waitingroom_sold_out_removed_total` | gateway | Queued buyers taken out of the queue when they were told `SOLD_OUT`. |
-| `gateway_waitingroom_skipped_abandoned_total` | gateway | Queued buyers removed because they stopped polling. |
+| `gateway_waitingroom_skipped_abandoned_total` | gateway | Queued buyers removed because they stopped polling and held no stream. |
 | `gateway_waitingroom_tokens_rejected_total{reason}` | gateway | `POST /orders` for a roomed category refused with a 403: `missing`, or `invalid` (wrong buyer, unknown or expired token). |
 | `gateway_waitingroom_redis_failures_total` | gateway | Waiting room calls that Redis did not answer; the room answers 503 for them. |
 | `gateway_waitingroom_redis_timeouts_total` | gateway | The part of `redis_failures` that waited past the room's `redis-timeout`, as against a refused or lost connection. |
@@ -914,7 +957,7 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 | `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
 | `fake-bank` | Stands in for the payment provider. Runs as its own process so the connection to it can fail. It keeps its records in memory and is treated as never crashing. |
 | `demo` | A browser page that runs a ticket rush through the gateway, shows it live, can kill and start services through the Docker socket, and re-checks the three promises. Only under the `demo` compose profile. See "Live demo". |
-| `gateway` | The public entry point. Takes the buyer from a verified token, routes buyer requests to Order, Inventory and Identity, limits each buyer's request rate with buckets in Redis, and runs the waiting room for events that have one. |
+| `gateway` | The public entry point. Takes the buyer from a verified token, routes buyer requests to Order, Inventory and Identity, limits each buyer's request rate with buckets in Redis, runs the waiting room for events that have one, and streams queue places and order status changes. |
 
 ## Design decisions and tradeoffs
 

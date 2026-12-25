@@ -41,6 +41,7 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
     private static final PathPattern ORDERS = pattern("/orders/**");
     private static final PathPattern QUEUE = pattern("/events/{eventId}/queue");
     private static final PathPattern QUEUE_ME = pattern("/events/{eventId}/queue/me");
+    private static final PathPattern QUEUE_ME_STREAM = pattern("/events/{eventId}/queue/me/stream");
     private static final PathPattern DRAW = pattern("/events/{eventId}/queue/draw");
 
     private final TokenVerifier tokens;
@@ -94,7 +95,7 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
     private static boolean isBuyerRoute(String method, PathContainer path) {
         return ORDERS.matches(path)
                 || HttpMethod.POST.matches(method) && QUEUE.matches(path)
-                || HttpMethod.GET.matches(method) && QUEUE_ME.matches(path);
+                || HttpMethod.GET.matches(method) && (QUEUE_ME.matches(path) || QUEUE_ME_STREAM.matches(path));
     }
 
     /** For a public read: a missing or unusable token means the caller is nobody in particular, not a refusal. */

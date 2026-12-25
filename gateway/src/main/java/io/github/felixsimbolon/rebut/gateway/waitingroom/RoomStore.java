@@ -1,6 +1,7 @@
 package io.github.felixsimbolon.rebut.gateway.waitingroom;
 
 import io.lettuce.core.RedisCommandTimeoutException;
+import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -11,12 +12,16 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.dao.QueryTimeoutException;
+import org.springframework.data.redis.connection.ReturnType;
+import org.springframework.data.redis.core.RedisCallback;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.DefaultRedisScript;
+import org.springframework.data.redis.serializer.RedisSerializer;
 import org.springframework.stereotype.Component;
 
 /**
@@ -50,6 +55,10 @@ class RoomStore {
             return new Entry(state, position, rate, abandonMs, joined, token, expiresAtMs, first, opensAtMs,
                     msUntilOpen, draw);
         }
+    }
+
+    /** A buyer in a room's queue, to be looked up. */
+    record Look(String eventId, String buyerId) {
     }
 
     /** The commitment of a lottery, and after its draw what is revealed; before it the rest is null and zero. */
@@ -118,10 +127,43 @@ class RoomStore {
     }
 
     Entry enter(String eventId, String buyerId, boolean join) {
-        List<?> reply = run(() -> redis.execute(ENTER,
-                List.of(configKey(eventId), queueKey(eventId), seqKey(eventId), seenKey(eventId), soldOutKey(eventId),
-                        lobbyKey(eventId)),
-                buyerId, join ? "1" : "0", tokenPrefix(eventId), lobbyMember(buyerId)));
+        List<?> reply = run(() -> redis.execute(ENTER, enterKeys(eventId),
+                (Object[]) enterArgs(eventId, buyerId, join)));
+        return entry(reply);
+    }
+
+    /**
+     * What {@link #enter} answers without joining, for many buyers at once: the same script, all calls in one pipeline,
+     * the answers in the order asked. Like a poll, each look counts as the buyer being there.
+     */
+    List<Entry> look(List<Look> looks) {
+        byte[] script = ENTER.getScriptAsString().getBytes(StandardCharsets.UTF_8);
+        List<Object> replies = run(() -> redis.executePipelined((RedisCallback<Object>) connection -> {
+            // Loaded in the same batch, so a Redis that restarted and lost its scripts still runs the calls behind it.
+            connection.scriptingCommands().scriptLoad(script);
+            for (Look look : looks) {
+                List<String> keys = enterKeys(look.eventId());
+                byte[][] keysAndArgs = Stream.concat(keys.stream(),
+                                Stream.of(enterArgs(look.eventId(), look.buyerId(), false)))
+                        .map(value -> value.getBytes(StandardCharsets.UTF_8))
+                        .toArray(byte[][]::new);
+                connection.scriptingCommands().evalSha(ENTER.getSha1(), ReturnType.MULTI, keys.size(), keysAndArgs);
+            }
+            return null;
+        }, RedisSerializer.string()));
+        return replies.stream().skip(1).map(reply -> entry((List<?>) reply)).toList();
+    }
+
+    private static List<String> enterKeys(String eventId) {
+        return List.of(configKey(eventId), queueKey(eventId), seqKey(eventId), seenKey(eventId), soldOutKey(eventId),
+                lobbyKey(eventId));
+    }
+
+    private static String[] enterArgs(String eventId, String buyerId, boolean join) {
+        return new String[] {buyerId, join ? "1" : "0", tokenPrefix(eventId), lobbyMember(buyerId)};
+    }
+
+    private static Entry entry(List<?> reply) {
         State state = State.valueOf(text(reply, 0));
         Entry entry = switch (state) {
             case LOBBY -> new Entry(state, 0, 0, number(reply, 3), number(reply, 4) == 1, null, 0, false,

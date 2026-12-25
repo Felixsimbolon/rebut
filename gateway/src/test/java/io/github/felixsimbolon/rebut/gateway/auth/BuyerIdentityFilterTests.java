@@ -14,10 +14,11 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import tools.jackson.databind.json.JsonMapper;
 
-/** The public read of a lottery draw, where a token is welcome and not required. */
+/** The waiting room's routes: the public draw, where a token is welcome and not required, and the queue stream. */
 class BuyerIdentityFilterTests {
 
     private static final String DRAW = "/events/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11/queue/draw";
+    private static final String QUEUE_STREAM = "/events/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11/queue/me/stream";
 
     private final TokenVerifier tokens = mock(TokenVerifier.class);
     private BuyerIdentityFilter filter;
@@ -49,9 +50,24 @@ class BuyerIdentityFilterTests {
         }
     }
 
+    @Test
+    void theQueueStreamIsABuyersRouteLikeThePoll() throws Exception {
+        assertThat(passedOn(QUEUE_STREAM, "Bearer good", "mallory").getHeader("X-Buyer-Id")).isEqualTo("user-7");
+
+        MockHttpServletResponse refused = new MockHttpServletResponse();
+        filter.doFilter(new MockHttpServletRequest("GET", QUEUE_STREAM), refused, (passed, response) -> {
+            throw new AssertionError("passed on without a token");
+        });
+        assertThat(refused.getStatus()).isEqualTo(401);
+    }
+
     /** The request as the routes see it; fails when the filter answers by itself. */
     private HttpServletRequest passedOn(String authorization, String claimedBuyer) throws Exception {
-        MockHttpServletRequest request = new MockHttpServletRequest("GET", DRAW);
+        return passedOn(DRAW, authorization, claimedBuyer);
+    }
+
+    private HttpServletRequest passedOn(String path, String authorization, String claimedBuyer) throws Exception {
+        MockHttpServletRequest request = new MockHttpServletRequest("GET", path);
         request.addHeader("X-Buyer-Id", claimedBuyer);
         if (authorization != null) {
             request.addHeader("Authorization", authorization);

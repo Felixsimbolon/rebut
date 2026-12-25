@@ -6,7 +6,7 @@ cannot handle; it says how to find out.
 
 | Scenario | Question it answers | Simulation |
 | --- | --- | --- |
-| Spike | What happens when many buyers arrive at once for too few tickets? | `TicketRushSimulation` (run with `run.sh`, described in the README) |
+| Spike | What happens when many buyers arrive at once for too few tickets? | `TicketRushSimulation` (run with `run.sh`, described in the README; `PUSH=1` holds event streams instead of polling) |
 | Load | Does it hold at the expected rate? | `LoadSimulation` |
 | Stress | At what rate do errors or latency start to climb? | `StressSimulation` |
 | Soak | Does it stay the same over a long time? | `SoakSimulation` |

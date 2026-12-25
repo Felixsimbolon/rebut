@@ -32,6 +32,12 @@
     </dependencyManagement>
 
     <dependencies>
+        <!-- The Redis channel Order publishes status changes on, and its message. -->
+        <dependency>
+            <groupId>io.github.felixsimbolon.rebut</groupId>
+            <artifactId>contracts</artifactId>
+            <version>${project.version}</version>
+        </dependency>
         <dependency>
             <groupId>org.springframework.cloud</groupId>
             <artifactId>spring-cloud-starter-gateway-server-webmvc</artifactId>

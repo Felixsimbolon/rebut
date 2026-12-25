@@ -79,18 +79,20 @@ public class Orders {
     private final Clock clock;
     private final StockGate stockGate;
     private final PaymentCodes codes;
+    private final StatusPublisher publisher;
     /** A unique violation aborts a Postgres transaction, so a code that collides is retried inside a savepoint. */
     private final TransactionTemplate savepoint;
     private final Map<OrderStatus, Counter> transitions = new EnumMap<>(OrderStatus.class);
 
     public Orders(JdbcClient jdbc, TransactionTemplate tx, Outbox outbox, Clock clock, StockGate stockGate,
-            PaymentCodes codes, MeterRegistry metrics) {
+            PaymentCodes codes, StatusPublisher publisher, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.outbox = outbox;
         this.clock = clock;
         this.stockGate = stockGate;
         this.codes = codes;
+        this.publisher = publisher;
         this.savepoint = new TransactionTemplate(tx.getTransactionManager());
         this.savepoint.setPropagationBehavior(TransactionDefinition.PROPAGATION_NESTED);
         for (OrderStatus status : OrderStatus.values()) {
@@ -220,7 +222,7 @@ public class Orders {
                 .update();
         Order order = find(orderId).orElseThrow();
         if (started == 1) {
-            transitions.get(OrderStatus.PAYING).increment();
+            changed(orderId, OrderStatus.PAYING, 1);
             outbox.add(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new ChargePayment(
                     UUID.randomUUID(), orderId, order.amount(), paymentMethod, order.holdExpiresAt()));
             return Optional.of(order);
@@ -258,7 +260,7 @@ public class Orders {
                 }
                 return current;
             }
-            changed(OrderStatus.CANCELLED, 1);
+            changed(orderId, OrderStatus.CANCELLED, 1);
             giveBackAfterCommit(OrderStatus.CANCELLED, row.get());
             outbox.add(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ReleaseHold(UUID.randomUUID(), orderId));
             return find(orderId, buyerId);
@@ -324,7 +326,7 @@ public class Orders {
                         .param("now", utc(clock.instant()))
                         .param("id", orderId)
                         .update());
-                return changed(OrderStatus.HELD, updated);
+                return changed(orderId, OrderStatus.HELD, updated);
             } catch (DuplicateKeyException collision) {
                 log.warn("Payment code collided for order {}, drawing another", orderId);
             }
@@ -346,7 +348,7 @@ public class Orders {
         if (failed.isEmpty()) {
             return false;
         }
-        changed(OrderStatus.FAILED, 1);
+        changed(orderId, OrderStatus.FAILED, 1);
         giveBackAfterCommit(OrderStatus.FAILED, failed.get());
         return true;
     }
@@ -371,7 +373,7 @@ public class Orders {
         if (row.isEmpty()) {
             return false;
         }
-        changed(to, 1);
+        changed(orderId, to, 1);
         giveBackAfterCommit(to, row.get());
         NotificationJob.Kind kind = NOTIFIED.get(to);
         if (kind != null) {
@@ -418,11 +420,13 @@ public class Orders {
         });
     }
 
-    private boolean changed(OrderStatus to, int rows) {
+    /** Every change of an existing order's status goes through here, so it is counted and published once. */
+    private boolean changed(UUID orderId, OrderStatus to, int rows) {
         if (rows != 1) {
             return false;
         }
         transitions.get(to).increment();
+        publisher.afterCommit(orderId, to);
         return true;
     }
 

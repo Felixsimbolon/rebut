@@ -13,6 +13,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
+import io.github.felixsimbolon.rebut.demo.buy.StreamRelay;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
 import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
 import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
@@ -46,6 +47,8 @@ class LockedControlsTests {
     BuyerProxy buyer;
     @MockitoBean
     PaymentProxy payments;
+    @MockitoBean
+    StreamRelay streams;
     @MockitoBean
     AdminProxy admin;
     @MockitoBean

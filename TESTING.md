@@ -35,6 +35,17 @@ docker compose -f docker-compose.yml -f docker-compose.e2e.yml --profile demo up
 docker compose --profile demo down -v
 ```
 
+The event stream tests (see [Updates without polling](README.md#updates-without-polling)):
+
+| Where | What |
+| --- | --- |
+| `order-service` | `StatusPublisherUnitTests` (no Docker). `OrderWiringTests` (no Docker): the whole application context starts with nothing to connect to, so a settings type that is not registered fails here. `StatusPushTests` (Docker): a committed change is published once, a rolled back one is not, and with Redis paused the change still commits and health stays up. |
+| `gateway` | `OrderStreamTests` and `OrderStreamLimitTests` with a stubbed Order and no Redis: first event, another buyer's order, a change found by reading again, the end of the stream, heartbeats, the cap, the lifetime, and a queue stream refused while Redis is away. `OrderStreamPushTests` (Docker): a published message reaches the stream. `QueueStreamTests` (Docker): places, lobby and draw, `ADMITTED`, `SOLD_OUT`, `CLOSED`, and that a held stream keeps the place. The classes in `stream` cover the rules on their own. |
+| `demo` | `StreamRelayTests`: bytes pass through as they arrive, and so does a 503 with `Retry-After`. |
+| `e2e-tests` | `PushTest`: a queue stream reaches `ADMITTED`, and an order stream reaches `CONFIRMED` sooner than the gateway would have read the order again. |
+
+The fixture mode the Playwright tests run in has no streams, so most specs cover the page's polling. `streams.spec.js` gives the fixture store fake ones and checks that the page follows them without polling the queue, and polls when they are refused. Real streams are only in the Java tests above.
+
 The identity tests:
 
 | Where | What |
