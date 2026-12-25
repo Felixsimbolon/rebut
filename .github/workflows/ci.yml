@@ -169,3 +169,51 @@ jobs:
         with:
           name: playwright-report
           path: ui-tests/playwright-report
+
+  # The Playwright tests of the job above in stack mode: the real demo and every service behind it, not ?fixture.
+  # On a laptop with the CPU at 100% these timed out on slow answers (a 30-second wait for a cold identity service, an
+  # order still PLACING after 10 seconds), so they run here. Like the end-to-end jobs, not on pull requests.
+  ui-stack:
+    name: UI tests (Playwright, real stack)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      # Maven Central sometimes answers 429 or times out while several images download at once; the build cache
+      # stays on the runner, so a retry only fetches what is missing.
+      - name: Build the images, retrying when Maven Central refuses a download
+        run: |
+          for attempt in 1 2 3; do
+            docker compose --profile demo build && exit 0
+            echo "build attempt $attempt failed, retrying in 30 s"
+            sleep 30
+          done
+          exit 1
+      - name: Start everything, the demo service included, and wait until every container is healthy
+        run: docker compose --profile demo up --wait --wait-timeout 900
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: ui-tests/package-lock.json
+      - name: Install the test dependencies
+        working-directory: ui-tests
+        run: npm ci
+      # Against the demo on port 8085, with the admin account the base compose file creates.
+      - name: Playwright in stack mode
+        working-directory: ui-tests
+        env:
+          UI_MODE: stack
+        run: npx playwright test
+      - uses: actions/upload-artifact@v5
+        if: failure()
+        with:
+          name: playwright-report-stack
+          path: ui-tests/playwright-report
+      - name: Container logs
+        if: failure()
+        run: docker compose --profile demo logs --no-color
+      - name: Stop
+        if: always()
+        run: docker compose --profile demo down -v
