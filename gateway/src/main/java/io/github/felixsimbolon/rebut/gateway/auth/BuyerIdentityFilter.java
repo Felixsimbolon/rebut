@@ -39,6 +39,9 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
 
     // The same parser as the routes use, so the two agree on what a path is.
     private static final PathPattern ORDERS = pattern("/orders/**");
+    private static final PathPattern TICKETS = pattern("/tickets/**");
+    private static final PathPattern LISTINGS = pattern("/listings/**");
+    private static final PathPattern RESALES = pattern("/resales/**");
     private static final PathPattern QUEUE = pattern("/events/{eventId}/queue");
     private static final PathPattern QUEUE_ME = pattern("/events/{eventId}/queue/me");
     private static final PathPattern QUEUE_ME_STREAM = pattern("/events/{eventId}/queue/me/stream");
@@ -93,7 +96,7 @@ class BuyerIdentityFilter extends OncePerRequestFilter {
     }
 
     private static boolean isBuyerRoute(String method, PathContainer path) {
-        return ORDERS.matches(path)
+        return ORDERS.matches(path) || TICKETS.matches(path) || LISTINGS.matches(path) || RESALES.matches(path)
                 || HttpMethod.POST.matches(method) && QUEUE.matches(path)
                 || HttpMethod.GET.matches(method) && (QUEUE_ME.matches(path) || QUEUE_ME_STREAM.matches(path));
     }

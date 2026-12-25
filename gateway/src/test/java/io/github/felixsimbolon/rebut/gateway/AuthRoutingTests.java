@@ -188,6 +188,38 @@ class AuthRoutingTests {
     }
 
     @Test
+    void ticketAndResaleRoutesNeedATokenAndGoToOrderWithTheBuyer() {
+        String id = "0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11";
+        List<HttpResponse<String>> refused = List.of(
+                http.get("/tickets", "X-Buyer-Id", "mallory"),
+                http.post("/tickets/claim", "{}", "Content-Type", "application/json"),
+                http.post("/tickets/" + id + "/transfer", ""),
+                http.post("/tickets/" + id + "/listing/cancel", ""),
+                http.post("/listings/" + id + "/reserve", ""),
+                http.get("/resales/" + id),
+                http.post("/resales/" + id + "/pay", "{}"));
+        assertThat(refused).extracting(HttpResponse::statusCode).containsOnly(401);
+        assertThat(ORDER.received()).isEmpty();
+
+        String token = "Bearer " + TestTokens.forBuyer("user-1");
+        assertThat(http.get("/tickets", "Authorization", token).statusCode()).isEqualTo(200);
+        assertThat(http.post("/listings/" + id + "/reserve", "", "Authorization", token).statusCode()).isEqualTo(200);
+
+        assertThat(ORDER.received()).hasSize(2).allSatisfy(request -> assertThat(request.headers())
+                .containsEntry("X-Buyer-Id", "user-1"));
+    }
+
+    @Test
+    void anEventsListingsArePublicAndServedByOrderNotInventory() {
+        assertThat(http.get("/events/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11/listings", "X-Buyer-Id", "mallory")
+                .statusCode()).isEqualTo(200);
+
+        assertThat(ORDER.received()).singleElement().satisfies(request -> assertThat(request.headers())
+                .doesNotContainKey("X-Buyer-Id"));
+        assertThat(INVENTORY.received()).isEmpty();
+    }
+
+    @Test
     void publicRoutesNeedNoTokenAndCarryTheClientsAddress() {
         assertThat(http.get("/events", "X-Buyer-Id", "mallory", "X-Forwarded-For", "203.0.113.7").statusCode())
                 .isEqualTo(200);
