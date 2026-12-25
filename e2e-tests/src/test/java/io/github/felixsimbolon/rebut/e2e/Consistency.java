@@ -12,6 +12,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 import org.awaitility.core.ConditionTimeoutException;
+import tools.jackson.databind.JsonNode;
 
 final class Consistency {
 
@@ -54,7 +55,9 @@ final class Consistency {
         await().atMost(SETTLE_TIMEOUT).pollInterval(POLL).until(() -> {
             assertCountersAdd(categoryId, total);
             Map<UUID, String> payments = Db.paymentStatuses();
-            return Db.orders(categoryId).stream().allMatch(order -> settled(order.status(), payments.get(order.id())));
+            return Db.orders(categoryId).stream().allMatch(order -> settled(order.status(), payments.get(order.id())))
+                    && Db.resales(categoryId).stream()
+                            .allMatch(resale -> resaleSettled(resale.status(), payments.get(resale.id())));
         });
 
         Db.Counters counters = Db.counters(categoryId);
@@ -98,6 +101,8 @@ final class Consistency {
                 .hasSize((int) withHold);
 
         assertNotifications(orders);
+        assertTickets(categoryId, orders);
+        assertResales(categoryId);
 
         long granted = holdsByOrder.values().stream()
                 .filter(hold -> !hold.status().equals("REJECTED"))
@@ -123,6 +128,81 @@ final class Consistency {
             case "REFUNDED" -> order.equals("REFUNDED");
             default -> true;
         };
+    }
+
+    private static boolean resaleSettled(String purchase, String payment) {
+        return switch (purchase) {
+            case "COMPLETED", "PAYMENT_FAILED", "REFUNDED" -> true;
+            // A payment still in flight can bring an expired purchase back to life, or start a refund.
+            case "EXPIRED" -> payment == null || payment.equals("FAILED");
+            default -> false;
+        };
+    }
+
+    /**
+     * A confirmed order has one ticket per unit and no other order has any. Every ticket has the owner its history
+     * ends with, and is on sale exactly when it says LISTED, so never listed and on its way to someone at once.
+     */
+    private static void assertTickets(UUID categoryId, List<Db.OrderRow> orders) {
+        List<Db.TicketRow> tickets = Db.tickets(categoryId);
+        Map<UUID, Long> perOrder = tickets.stream()
+                .collect(Collectors.groupingBy(Db.TicketRow::orderId, Collectors.counting()));
+        for (Db.OrderRow order : orders) {
+            long expected = order.status().equals("CONFIRMED") ? order.quantity() : 0;
+            assertThat(perOrder.getOrDefault(order.id(), 0L)).as("tickets of %s order %s", order.status(), order.id())
+                    .isEqualTo(expected);
+        }
+        for (Db.TicketRow ticket : tickets) {
+            assertThat(ticket.owner()).as("owner and history of a ticket: %s", ticket).isEqualTo(ticket.lastOwner());
+            assertThat(ticket.liveListings()).as("live listings of a ticket: %s", ticket)
+                    .isEqualTo(ticket.status().equals("LISTED") ? 1 : 0);
+        }
+    }
+
+    /**
+     * The fourth promise: a seller is paid once for a ticket sold, and only after the buyer has it. And promise 3 for
+     * resale buyers: their money stays only with a completed purchase, else it was never taken or went back.
+     */
+    private static void assertResales(UUID categoryId) {
+        List<Db.ResaleRow> resales = Db.resales(categoryId);
+        if (resales.isEmpty()) {
+            return;
+        }
+        Map<String, String> bank = Api.bankCharges();
+        Map<String, JsonNode> payouts = Api.bankPayouts();
+        for (Db.ResaleRow resale : resales) {
+            String charge = bank.get(resale.id().toString());
+            JsonNode payout = payouts.get(resale.id().toString());
+            if (resale.status().equals("COMPLETED")) {
+                assertThat(charge).as("bank charge of completed resale %s", resale).isEqualTo("CHARGED");
+                assertThat(resale.moves()).as("times the ticket moved for %s", resale).isEqualTo(1);
+                assertThat(payout).as("payout of %s", resale).isNotNull();
+                assertThat(payout.path("payee").asString()).isEqualTo(resale.seller());
+                assertThat(payout.path("amount").asLong()).isEqualTo(resale.amount());
+                assertThat(Db.movedBeforePayout(resale.id())).as("ticket moved before the payout of %s", resale).isTrue();
+            } else {
+                assertThat(charge).as("bank charge of resale %s", resale)
+                        .isIn((Object[]) (resale.status().equals("REFUNDED") ? new String[] {"REFUNDED"}
+                                : new String[] {null, "DECLINED"}));
+                assertThat(resale.moves()).as("times the ticket moved for %s", resale).isZero();
+                assertThat(payout).as("payout of %s", resale).isNull();
+            }
+        }
+        assertResaleNotifications(resales);
+    }
+
+    private static void assertResaleNotifications(List<Db.ResaleRow> resales) {
+        List<UUID> completed = resales.stream().filter(r -> r.status().equals("COMPLETED")).map(Db.ResaleRow::id).toList();
+        if (completed.isEmpty()) {
+            return;
+        }
+        await().atMost(NOTIFICATION_TIMEOUT).pollInterval(POLL).untilAsserted(() -> {
+            Map<UUID, Set<String>> kinds = Db.notificationKinds(completed);
+            for (UUID id : completed) {
+                assertThat(kinds.get(id)).as("notifications of resale %s", id)
+                        .containsExactlyInAnyOrder("RESALE_BOUGHT", "RESALE_SOLD");
+            }
+        });
     }
 
     /**
