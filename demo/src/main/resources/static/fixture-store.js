@@ -47,6 +47,14 @@ function seed() {
     id: uuid(), name, createdAt: new Date(now - ago).toISOString(), room, ...details,
     categories: categories.map(([n, total, price]) => ({ id: uuid(), name: n, total, price })),
   });
+  // A category with numbered seats, a few of them already sold so the map shows both states.
+  const seated = (name, price, rows, seatsPerRow, sold) =>
+    ({ id: uuid(), name, total: rows * seatsPerRow, price, layout: { rows, seatsPerRow, section: "" }, sold });
+  const lantern = event("Paper Lantern Theatre", 21600000,
+    { venue: "Pendopo Arum Theatre", city: "Semarang", startsAt: at(9, 19, 0),
+      description: "Simulated event. An invented shadow play in a small hall. The stalls have numbered seats, so you choose where you sit." },
+    [["Back benches", 40, 60000]], null);
+  lantern.categories.unshift(seated("Numbered stalls", 140000, 6, 12, ["A5", "A6", "A7", "A8", "B6", "B7", "C1", "C2"]));
   return {
     events: [
       event("Sunrise Valley Festival", 3600000,
@@ -69,6 +77,7 @@ function seed() {
         { venue: "Atap Bintang Terrace", city: "Bandung", startsAt: at(3, 19, 15),
           description: "Simulated event. Six invented short films under the sky. Only four beanbag seats, so it sells out fast." },
         [["Beanbag seat", 4, 55000]], null),
+      lantern,
     ],
     orders: [],
   };
@@ -180,10 +189,57 @@ function roomView(room) {
 }
 
 function statusNow(order) {
+  if (order.refused) return Date.now() < order.at + PENDING_MS ? "PENDING" : "FAILED";
   return order.cancelledAt ? "CANCELLED" : statusOf(order, Date.now());
 }
 
+/* Numbered seats, laid out and ranked like Inventory's: row A is nearest the stage, and in a row the middle is best. */
+
+const rowLabel = (r) => (r <= 26 ? String.fromCharCode(64 + r)
+  : String.fromCharCode(64 + Math.floor((r - 1) / 26), 65 + ((r - 1) % 26)));
+
+/** Every seat of a reserved category with its state now, in map order. */
+function seatsOf(category) {
+  const { rows, seatsPerRow, section } = category.layout;
+  const taken = new Map((category.sold || []).map((label) => [label, "SOLD"]));
+  for (const order of state.orders) {
+    if (order.categoryId !== category.id || order.refused) continue;
+    const status = statusNow(order);
+    const seat = status === "CONFIRMED" ? "SOLD" : status === "PENDING" || HELD_LIKE.includes(status) ? "HELD" : null;
+    if (seat) for (const label of order.seats) taken.set(label, seat);
+  }
+  const list = [];
+  for (let r = 1; r <= rows; r++) {
+    for (let number = 1; number <= seatsPerRow && list.length < category.total; number++) {
+      const row = rowLabel(r);
+      const label = (section ? section + " " : "") + row + number;
+      list.push({ id: category.id + ":" + r + "-" + number, section, row, number, label, status: taken.get(label) || "AVAILABLE",
+        rank: r * 10000 + Math.abs(2 * number - (seatsPerRow + 1)) });
+    }
+  }
+  return list;
+}
+
+/** The best free seats: the best run of neighbours in one row when together, else the best ones anywhere. Null when none fit. */
+function bestSeats(category, quantity, together) {
+  const free = seatsOf(category).filter((s) => s.status === "AVAILABLE");
+  const score = (run) => run.reduce((sum, s) => sum + s.rank, 0);
+  if (!together) return free.sort((a, b) => a.rank - b.rank).slice(0, quantity);
+  let best = null;
+  for (let at = 0; at + quantity <= free.length; at++) {
+    const run = free.slice(at, at + quantity);
+    const inOneRow = run.every((s, i) => s.row === run[0].row && s.number === run[0].number + i);
+    if (inOneRow && (!best || score(run) < score(best))) best = run;
+  }
+  return best;
+}
+
 function counts(category) {
+  if (category.layout) {
+    const seats = seatsOf(category);
+    const count = (status) => seats.filter((s) => s.status === status).length;
+    return { held: count("HELD"), sold: count("SOLD"), available: count("AVAILABLE") };
+  }
   let held = 0;
   let sold = 0;
   for (const order of state.orders) {
@@ -208,7 +264,8 @@ function findCategory(id) {
 }
 
 function categoryView(category) {
-  return { id: category.id, name: category.name, total: category.total, available: counts(category).available, price: category.price };
+  return { id: category.id, name: category.name, total: category.total, available: counts(category).available, price: category.price,
+    kind: category.layout ? "RESERVED" : "GENERAL" };
 }
 
 function hasOrders(categoryId) {
@@ -218,10 +275,12 @@ function hasOrders(categoryId) {
 function orderView(order) {
   const found = findCategory(order.categoryId);
   const deadline = new Date(order.at + PENDING_MS + HOLD_MS).toISOString();
-  const held = statusNow(order) !== "PENDING";
+  const held = statusNow(order) !== "PENDING" && !order.refused;
   return {
     orderId: order.id, status: statusNow(order), categoryId: order.categoryId, quantity: order.quantity,
-    holdExpiresAt: deadline, failureReason: null, paymentCode: held && order.code ? order.code : null,
+    seats: held && order.seats ? order.seats : [],
+    holdExpiresAt: deadline, failureReason: statusNow(order) === "FAILED" ? order.refused : null,
+    paymentCode: held && order.code ? order.code : null,
     paymentExpiresAt: held && order.code ? deadline : null,
     amount: found ? found.category.price * order.quantity : null, createdAt: new Date(order.at).toISOString(), serverTime: Date.now(),
   };
@@ -349,6 +408,11 @@ export function storeApi() {
       const event = findEvent(eventId);
       return event ? reply(200, event.categories.map(categoryView)) : reply(404, { detail: "No such event" });
     },
+    seats(eventId, categoryId) {
+      const category = findEvent(eventId)?.categories.find((c) => c.id === categoryId);
+      if (!category || !category.layout) return reply(404, { detail: "No seat map here" });
+      return reply(200, seatsOf(category).map(({ rank, ...seat }) => seat));
+    },
     async join(eventId) {
       if (!who()) return noLogin();
       const event = findEvent(eventId);
@@ -397,9 +461,19 @@ export function storeApi() {
       if (event.room && !body.admissionToken) return reply(403, { detail: "This event has a waiting room. Join the line first." });
       const category = event.categories.find((c) => c.id === body.categoryId);
       if (!category) return reply(409, { detail: "That category is not in this event." });
-      if (counts(category).available < body.quantity) return reply(409, { title: "Sold out", orderStatus: "SOLD_OUT" });
+      const named = body.seatIds && body.seatIds.length ? body.seatIds : null;
+      if (!category.layout && (named || body.bestAvailable)) return reply(400, { message: "This category has no numbered seats." });
+      if (!named && counts(category).available < body.quantity) return reply(409, { title: "Sold out", orderStatus: "SOLD_OUT" });
       const order = { id: uuid(), key: body.idempotencyKey, eventId, categoryId: category.id, quantity: body.quantity, at: Date.now(), paid: null,
         owner: who().username, code: newCode() };
+      if (category.layout) {
+        // As Inventory does: the named seats must all be free, or the best free ones are picked.
+        const found = named
+          ? seatsOf(category).filter((s) => named.includes(s.id) && s.status === "AVAILABLE")
+          : bestSeats(category, body.quantity, body.together !== false);
+        if (!found || found.length !== body.quantity) order.refused = named ? "SEATS_TAKEN" : "NO_ADJACENT_SEATS";
+        order.seats = order.refused ? [] : found.map((s) => s.label);
+      }
       state.orders.unshift(order);
       save();
       return reply(202, { orderId: order.id, status: "PENDING" });
@@ -462,7 +536,8 @@ export function adminApi() {
     summary(eventId) {
       const event = findEvent(eventId);
       if (!event) return reply(404, { message: "No such event" });
-      return reply(200, event.categories.map((c) => ({ id: c.id, name: c.name, total: c.total, ...counts(c) })));
+      return reply(200, event.categories.map((c) => ({ id: c.id, name: c.name, total: c.total,
+        kind: c.layout ? "RESERVED" : "GENERAL", ...counts(c) })));
     },
     createEvent(body) {
       if (!named(body.name)) return reply(400, { message: "The name cannot be empty" });
@@ -503,10 +578,13 @@ export function adminApi() {
     createCategory(eventId, body) {
       const event = findEvent(eventId);
       if (!event) return reply(404, { message: "No such event" });
-      if (!named(body.name) || !whole(body.total) || !whole(body.price)) {
+      const layout = body.layout;
+      const total = layout ? layout.rows * layout.seatsPerRow : body.total;
+      if (!named(body.name) || !whole(total) || !whole(body.price)) {
         return reply(400, { message: "A category needs a name, a total of at least 1 and a price of at least 1." });
       }
-      const category = { id: uuid(), name: body.name.trim(), total: body.total, price: body.price };
+      const category = { id: uuid(), name: body.name.trim(), total, price: body.price };
+      if (layout) category.layout = { rows: layout.rows, seatsPerRow: layout.seatsPerRow, section: textOrNull(layout.section, 40) || "" };
       event.categories.push(category);
       save();
       return reply(201, categoryView(category));
@@ -519,6 +597,9 @@ export function adminApi() {
       if (body.price !== undefined && !whole(body.price)) return reply(400, { message: "The price must be at least 1" });
       if (body.total !== undefined) {
         if (!whole(body.total)) return reply(400, { message: "The total must be at least 1" });
+        if (category.layout && body.total !== category.total) {
+          return reply(409, { message: "The total of a category with numbered seats is its number of seats." });
+        }
         const used = category.total - counts(category).available;
         if (body.total < used) {
           return reply(409, { message: "The total cannot go below the tickets held or sold (" + used + ")." });
