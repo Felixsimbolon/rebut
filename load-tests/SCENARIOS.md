@@ -97,6 +97,21 @@ been run.
 The runner exits non-zero when a threshold is crossed. Gatling's report (`index.html`) has the response-time
 percentiles, requests per second, errors and the response time over time chart.
 
+## With two of every service
+
+`SCALE=1` makes `run.sh` and `run-scenario.sh` call the load balancer. Start the stack with both scale files, so that
+the instances have the base file's memory limits:
+
+```sh
+docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml \
+  -f docker-compose.load.yml up --build --wait
+SCALE=1 load-tests/run.sh 700 140 10
+SCALE=1 load-tests/run-scenario.sh load
+```
+
+No load run at scale has been made, so there is nothing to say about whether two instances are faster than one. Both
+instances share the machine, the one Postgres and the one Redis, so a result on one host would not answer that alone.
+
 ## What to watch
 
 From Gatling's report: p95 and p99 per request name (`place order`, `pay`, `read order`, `list events`,
