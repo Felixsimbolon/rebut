@@ -76,8 +76,7 @@ import java.util.stream.Stream;
  * each name neighbouring seats among the first -DfrontSeats (40), so they fight for the same ones, and the rest ask
  * for the best available. A buyer who loses a seat ends as FAILED.
  *
- * <p>
- * With -Dpush=true a buyer holds the gateway's event streams instead of polling: the queue stream while in the queue,
+ * <p>With -Dpush=true a buyer holds the gateway's event streams instead of polling: the queue stream while in the queue,
  * then the order stream. The default is polling. A buyer whose stream is refused (503 at the gateway's limit) counts it
  * as failed and polls.
  */
