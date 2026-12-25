@@ -10,6 +10,8 @@ import io.github.felixsimbolon.rebut.gateway.waitingroom.OrderAdmission;
 import io.github.felixsimbolon.rebut.gateway.waitingroom.OrderHealth;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
 
@@ -61,6 +63,50 @@ class GatewayRoutes {
                 .GET("/orders/{orderId}", http())
                 .filter(UpstreamErrors.filter())
                 .filter(rateLimit.forBucket(BucketKind.READ))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    /** A buyer's tickets and resale purchases, counted per buyer like orders. */
+    @Bean
+    RouterFunction<ServerResponse> ticketReadRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("ticket-read")
+                .GET("/tickets", http())
+                .GET("/resales", http())
+                .GET("/resales/{resaleId}", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.READ))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    @Bean
+    RouterFunction<ServerResponse> ticketWriteRoutes(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("ticket-write")
+                .POST("/tickets/{ticketId}/transfer", http())
+                .POST("/tickets/{ticketId}/transfer/cancel", http())
+                .POST("/tickets/{ticketId}/listing", http())
+                .POST("/tickets/{ticketId}/listing/cancel", http())
+                .POST("/tickets/claim", http())
+                .POST("/listings/{listingId}/reserve", http())
+                .POST("/resales/{resaleId}/pay", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forBucket(BucketKind.WRITE))
+                .before(uri(properties.orderUrl()))
+                .build();
+    }
+
+    /**
+     * Resale listings belong to an event but live in Order, so this has to come before the {@code GET /events/**}
+     * route to Inventory.
+     */
+    @Bean
+    @Order(Ordered.HIGHEST_PRECEDENCE)
+    RouterFunction<ServerResponse> listingReadRoute(GatewayProperties properties, RateLimitFilter rateLimit) {
+        return route("listing-read")
+                .GET("/events/{eventId}/listings", http())
+                .filter(UpstreamErrors.filter())
+                .filter(rateLimit.forClientAddress(BucketKind.READ))
                 .before(uri(properties.orderUrl()))
                 .build();
     }

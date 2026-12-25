@@ -2,6 +2,8 @@ package io.github.felixsimbolon.rebut.fakebank.admin;
 
 import io.github.felixsimbolon.rebut.fakebank.charge.Charge;
 import io.github.felixsimbolon.rebut.fakebank.charge.ChargeStore;
+import io.github.felixsimbolon.rebut.fakebank.payout.Payout;
+import io.github.felixsimbolon.rebut.fakebank.payout.PayoutStore;
 import java.util.List;
 import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.DeleteMapping;
@@ -20,10 +22,12 @@ class AdminController {
 
     private final ModeState mode;
     private final ChargeStore store;
+    private final PayoutStore payouts;
 
-    AdminController(ModeState mode, ChargeStore store) {
+    AdminController(ModeState mode, ChargeStore store, PayoutStore payouts) {
         this.mode = mode;
         this.store = store;
+        this.payouts = payouts;
     }
 
     @GetMapping("/admin/mode")
@@ -49,5 +53,16 @@ class AdminController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     void clear() {
         store.clear();
+    }
+
+    @GetMapping("/admin/payouts")
+    List<Payout> payouts() {
+        return payouts.all();
+    }
+
+    @DeleteMapping("/admin/payouts")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void clearPayouts() {
+        payouts.clear();
     }
 }

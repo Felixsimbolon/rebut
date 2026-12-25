@@ -5,6 +5,7 @@ import { onSession, refresh as recheckSession, session, withSearch } from "./acc
 import { $, apis, clock, dateParts, el, focusLost, groupCode, instant, newKey, opening, plural, problem, rupiah, showSimulatedNotice, simulated } from "./common.js";
 import { CARDS } from "./cards.js";
 import { demoBars, poster } from "./poster.js";
+import { forgetTickets, setUpTickets, showOffers, showResale, showTickets, stopResale } from "./tickets.js";
 
 const FINAL = new Set(["CONFIRMED", "PAYMENT_FAILED", "REFUNDED", "SOLD_OUT", "FAILED", "CANCELLED"]);
 
@@ -233,12 +234,17 @@ const inProgress = () => flow !== null && flow.step !== "done";
 
 /* Views */
 
-const VIEWS = { events: "view-events", event: "view-event", checkout: "view-checkout", orders: "view-orders" };
-const HEADINGS = { events: "events-h", event: "event-h", checkout: "checkout-h", orders: "orders-h" };
+const VIEWS = { events: "view-events", event: "view-event", checkout: "view-checkout", orders: "view-orders",
+  tickets: "view-tickets", resale: "view-resale" };
+const HEADINGS = { events: "events-h", event: "event-h", checkout: "checkout-h", orders: "orders-h", tickets: "tickets-h",
+  resale: "resale-view-h" };
 
 function parseRoute() {
   const [name, id] = location.hash.slice(1).split("/");
   if (name === "event" && id) return { name: "event", id };
+  if (name === "resale" && id) return { name: "resale", id };
+  // A claim link opens My tickets with its code filled in.
+  if (name === "tickets" || name === "claim") return { name: "tickets", id: name === "claim" ? id || null : null };
   if (name === "orders" || name === "checkout") return { name, id: null };
   return { name: "events", id: null };
 }
@@ -250,7 +256,8 @@ function go(hash) {
 
 function markNav() {
   for (const link of document.querySelectorAll("[data-nav]")) {
-    const here = link.dataset.nav === "orders" ? route.name === "orders" : route.name !== "orders";
+    const page = route.name === "orders" ? "orders" : route.name === "tickets" || route.name === "resale" ? "tickets" : "buy";
+    const here = link.dataset.nav === page;
     if (here) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
   }
@@ -272,14 +279,17 @@ function onRoute(moved) {
   showResume();
   if (route.name !== "event") document.title = "Rebut tickets";
   paintGates();
+  if (route.name !== "resale") stopResale();
   if (route.name === "events") loadEvents();
   else if (route.name === "event") openEvent(route.id);
   else if (route.name === "orders") loadOrders();
+  else if (route.name === "tickets") showTickets(route.id);
+  else if (route.name === "resale") showResale(route.id);
   else renderFlow();
   if (moved) $(HEADINGS[route.name]).focus();
 }
 
-/* The login gates: browsing is open, buying and My orders need an account */
+/* The login gates: browsing is open; buying, My orders and My tickets need an account */
 
 let account = { authenticated: false };
 let emailEdited = false;
@@ -292,8 +302,11 @@ function paintGates() {
   const out = !account.authenticated;
   $("choose-gate").hidden = !out;
   $("orders-gate").hidden = !out || route.name !== "orders";
-  for (const [id, page] of [["gate-login", "login.html"], ["gate-signup", "signup.html"], ["orders-login", "login.html"], ["orders-signup", "signup.html"]]) {
-    $(id).href = loginLink(page);
+  $("tickets-gate").hidden = !out;
+  $("resale-gate").hidden = !out;
+  for (const gate of ["gate", "orders", "tickets", "resale"]) {
+    $(gate + "-login").href = loginLink("login.html");
+    $(gate + "-signup").href = loginLink("signup.html");
   }
 }
 
@@ -780,6 +793,7 @@ async function openEvent(id) {
   current.name = found ? found.name : "Event";
   paintEventHead(found || { id, name: "Event" });
   loadCategories();
+  showOffers(id);
 }
 
 function setMessage(text, isError) {
@@ -1060,6 +1074,7 @@ function renderFlow() {
   const ticket = $("o-ticket");
   const wantTicket = done && status === "CONFIRMED" && f.orderId;
   ticket.hidden = !wantTicket;
+  $("o-mine").hidden = !wantTicket;
   if (wantTicket && ticket.dataset.key !== f.orderId) {
     ticket.dataset.key = f.orderId;
     ticket.replaceChildren(buildTicket(ticketFor(f), "div", null, false));
@@ -1481,21 +1496,20 @@ $("o-again").addEventListener("click", () => {
   go(eventId ? "#event/" + eventId : "#events");
 });
 
-function buildCards() {
-  const box = $("cards-box");
+function buildCards(box, group, explains) {
   box.append(el("p", "test-note", "These are test cards for a fake bank. No real card number is asked for and no real money moves."));
   for (const card of CARDS) {
     const label = el("label", "method");
     const input = el("input");
     input.type = "radio";
-    input.name = "card";
+    input.name = group;
     input.value = card.id;
     input.checked = card.id === "ok";
     const icon = el("span", "card-ico");
     icon.append(ICONS.card());
     const name = el("span", "name");
     name.append(card.name, el("small", "", "Test card"));
-    label.append(input, icon, name, el("span", "desc", card.text));
+    label.append(input, icon, name, el("span", "desc", card[explains]));
     box.append(label);
   }
 }
@@ -1667,12 +1681,25 @@ async function lookUpNames() {
   renderOrders();
 }
 
+// My tickets and resale show the date and venue of events the visitor may not have opened yet.
+async function ensureEvents() {
+  if (events.length) return;
+  const res = await api.events();
+  if (res.status === 200 && Array.isArray(res.body)) events = res.body;
+}
+
 /* Start */
 
 function refresh() {
   if (document.visibilityState !== "visible") return;
-  if (route.name === "event" && current) loadCategories();
-  else if (route.name === "orders") loadOrders();
+  if (route.name === "event" && current) {
+    loadCategories();
+    showOffers(current.id);
+  } else if (route.name === "orders") {
+    loadOrders();
+  } else if (route.name === "tickets") {
+    showTickets();
+  }
 }
 
 async function start() {
@@ -1684,7 +1711,12 @@ async function start() {
     $("email").disabled = true;
     $("email-hint").textContent = "No email is sent on this page: nothing here reaches a mail server.";
   }
-  buildCards();
+  buildCards($("cards-box"), "card", "text");
+  buildCards($("r-cards"), "resale-card", "resale");
+  setUpTickets({
+    api: () => api, account: () => account, recheck: recheckSession, say, go, eventById, whenText, venueText,
+    ensureEvents,
+  });
   account = await session();
   prefillEmail();
   paintGates();
@@ -1694,10 +1726,13 @@ async function start() {
     if (!me.authenticated) {
       $("email").value = "";
       emailEdited = false;
+      forgetTickets();
     }
     prefillEmail();
     paintGates();
     if (route.name === "orders") loadOrders();
+    if (route.name === "tickets") showTickets();
+    if (route.name === "resale") showResale(route.id);
     if (current) refreshChoose();
   });
   const loaded = await apis();

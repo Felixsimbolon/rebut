@@ -14,6 +14,10 @@ cannot handle; it says how to find out.
 The spike is the existing ticket rush: all buyers arrive within seconds and fight over a category with far fewer
 tickets than buyers. The other three share one buyer journey and differ only in how fast buyers arrive.
 
+## Tickets and resale
+
+No simulation sends, lists or resells a ticket, so these files say nothing about how resale behaves under load. A ticket is one row per unit of a confirmed order; a resale is a second saga that charges the buyer, moves the ticket and only then pays the seller, at a price capped by the face value (see "Tickets, transfer and resale" in the README). The consistency check run after a spike (`VerifyLoadRunTest`) now also checks that every confirmed order has one ticket per unit and no other order has any.
+
 ## The journey (load, stress, soak)
 
 Each arriving user is one buyer with a new id: `GET /events`, `GET /events/{id}/categories`, `POST /orders` (1 or 2

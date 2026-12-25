@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.payment.payment;
 import io.github.felixsimbolon.rebut.contracts.Topics;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.ChargePayment;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.PayoutSeller;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentCommand.RefundPayment;
 import io.github.felixsimbolon.rebut.messaging.Traces;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -20,12 +21,15 @@ class PaymentCommandListener {
     private final JsonMapper json;
     private final ChargeService charges;
     private final RefundService refunds;
+    private final PayoutService payouts;
     private final Traces traces;
 
-    PaymentCommandListener(JsonMapper json, ChargeService charges, RefundService refunds, Traces traces) {
+    PaymentCommandListener(JsonMapper json, ChargeService charges, RefundService refunds, PayoutService payouts,
+            Traces traces) {
         this.json = json;
         this.charges = charges;
         this.refunds = refunds;
+        this.payouts = payouts;
         this.traces = traces;
     }
 
@@ -36,6 +40,7 @@ class PaymentCommandListener {
             switch (command) {
                 case ChargePayment charge -> charges.charge(charge);
                 case RefundPayment refund -> refunds.refund(refund);
+                case PayoutSeller payout -> payouts.pay(payout);
             }
         });
     }

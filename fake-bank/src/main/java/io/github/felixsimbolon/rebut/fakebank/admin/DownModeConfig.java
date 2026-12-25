@@ -8,7 +8,7 @@ import org.springframework.web.servlet.HandlerInterceptor;
 import org.springframework.web.servlet.config.annotation.InterceptorRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 
-/** In DOWN mode every charge endpoint answers 503 before any handler can record or change anything. */
+/** In DOWN mode every charge and payout endpoint answers 503 before any handler can record or change anything. */
 @Configuration
 class DownModeConfig implements WebMvcConfigurer {
 
@@ -29,6 +29,6 @@ class DownModeConfig implements WebMvcConfigurer {
                 }
                 return true;
             }
-        }).addPathPatterns("/charges", "/charges/**");
+        }).addPathPatterns("/charges", "/charges/**", "/payouts", "/payouts/**");
     }
 }

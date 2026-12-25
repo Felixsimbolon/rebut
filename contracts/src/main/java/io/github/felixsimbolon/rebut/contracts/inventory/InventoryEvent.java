@@ -18,16 +18,25 @@ import java.util.UUID;
 })
 public sealed interface InventoryEvent extends Message {
 
-    /** amount is price times quantity, in whole rupiah. seats are the labels of a reserved category's seats. */
+    /**
+     * amount is price times quantity, in whole rupiah. seats are the labels of a reserved category's seats.
+     * eventId is the category's event, which the order's tickets are listed for resale under; an Inventory
+     * from before resale leaves it out.
+     */
     record TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount,
-            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> seats) implements InventoryEvent {
+            @JsonInclude(JsonInclude.Include.NON_EMPTY) List<String> seats,
+            @JsonInclude(JsonInclude.Include.NON_NULL) UUID eventId) implements InventoryEvent {
 
         public TicketsHeld {
             seats = seats == null ? List.of() : List.copyOf(seats);
         }
 
+        public TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount, List<String> seats) {
+            this(messageId, orderId, expiresAt, amount, seats, null);
+        }
+
         public TicketsHeld(UUID messageId, UUID orderId, Instant expiresAt, long amount) {
-            this(messageId, orderId, expiresAt, amount, List.of());
+            this(messageId, orderId, expiresAt, amount, List.of(), null);
         }
     }
 

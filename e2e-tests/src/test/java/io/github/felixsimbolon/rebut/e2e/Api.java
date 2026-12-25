@@ -274,6 +274,60 @@ final class Api {
                 .PUT(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of("mode", mode)))).build(), 200);
     }
 
+    /** A buyer's tickets. */
+    static JsonNode tickets(String buyerId) {
+        return getHonouringLimit(Stack.GATEWAY + "/tickets", buyerId);
+    }
+
+    static JsonNode resale(UUID resaleId, String buyerId) {
+        return getHonouringLimit(Stack.GATEWAY + "/resales/" + resaleId, buyerId);
+    }
+
+    /** What is on resale for an event, read the way anyone could. */
+    static JsonNode listings(UUID eventId) {
+        return getHonouringLimit(Stack.GATEWAY + "/events/" + eventId + "/listings", "reader-" + UUID.randomUUID());
+    }
+
+    /**
+     * One ticket or resale call that changes something, waiting out a 429 and nothing else, so a test can look at a
+     * refusal. {@code body} may be null and {@code idempotencyKey} too.
+     */
+    static Answer write(String buyerId, String path, Object body, String idempotencyKey) {
+        HttpRequest.Builder request = asBuyer(buyerId, Stack.GATEWAY + path).timeout(Duration.ofSeconds(10));
+        if (body == null) {
+            request.POST(HttpRequest.BodyPublishers.noBody());
+        } else {
+            request.header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        }
+        if (idempotencyKey != null) {
+            request.header("Idempotency-Key", idempotencyKey);
+        }
+        HttpRequest built = request.build();
+        Instant giveUp = Instant.now().plus(PLACE_ORDER_DEADLINE);
+        try {
+            Answer answer = exchange(built);
+            while (answer.status() == 429 && Instant.now().isBefore(giveUp)) {
+                sleep(answer.waitBeforeRetry());
+                answer = exchange(built);
+            }
+            return answer;
+        } catch (IOException e) {
+            throw new AssertionError("POST " + path + " failed", e);
+        }
+    }
+
+    /** Every payout the fake bank made, by idempotency key (the resale purchase id). */
+    static Map<String, JsonNode> bankPayouts() {
+        JsonNode payouts = send(HttpRequest.newBuilder(URI.create(Stack.BANK + "/admin/payouts"))
+                .timeout(Duration.ofSeconds(10)).GET().build(), 200);
+        Map<String, JsonNode> byKey = new java.util.HashMap<>();
+        for (JsonNode payout : payouts) {
+            byKey.put(payout.path("idempotencyKey").asString(), payout);
+        }
+        return byKey;
+    }
+
     static JsonNode getOrder(UUID orderId, String buyerId) {
         return getHonouringLimit(Stack.GATEWAY + "/orders/" + orderId, buyerId);
     }

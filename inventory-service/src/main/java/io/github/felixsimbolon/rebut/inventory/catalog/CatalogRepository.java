@@ -322,6 +322,13 @@ public class CatalogRepository {
                 .list();
     }
 
+    public Optional<UUID> eventOfCategory(UUID categoryId) {
+        return jdbc.sql("SELECT event_id FROM ticket_category WHERE id = :id")
+                .param("id", categoryId)
+                .query(UUID.class)
+                .optional();
+    }
+
     public Optional<Category> category(UUID categoryId) {
         return jdbc.sql("SELECT " + CATEGORY_COLUMNS + " FROM ticket_category c WHERE c.id = :id")
                 .param("id", categoryId)

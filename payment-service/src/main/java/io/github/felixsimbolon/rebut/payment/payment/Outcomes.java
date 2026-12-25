@@ -6,6 +6,8 @@ import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFaile
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentRefunded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PayoutCompleted;
+import io.github.felixsimbolon.rebut.contracts.payment.Purpose;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
 import io.github.felixsimbolon.rebut.payment.jobs.JobKind;
 import io.github.felixsimbolon.rebut.payment.jobs.JobQueues;
@@ -17,6 +19,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.stereotype.Component;
 
@@ -28,65 +31,78 @@ import org.springframework.stereotype.Component;
 class Outcomes {
 
     private final Payments payments;
+    private final Payouts payouts;
     private final Outbox outbox;
     private final JobQueues jobs;
     private final Clock clock;
     private final Map<String, Counter> outcomeCounters = new HashMap<>();
 
-    Outcomes(Payments payments, Outbox outbox, JobQueues jobs, Clock clock, MeterRegistry metrics) {
+    Outcomes(Payments payments, Payouts payouts, Outbox outbox, JobQueues jobs, Clock clock, MeterRegistry metrics) {
         this.payments = payments;
+        this.payouts = payouts;
         this.outbox = outbox;
         this.jobs = jobs;
         this.clock = clock;
-        for (String outcome : List.of("succeeded", "declined", "bank_unavailable", "too_late", "unknown", "refunded")) {
+        for (String outcome : List.of("succeeded", "declined", "bank_unavailable", "too_late", "unknown", "refunded",
+                "paid_out")) {
             outcomeCounters.put(outcome, Counter.builder("payment.outcomes")
-                    .description("Payments that reached an outcome, counted once per status change")
+                    .description("Payments and payouts that reached an outcome, counted once per status change")
                     .tag("outcome", outcome)
                     .register(metrics));
         }
     }
 
     boolean succeeded(UUID orderId, PaymentStatus from) {
-        if (!payments.settle(orderId, from, PaymentStatus.SUCCEEDED, null, clock.instant())) {
-            return false;
-        }
-        publish(new PaymentSucceeded(UUID.randomUUID(), orderId));
-        count("succeeded");
-        return true;
+        Optional<Purpose> settled = payments.settle(orderId, from, PaymentStatus.SUCCEEDED, null, clock.instant());
+        settled.ifPresent(purpose -> {
+            publish(new PaymentSucceeded(UUID.randomUUID(), orderId, purpose));
+            count("succeeded");
+        });
+        return settled.isPresent();
     }
 
     boolean failed(UUID orderId, PaymentStatus from, PaymentFailed.Reason reason) {
-        if (!payments.settle(orderId, from, PaymentStatus.FAILED, reason.name(), clock.instant())) {
-            return false;
-        }
-        publish(new PaymentFailed(UUID.randomUUID(), orderId, reason));
-        count(reason.name().toLowerCase(Locale.ROOT));
-        return true;
+        Optional<Purpose> settled = payments.settle(orderId, from, PaymentStatus.FAILED, reason.name(), clock.instant());
+        settled.ifPresent(purpose -> {
+            publish(new PaymentFailed(UUID.randomUUID(), orderId, reason, purpose));
+            count(reason.name().toLowerCase(Locale.ROOT));
+        });
+        return settled.isPresent();
     }
 
     /** The payment row was created already FAILED, so only the event is left to add. */
-    void tooLate(UUID orderId) {
-        publish(new PaymentFailed(UUID.randomUUID(), orderId, PaymentFailed.Reason.TOO_LATE));
+    void tooLate(UUID orderId, Purpose purpose) {
+        publish(new PaymentFailed(UUID.randomUUID(), orderId, PaymentFailed.Reason.TOO_LATE, purpose));
         count("too_late");
     }
 
     /** Leaves CHARGING for UNKNOWN. The caller schedules the first re-check once this has committed. */
     boolean unknown(UUID orderId) {
         Instant now = clock.instant();
-        if (!payments.markUnknown(orderId, now, now.plus(jobs.delay(JobKind.RECHECK, 1)))) {
-            return false;
-        }
-        publish(new PaymentUnknown(UUID.randomUUID(), orderId));
-        count("unknown");
-        return true;
+        Optional<Purpose> marked = payments.markUnknown(orderId, now, now.plus(jobs.delay(JobKind.RECHECK, 1)));
+        marked.ifPresent(purpose -> {
+            publish(new PaymentUnknown(UUID.randomUUID(), orderId, purpose));
+            count("unknown");
+        });
+        return marked.isPresent();
     }
 
     boolean refunded(UUID orderId) {
-        if (!payments.settle(orderId, PaymentStatus.REFUND_PENDING, PaymentStatus.REFUNDED, null, clock.instant())) {
+        Optional<Purpose> settled = payments.settle(orderId, PaymentStatus.REFUND_PENDING, PaymentStatus.REFUNDED, null,
+                clock.instant());
+        settled.ifPresent(purpose -> {
+            publish(new PaymentRefunded(UUID.randomUUID(), orderId, purpose));
+            count("refunded");
+        });
+        return settled.isPresent();
+    }
+
+    boolean paidOut(UUID purchaseId) {
+        if (!payouts.markPaid(purchaseId, clock.instant())) {
             return false;
         }
-        publish(new PaymentRefunded(UUID.randomUUID(), orderId));
-        count("refunded");
+        publish(new PayoutCompleted(UUID.randomUUID(), purchaseId));
+        count("paid_out");
         return true;
     }
 

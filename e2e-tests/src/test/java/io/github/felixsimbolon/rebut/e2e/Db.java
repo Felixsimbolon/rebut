@@ -36,7 +36,60 @@ final class Db {
     record SeatState(long seats, long available, long held, long sold, long unowned, long shortHolds) {
     }
 
+    /**
+     * One ticket with what the ownership history and the listings say about it: {@code lastOwner} is who the newest
+     * history row gave it to, {@code liveListings} how many listings have it on sale or reserved.
+     */
+    record TicketRow(UUID orderId, String status, String owner, String lastOwner, long liveListings) {
+    }
+
+    /** One resale purchase; {@code moves} is how often its purchase id appears in the ownership history. */
+    record ResaleRow(UUID id, String status, long amount, String seller, String buyer, long moves) {
+    }
+
     private Db() {
+    }
+
+    static List<TicketRow> tickets(UUID categoryId) {
+        return order("""
+                SELECT t.order_id, t.status, t.owner_id,
+                       (SELECT x.to_owner FROM ticket_transfer x WHERE x.ticket_id = t.id
+                        ORDER BY x.created_at DESC LIMIT 1),
+                       (SELECT count(*) FROM listing l WHERE l.ticket_id = t.id AND l.status IN ('LISTED', 'RESERVED'))
+                FROM ticket t WHERE t.category_id = ?
+                """, categoryId, rs -> {
+            List<TicketRow> rows = new ArrayList<>();
+            while (rs.next()) {
+                rows.add(new TicketRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                        rs.getLong(5)));
+            }
+            return rows;
+        });
+    }
+
+    static List<ResaleRow> resales(UUID categoryId) {
+        return order("""
+                SELECT p.id, p.status, p.amount, l.seller_id, p.buyer_id,
+                       (SELECT count(*) FROM ticket_transfer x WHERE x.purchase_id = p.id)
+                FROM resale_purchase p JOIN listing l ON l.id = p.listing_id JOIN ticket t ON t.id = l.ticket_id
+                WHERE t.category_id = ?
+                """, categoryId, rs -> {
+            List<ResaleRow> rows = new ArrayList<>();
+            while (rs.next()) {
+                rows.add(new ResaleRow(rs.getObject(1, UUID.class), rs.getString(2), rs.getLong(3), rs.getString(4),
+                        rs.getString(5), rs.getLong(6)));
+            }
+            return rows;
+        });
+    }
+
+    /** True when Order moved the ticket of this purchase before Payment recorded the seller's payout. */
+    static boolean movedBeforePayout(UUID resaleId) {
+        var moved = query("order_db", "SELECT created_at FROM ticket_transfer WHERE purchase_id = ?", rs ->
+                rs.next() ? rs.getTimestamp(1).toInstant() : null, resaleId);
+        var paid = query("payment_db", "SELECT created_at FROM payouts WHERE reference_id = ?", rs ->
+                rs.next() ? rs.getTimestamp(1).toInstant() : null, resaleId);
+        return moved != null && paid != null && !moved.isAfter(paid);
     }
 
     static Counters counters(UUID categoryId) {

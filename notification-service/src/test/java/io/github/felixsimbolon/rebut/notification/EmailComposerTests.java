@@ -52,6 +52,20 @@ class EmailComposerTests {
                 .contains("Status: REFUNDED", "the payment was refunded");
     }
 
+    @Test
+    void transferAndResaleMailsNameWhatTheyAreAbout() {
+        EmailComposer composer = composer("North stand");
+
+        assertThat(composer.compose(job(Kind.TRANSFER_RECEIVED, CATEGORY, 1))).satisfies(email -> {
+            assertThat(email.subject()).isEqualTo("A ticket was sent to you: 1 ticket, North stand");
+            assertThat(email.body()).contains("Transfer: " + ORDER, "Status: TRANSFER_RECEIVED").doesNotContain("Order:");
+        });
+        assertThat(composer.compose(job(Kind.RESALE_BOUGHT, CATEGORY, 1)).body())
+                .contains("Resale: " + ORDER, "now in your tickets");
+        assertThat(composer.compose(job(Kind.RESALE_SOLD, CATEGORY, 1)).body())
+                .contains("Resale: " + ORDER, "the bank then paid you the listing price");
+    }
+
     @ParameterizedTest
     @EnumSource(Kind.class)
     void everyMailSaysItIsADemoThatStayedInMailpit(Kind kind) {

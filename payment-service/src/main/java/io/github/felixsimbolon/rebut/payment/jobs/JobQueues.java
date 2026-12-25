@@ -46,6 +46,7 @@ public class JobQueues {
         return switch (kind) {
             case RECHECK -> properties.recheck().giveUpAfter();
             case REFUND -> properties.refund().giveUpAfter();
+            case PAYOUT -> properties.payout().giveUpAfter();
             case CHARGE -> throw new IllegalArgumentException("A charge retry stops at the hold deadline");
         };
     }
@@ -75,6 +76,7 @@ public class JobQueues {
             case CHARGE -> properties.chargeRetry();
             case RECHECK -> properties.recheck();
             case REFUND -> properties.refund();
+            case PAYOUT -> properties.payout();
         };
     }
 

@@ -8,7 +8,9 @@ public enum JobKind {
     /** Ask the bank what became of a charge we did not get an answer for. */
     RECHECK(Queues.RECHECK),
     /** Ask the bank to give the money back. */
-    REFUND(Queues.REFUND);
+    REFUND(Queues.REFUND),
+    /** Ask the bank to pay the seller of a resold ticket. The job's id is the resale purchase's. */
+    PAYOUT(Queues.PAYOUT);
 
     /** Queue names as constants, because a listener annotation needs compile-time strings. */
     public static final class Queues {
@@ -16,6 +18,7 @@ public enum JobKind {
         public static final String CHARGE = "payment.charge";
         public static final String RECHECK = "payment.recheck";
         public static final String REFUND = "payment.refund";
+        public static final String PAYOUT = "payment.payout";
 
         private Queues() {
         }

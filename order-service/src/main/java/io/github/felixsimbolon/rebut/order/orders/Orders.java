@@ -310,18 +310,20 @@ public class Orders {
     }
 
     /** The hold's expiry is also the payment deadline, and the code is assigned in the same UPDATE that holds the order. */
-    boolean markHeld(UUID orderId, Instant expiresAt, long amount, List<String> seats) {
+    boolean markHeld(UUID orderId, Instant expiresAt, long amount, List<String> seats, UUID eventId) {
         for (int attempt = 0; attempt < CODE_ATTEMPTS; attempt++) {
             String code = codes.next();
             try {
                 Integer updated = savepoint.execute(status -> jdbc.sql("""
                                 UPDATE orders SET status = 'HELD', hold_expires_at = :expiresAt, amount = :amount,
-                                    payment_code = :code, payment_expires_at = :expiresAt, seats = :seats, updated_at = :now
+                                    payment_code = :code, payment_expires_at = :expiresAt, seats = :seats,
+                                    event_id = :eventId, updated_at = :now
                                 WHERE id = :id AND status = 'PENDING'
                                 """)
                         .param("expiresAt", utc(expiresAt))
                         .param("amount", amount)
                         .param("seats", seats.isEmpty() ? null : String.join("\n", seats), Types.VARCHAR)
+                        .param("eventId", eventId, Types.OTHER)
                         .param("code", code)
                         .param("now", utc(clock.instant()))
                         .param("id", orderId)

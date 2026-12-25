@@ -28,6 +28,7 @@ import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Place;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy.Proxied;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
 import io.github.felixsimbolon.rebut.demo.buy.StreamRelay;
+import io.github.felixsimbolon.rebut.demo.buy.TicketProxy;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
 import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
 import io.github.felixsimbolon.rebut.demo.identity.SessionExpired;
@@ -77,6 +78,8 @@ class AuthSecurityTests {
     SimTokens simTokens;
     @MockitoBean
     BuyerProxy buyer;
+    @MockitoBean
+    TicketProxy ticketProxy;
     @MockitoBean
     PaymentProxy payments;
     @MockitoBean
@@ -286,6 +289,25 @@ class AuthSecurityTests {
                 .contentType(MediaType.APPLICATION_JSON).content("{\"card\":\"ok\"}")).andExpect(status().isAccepted());
 
         verify(buyer).place(them, event, new Place(category, 2, null, "k1", "a@example.com"));
+    }
+
+    @Test
+    void myTicketsAndBuyingAListingNeedALoginAndReadingListingsDoesNot() throws Exception {
+        UUID event = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        when(ticketProxy.listings(ADDRESS, event)).thenReturn(new Proxied(200, "[]", null));
+
+        mvc.perform(get("/api/store/events/" + event + "/listings").header("X-Visitor-Id", VISITOR))
+                .andExpect(status().isOk());
+        mvc.perform(get("/api/store/events/" + event + "/listings")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/store/tickets")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/store/resales")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/store/tickets/claim").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"code\":\"AAAA\"}")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/store/listings/" + id + "/reserve").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"idempotencyKey\":\"k1\"}")).andExpect(status().isUnauthorized());
+        mvc.perform(post("/api/store/tickets/" + id + "/listing").with(csrf()).contentType(MediaType.APPLICATION_JSON)
+                .content("{\"price\":1}")).andExpect(status().isUnauthorized());
     }
 
     @Test

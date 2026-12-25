@@ -160,6 +160,17 @@ export function storeApi(id) {
     orderStream: (orderId) => new EventSource("/api/store/orders/" + orderId + "/stream"),
     pay: (orderId, card) => send("POST", "/orders/" + orderId + "/pay", { card }),
     cancel: (orderId) => send("POST", "/orders/" + orderId + "/cancel"),
+    tickets: () => send("GET", "/tickets"),
+    transfer: (ticketId) => send("POST", "/tickets/" + ticketId + "/transfer"),
+    cancelTransfer: (ticketId) => send("POST", "/tickets/" + ticketId + "/transfer/cancel"),
+    claim: (code) => send("POST", "/tickets/claim", { code }),
+    list: (ticketId, price) => send("POST", "/tickets/" + ticketId + "/listing", { price }),
+    cancelListing: (ticketId) => send("POST", "/tickets/" + ticketId + "/listing/cancel"),
+    listings: (eventId) => send("GET", "/events/" + eventId + "/listings"),
+    reserve: (listingId, idempotencyKey) => send("POST", "/listings/" + listingId + "/reserve", { idempotencyKey }),
+    resales: () => send("GET", "/resales"),
+    resale: (resaleId) => send("GET", "/resales/" + resaleId),
+    payResale: (resaleId, card) => send("POST", "/resales/" + resaleId + "/pay", { card }),
   };
 }
 

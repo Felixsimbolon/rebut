@@ -28,6 +28,9 @@ import org.springframework.context.annotation.Import;
         "payment.refund.first-delay=200ms",
         "payment.refund.second-delay=300ms",
         "payment.refund.later-delay=400ms",
+        "payment.payout.first-delay=200ms",
+        "payment.payout.second-delay=300ms",
+        "payment.payout.later-delay=400ms",
         "payment.safety-net.enabled=false"
 })
 @AutoConfigureMockMvc

@@ -27,8 +27,8 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * The only door to the bank. The order id is the idempotency key of every call, so repeating a call
- * is always safe. Retries and the circuit breaker are applied to each call here; the callers only see
+ * The only door to the bank. The order id, or the resale purchase id, is the idempotency key of every call, so
+ * repeating a call is always safe. Retries and the circuit breaker are applied to each call here; the callers only see
  * what the bank said, or that it said nothing usable.
  */
 public class BankClient {
@@ -59,6 +59,18 @@ public class BankClient {
         FAILED
     }
 
+    public enum PayoutResult {
+        PAID,
+        FAILED
+    }
+
+    public enum PayoutLookup {
+        PAID,
+        /** The bank has no payout under this key, so sending it cannot pay twice. */
+        NOT_FOUND,
+        NO_ANSWER
+    }
+
     /** A call that timed out, could not connect, or got a 5xx. Counts against the circuit breaker and is retried. */
     static final class BankCallFailed extends RuntimeException {
 
@@ -71,6 +83,9 @@ public class BankClient {
     }
 
     private record ChargeRequest(String idempotencyKey, long amount, String paymentMethod) {
+    }
+
+    private record PayoutRequest(String idempotencyKey, long amount, String payee) {
     }
 
     @JsonIgnoreProperties(ignoreUnknown = true)
@@ -110,6 +125,41 @@ public class BankClient {
 
     public RefundResult refund(UUID orderId) {
         return timed("refund", () -> refundOnce(orderId));
+    }
+
+    public PayoutResult payout(UUID purchaseId, long amount, String payee) {
+        return timed("payout", () -> payoutOnce(purchaseId, amount, payee));
+    }
+
+    public PayoutLookup lookupPayout(UUID purchaseId) {
+        return timed("payout_lookup", () -> lookupPayoutOnce(purchaseId));
+    }
+
+    private PayoutResult payoutOnce(UUID purchaseId, long amount, String payee) {
+        try {
+            String body = json.writeValueAsString(new PayoutRequest(purchaseId.toString(), amount, payee));
+            Reply reply = call(new AtomicBoolean(), "payout", request("/payouts").header("Content-Type", "application/json")
+                    .POST(BodyPublishers.ofString(body)).build());
+            if ((reply.status() == 201 || reply.status() == 200) && "PAID".equals(statusOf(reply))) {
+                return PayoutResult.PAID;
+            }
+            log.warn("The bank did not pay out resale {}: answer {}", purchaseId, reply.status());
+            return PayoutResult.FAILED;
+        } catch (CallNotPermittedException | BankCallFailed e) {
+            return PayoutResult.FAILED;
+        }
+    }
+
+    private PayoutLookup lookupPayoutOnce(UUID purchaseId) {
+        try {
+            Reply reply = call(new AtomicBoolean(), "payout lookup", request("/payouts/" + purchaseId).GET().build());
+            if (reply.status() == 404) {
+                return PayoutLookup.NOT_FOUND;
+            }
+            return reply.status() == 200 && "PAID".equals(statusOf(reply)) ? PayoutLookup.PAID : PayoutLookup.NO_ANSWER;
+        } catch (CallNotPermittedException | BankCallFailed e) {
+            return PayoutLookup.NO_ANSWER;
+        }
     }
 
     private ChargeResult chargeOnce(UUID orderId, long amount, String paymentMethod) {

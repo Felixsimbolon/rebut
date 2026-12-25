@@ -12,6 +12,7 @@ public record PaymentProperties(
         @DefaultValue ChargeRetry chargeRetry,
         @DefaultValue Retrying recheck,
         @DefaultValue Retrying refund,
+        @DefaultValue Retrying payout,
         @DefaultValue SafetyNet safetyNet) {
 
     public record Bank(
@@ -45,7 +46,7 @@ public record PaymentProperties(
         Duration laterDelay();
     }
 
-    /** Spacing of a job (re-check of an unknown charge, refund) that keeps going until giveUpAfter. */
+    /** Spacing of a job (re-check of an unknown charge, refund, payout) that keeps going until giveUpAfter. */
     public record Retrying(
             @DefaultValue("1s") Duration firstDelay,
             @DefaultValue("5s") Duration secondDelay,

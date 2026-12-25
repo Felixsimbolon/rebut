@@ -50,7 +50,8 @@ abstract class PaymentTestBase {
             "payment.charge", "payment.charge.dlq", "payment.charge.wait.200ms", "payment.charge.wait.300ms",
             "payment.charge.wait.400ms", "payment.recheck", "payment.recheck.dlq", "payment.recheck.wait.200ms", "payment.recheck.wait.300ms",
             "payment.recheck.wait.400ms", "payment.refund", "payment.refund.dlq", "payment.refund.wait.200ms",
-            "payment.refund.wait.300ms", "payment.refund.wait.400ms");
+            "payment.refund.wait.300ms", "payment.refund.wait.400ms", "payment.payout", "payment.payout.dlq",
+            "payment.payout.wait.200ms", "payment.payout.wait.300ms", "payment.payout.wait.400ms");
 
     @Autowired
     JdbcClient jdbc;
@@ -87,7 +88,7 @@ abstract class PaymentTestBase {
 
     @BeforeEach
     void resetEverything() {
-        jdbc.sql("TRUNCATE payments, outbox, inbox").update();
+        jdbc.sql("TRUNCATE payments, payouts, outbox, inbox").update();
         JOB_QUEUES.forEach(amqpAdmin::purgeQueue);
         clock.set(TestInfrastructure.START);
         bank.reset();
