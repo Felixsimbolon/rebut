@@ -24,7 +24,19 @@ class VerifyLoadRunTest extends E2eTest {
 
         summary("load run", "total=" + total + " orders=" + orders + " settledAfter=" + settleSeconds
                 + "s settledAtEpoch=" + java.time.Instant.now().getEpochSecond()
-                + " settled=" + sorted(outcome.settled()) + " bank=" + bankCountsFor(category));
+                + " settled=" + sorted(outcome.settled()) + " refusals=" + refusalsFor(category)
+                + " bank=" + bankCountsFor(category));
+    }
+
+    /** How many FAILED orders there are of each reason; a run over numbered seats has some. */
+    private static java.util.Map<String, Long> refusalsFor(UUID category) {
+        java.util.Map<String, Long> counts = new java.util.TreeMap<>();
+        for (Db.OrderRow order : Db.orders(category)) {
+            if (order.failureReason() != null) {
+                counts.merge(order.failureReason(), 1L, Long::sum);
+            }
+        }
+        return counts;
     }
 
     private static java.util.Map<String, Long> bankCountsFor(UUID category) {
