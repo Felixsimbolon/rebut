@@ -42,7 +42,7 @@ const NAME_LOOKUP_EVENTS = 10;
 const PRICE_LOOKUPS = 24;
 const PRICE_WORKERS = 4;
 const REFRESH_MS = 3000;
-// With a stream open the order is still read this often, in case the connection died without saying so.
+// With a stream open the place or the order is still read this often, in case the connection died without saying so.
 const LIVE_CHECK_MS = 30000;
 
 let api = null;
@@ -1183,14 +1183,36 @@ $("draw-check").addEventListener("toggle", async () => {
   $("draw-record").hidden = false;
 });
 
+// A queue event is what the poll would answer, so the queue takes it in the poll's place.
+function followQueue(f) {
+  if (!api.queueStream || f.stream) return;
+  listen(f, api.queueStream(f.eventId), "queue", (view) => {
+    f.told = view;
+    // The server ends the stream after anything but these two; closing it here keeps EventSource from opening it again.
+    if (view.status !== "WAITING" && view.status !== "LOBBY") closeStream(f);
+    hear(f);
+  });
+}
+
+// What the stream last said, or else the answer to a poll.
+function lookAtQueue(f) {
+  const told = f.told;
+  f.told = null;
+  return told ? { status: 200, body: told } : api.me(f.eventId);
+}
+
 // True once a token is in hand, or none is needed because the event has no room.
 async function queue(f) {
   let joining = true;
+  closeStream(f);
   while (alive(f)) {
-    const res = joining ? await api.join(f.eventId) : await api.me(f.eventId);
+    if (joining) f.told = null;
+    f.news = false;
+    const res = joining ? await api.join(f.eventId) : await lookAtQueue(f);
     if (!alive(f)) return false;
     if (res.status === 200 && res.body) {
       const view = res.body;
+      if (view.status !== "WAITING" && view.status !== "LOBBY") closeStream(f);
       $("q-limit").textContent = "";
       showLobby(view.status === "LOBBY" ? view : null);
       // Kept, so the draw can be compared with what was promised before it.
@@ -1214,14 +1236,16 @@ async function queue(f) {
         f.room = true;
         renderFlow();
         joining = false;
-        await pause(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
+        followQueue(f);
+        await rest(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
       } else if (view.status === "WAITING") {
         f.room = true;
         renderFlow();
         $("q-place").textContent = view.position === 1 ? "Next to be let in" : "Number " + view.position + " in line";
         $("q-wait").textContent = "about " + plural(view.estimatedWaitSeconds, "second") + " (a guess)";
         joining = false;
-        await pause(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
+        followQueue(f);
+        await rest(f, Math.max(1, view.pollAfterSeconds || 1) * 1000);
       } else {
         // NOT_IN_QUEUE: the place was dropped, so join again at the back.
         $("q-place").textContent = "Your place was dropped. Joining again at the back.";

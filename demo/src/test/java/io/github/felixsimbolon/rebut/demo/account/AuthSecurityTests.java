@@ -260,6 +260,7 @@ class AuthSecurityTests {
         mvc.perform(post("/api/store/orders/" + UUID.randomUUID() + "/pay").with(csrf()).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"card\":\"ok\"}")).andExpect(status().isUnauthorized());
         mvc.perform(get("/api/store/orders/" + UUID.randomUUID() + "/stream")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/api/store/events/" + UUID.randomUUID() + "/queue/stream")).andExpect(status().isUnauthorized());
         verify(buyer, never()).orders(any());
         verifyNoInteractions(streams);
     }

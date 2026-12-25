@@ -52,6 +52,11 @@ public class StreamRelay {
         relay(props.gatewayUrl() + "/orders/" + orderId + "/stream", buyer, lastEventId, response);
     }
 
+    public void queue(Buyer buyer, UUID eventId, String lastEventId, HttpServletResponse response)
+            throws IOException, InterruptedException {
+        relay(props.gatewayUrl() + "/events/" + eventId + "/queue/me/stream", buyer, lastEventId, response);
+    }
+
     private void relay(String url, Buyer buyer, String lastEventId, HttpServletResponse response)
             throws IOException, InterruptedException {
         HttpRequest.Builder request = HttpRequest.newBuilder(URI.create(url))

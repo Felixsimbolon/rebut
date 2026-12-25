@@ -108,6 +108,26 @@ class StreamRelayTests {
         assertThat(response.getContentAsString()).isEqualTo("{\"status\":503}");
     }
 
+    @Test
+    void theQueueStreamIsTheGatewaysStreamOfTheBuyersOwnPlace() throws Exception {
+        UUID event = UUID.randomUUID();
+        gateway.createContext("/events/" + event + "/queue/me/stream", exchange -> {
+            authorization.set(exchange.getRequestHeaders().getFirst("Authorization"));
+            byte[] body = "data: place\n\n".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().add("Content-Type", "text/event-stream");
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        relay.queue(BUYER, event, null, response);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(content(response)).isEqualTo("data: place\n\n");
+        assertThat(authorization.get()).isEqualTo("Bearer token-1");
+    }
+
     private static String content(MockHttpServletResponse response) {
         return new String(response.getContentAsByteArray(), StandardCharsets.UTF_8);
     }

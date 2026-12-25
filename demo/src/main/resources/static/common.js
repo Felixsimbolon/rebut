@@ -156,6 +156,7 @@ export function storeApi(id) {
     orders: () => send("GET", "/orders"),
     get: (orderId) => send("GET", "/orders/" + orderId),
     // The fixture module has no streams, so a simulated visit keeps polling.
+    queueStream: (eventId) => new EventSource("/api/store/events/" + eventId + "/queue/stream"),
     orderStream: (orderId) => new EventSource("/api/store/orders/" + orderId + "/stream"),
     pay: (orderId, card) => send("POST", "/orders/" + orderId + "/pay", { card }),
     cancel: (orderId) => send("POST", "/orders/" + orderId + "/cancel"),

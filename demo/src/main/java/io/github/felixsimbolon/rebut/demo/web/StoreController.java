@@ -81,6 +81,14 @@ class StoreController {
         return Forwarded.call(() -> proxy.queuePlace(buyer(who), eventId));
     }
 
+    /** Server-Sent Events from the gateway: what the poll above answers, now and then each change. */
+    @GetMapping("/events/{eventId}/queue/stream")
+    void queueStream(@AuthenticationPrincipal AccountPrincipal who, @PathVariable UUID eventId,
+            @RequestHeader(value = LAST_EVENT, required = false) String lastEventId, HttpServletResponse response)
+            throws IOException, InterruptedException {
+        streams.queue(buyer(who), eventId, lastEventId, response);
+    }
+
     /** Open like the events themselves: a draw is there for anyone to check, and a login only marks their own entry. */
     @GetMapping("/events/{eventId}/queue/draw")
     ResponseEntity<String> draw(@AuthenticationPrincipal AccountPrincipal who,
