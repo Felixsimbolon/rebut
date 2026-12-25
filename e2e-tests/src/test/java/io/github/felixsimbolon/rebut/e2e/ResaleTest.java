@@ -93,7 +93,7 @@ class ResaleTest extends E2eTest {
     }
 
     @Test
-    void moneyTakenDuringABankOutageCompletesTheResaleWhenTheTicketIsStillOnSale() {
+    void moneyTakenDuringABankOutageCompletesTheResaleWhenTheTicketIsStillOnSale() throws Exception {
         Api.Category category = Api.createCategory(10);
         String seller = buyer();
         String buyer = buyer();
@@ -106,11 +106,12 @@ class ResaleTest extends E2eTest {
         awaitResale(resale, buyer, "COMPLETED", AFTER_OUTAGE);
         assertThat(Api.tickets(buyer)).hasSize(1);
         Consistency.assertSettledAndConsistent(category.categoryId(), 10, 1);
+        PaymentTest.closeBankCircuit();
         summary("resale outage", "money found after the reservation ran out, ticket still on sale: completed");
     }
 
     @Test
-    void moneyTakenDuringABankOutageIsRefundedWhenTheSellerHasTakenTheTicketBack() {
+    void moneyTakenDuringABankOutageIsRefundedWhenTheSellerHasTakenTheTicketBack() throws Exception {
         Api.Category category = Api.createCategory(10);
         String seller = buyer();
         String buyer = buyer();
@@ -126,6 +127,7 @@ class ResaleTest extends E2eTest {
         assertThat(Api.tickets(seller)).hasSize(1);
         assertThat(Api.tickets(buyer)).isEmpty();
         Consistency.assertSettledAndConsistent(category.categoryId(), 10, 1);
+        PaymentTest.closeBankCircuit();
         summary("resale outage", "money found after the ticket was taken back: refunded, nobody paid out");
     }
 

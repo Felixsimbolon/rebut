@@ -186,7 +186,7 @@ class PaymentTest extends E2eTest {
      * Waiting only takes the breaker from open to half open; it closes after enough trial calls succeed, and an idle
      * stack makes none. So paid orders make them, or the next test to pay meets a breaker that refuses its charges.
      */
-    private static void closeBankCircuit() throws Exception {
+    static void closeBankCircuit() throws Exception {
         Api.Category category = Api.createCategory(500);
         Instant giveUp = Instant.now().plus(CIRCUIT_CLOSE_LIMIT);
         String state = Api.bankCircuitState();
