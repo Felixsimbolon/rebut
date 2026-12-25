@@ -82,6 +82,22 @@ Each simulation seeds its own event and categories through Inventory's admin API
 
 The integration and end-to-end rows of this table have been compiled and have not run, because they need Docker.
 
+## Reserved seating
+
+| Test | Level | What it checks |
+| --- | --- | --- |
+| `SeatFieldCompatibilityTests` (contracts) | Unit | Messages without the new seat fields still parse, and a message without seats is written as before. |
+| `AdjacentRunsTests` (inventory) | Unit | Runs of neighbouring seats stay within a row, have no gap, and come best first. |
+| `SeatRequestTests` (order) | Unit | The seat part of an order request and the form it is stored in for the idempotency check. |
+| `SeatHoldTests`, `SeatCatalogApiTests`, `CommandListenerTests` (inventory) | Integration | Overlapping exact picks never deadlock and have one winner per seat, parallel best-available buyers get neighbours, `NO_ADJACENT_SEATS` against `SOLD_OUT`, seats follow confirm, release and expiry, the invariant after a concurrent mix, the layout and seat map API, and the replies to the commands. |
+| `SeatOrderTests`, `StockGateOrderTests`, `HttpInventoryStockTests` (order) | Integration and component | Seat labels stored and returned, refusals shown, the stock gate passing numbered seats. |
+| `AuthRoutingTests`, `RateLimitTests` (gateway) | Component and integration | The seat map is public and limited by client address. |
+| `ReservedSeatingApiTest` (`e2e-tests`) | API system | The seat map, orders naming seats, and requests that contradict themselves. |
+| `ReservedSeatingTest` (`e2e-tests`) | End-to-end | The two scenarios in the README's table, with the seat invariant checked on every poll. |
+| `ui-tests/tests/seats.spec.js` | UI | Picking seats and buying them, the keyboard, best available, and a 375 px screen, in fixture mode. |
+
+`load-tests/run.sh <buyers> <tickets>` with `RESERVED=1` rushes numbered seats: part of the buyers name seats among the front rows and the rest ask for the best available, and the same promise check runs after it, which for a reserved category includes AVAILABLE + HELD + SOLD = total and one owner per taken seat. The default rush is unchanged.
+
 ## CI
 
 `.github/workflows/ci.yml`:
