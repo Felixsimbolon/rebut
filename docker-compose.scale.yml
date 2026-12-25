@@ -1,0 +1,178 @@
+# Two instances of gateway, order, inventory, payment, notification and identity behind one nginx load balancer (lb).
+# Give it right after the base file and before any other override, for example:
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml up --build --wait
+#   docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml up --build --wait
+# The second instances and lb are defined in docker-compose.yml under the profile "scale", which this file takes off
+# them. Here are only the things that differ with two of each: who calls whom through lb, the public port, the names
+# that tell the instances apart, and smaller memory limits.
+# The demo and the fake bank stay single: the bank keeps its records in memory and stands for an outside party.
+#
+# The memory limits are lower than the base file's so that a functional run fits one machine. They, the start period and
+# the connection limit are settings for correctness runs, not for measuring.
+
+x-start: &start
+  # Twice as many JVMs start at once.
+  start_period: 420s
+
+# The same for both instances of a service.
+x-inventory: &inventory
+  mem_limit: 448m
+  healthcheck: *start
+x-order: &order
+  mem_limit: 512m
+  healthcheck: *start
+x-payment: &payment
+  mem_limit: 448m
+  healthcheck: *start
+x-notification: &notification
+  mem_limit: 320m
+  healthcheck: *start
+x-identity: &identity
+  mem_limit: 320m
+  healthcheck: *start
+x-gateway: &gateway
+  mem_limit: 448m
+  healthcheck: *start
+  # Waits for the second instances too, so "up --wait" ends with all of them ready.
+  depends_on:
+    order-service-2:
+      condition: service_healthy
+    inventory-service-2:
+      condition: service_healthy
+    identity-service-2:
+      condition: service_healthy
+    lb:
+      condition: service_healthy
+
+x-notification-env: &notification-env
+  NOTIFICATION_INVENTORYURL: http://lb:8081
+x-order-env: &order-env
+  ORDER_STOCKGATE_INVENTORYURL: http://lb:8081
+x-gateway-env: &gateway-env
+  GATEWAY_ORDERURL: http://lb:8082
+  GATEWAY_INVENTORYURL: http://lb:8081
+  GATEWAY_IDENTITYURL: http://lb:8086
+  # lb adds the caller's address to X-Forwarded-For, so it has to be believed, or every buyer would count as lb.
+  GATEWAY_TRUSTEDPROXIES: demo,lb
+
+# Each instance has, where it matters, a name of its own: the Kafka client id (seen in the consumer group's members),
+# the "replica" tag on its metrics, and service.instance.id on its spans.
+services:
+  # 100 connections are Postgres's default. Eleven connection pools of ten each, the tests and db-init need more.
+  postgres:
+    command: ["postgres", "-c", "max_connections=200"]
+    mem_limit: 768m
+
+  inventory-service:
+    <<: *inventory
+    environment:
+      SPRING_KAFKA_CLIENTID: inventory-service-1
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=inventory-service-1
+  inventory-service-2:
+    <<: *inventory
+    profiles: !reset []
+    environment:
+      SPRING_KAFKA_CLIENTID: inventory-service-2
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=inventory-service-2
+
+  order-service:
+    <<: *order
+    environment:
+      <<: *order-env
+      SPRING_KAFKA_CLIENTID: order-service-1
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=order-service-1
+  order-service-2:
+    <<: *order
+    profiles: !reset []
+    environment:
+      <<: *order-env
+      SPRING_KAFKA_CLIENTID: order-service-2
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=order-service-2
+
+  payment-service:
+    <<: *payment
+    environment:
+      SPRING_KAFKA_CLIENTID: payment-service-1
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=payment-service-1
+  payment-service-2:
+    <<: *payment
+    profiles: !reset []
+    environment:
+      SPRING_KAFKA_CLIENTID: payment-service-2
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=payment-service-2
+
+  notification-service:
+    <<: *notification
+    environment:
+      <<: *notification-env
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=notification-service-1
+  notification-service-2:
+    <<: *notification
+    profiles: !reset []
+    environment:
+      <<: *notification-env
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=notification-service-2
+
+  identity-service:
+    <<: *identity
+    environment:
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=identity-service-1
+  identity-service-2:
+    <<: *identity
+    profiles: !reset []
+    environment:
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=identity-service-2
+
+  gateway:
+    <<: *gateway
+    # lb takes the public port. An override given after this file may publish other ports of this instance.
+    ports: !reset []
+    environment:
+      <<: *gateway-env
+      MANAGEMENT_METRICS_TAGS_REPLICA: "1"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=gateway-1
+  gateway-2:
+    <<: *gateway
+    profiles: !reset []
+    environment:
+      <<: *gateway-env
+      MANAGEMENT_METRICS_TAGS_REPLICA: "2"
+      OTEL_RESOURCE_ATTRIBUTES: service.instance.id=gateway-2
+
+  lb:
+    profiles: !reset []
+    ports:
+      - "8080:8080"
+
+  # The demo calls everything through lb. Its metrics are the exception: each instance counts for itself, so it reads
+  # both and adds them up. Its Kill and Start buttons act on the first instance of a service only.
+  demo:
+    environment:
+      DEMO_GATEWAYURL: http://lb:8080
+      DEMO_MANAGEMENTURL: http://lb:9081
+      DEMO_INVENTORYURL: http://lb:8081
+      DEMO_IDENTITY_URL: http://lb:8086
+      SPRING_APPLICATION_JSON: >-
+        {"demo":{"metrics":{
+        "gateway":"http://gateway:9081,http://gateway-2:9081",
+        "inventory-service":"http://inventory-service:8080,http://inventory-service-2:8080",
+        "order-service":"http://order-service:8080,http://order-service-2:8080",
+        "payment-service":"http://payment-service:8080,http://payment-service-2:8080",
+        "notification-service":"http://notification-service:8080,http://notification-service-2:8080"}}}
+    depends_on:
+      lb:
+        condition: service_healthy
+
+  prometheus:
+    volumes:
+      - ./docker/prometheus/prometheus.scale.yml:/etc/prometheus/prometheus.yml:ro

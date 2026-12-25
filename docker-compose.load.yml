@@ -1,25 +1,38 @@
 # Used with docker-compose.yml by load-tests/run.sh. Two minutes leaves buyers time to pay under load
 # without making every run wait the default ten minutes for the last holds to expire.
 # The promise check runs on the host and reads these services, the bank and the gateway's management port directly.
+# The -2 services exist only with docker-compose.scale.yml; each takes the first one's settings and a port of its own.
 services:
   inventory-service:
-    environment:
+    environment: &load-inventory
       INVENTORY_HOLDDURATION: 2m
     ports:
       - "8081:8080"
+  inventory-service-2:
+    environment: *load-inventory
+    ports:
+      - "18081:8080"
   order-service:
     ports:
       - "8082:8080"
+  order-service-2:
+    ports:
+      - "18082:8080"
   fake-bank:
     ports:
       - "8090:8080"
   gateway:
-    environment:
+    environment: &load-gateway
       # The public half of the test-only key, so the simulations can sign a token per virtual buyer and bot.
       GATEWAY_AUTH_EXTRAPUBLICKEYS: file:/etc/rebut/test-only-jwks.json
       # The load generator runs on the host and names a client address per virtual buyer.
       GATEWAY_TRUSTEDPROXIES: 127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16
-    volumes:
+    volumes: &load-gateway-volumes
       - ./e2e-tests/src/test/resources/test-only-jwks.json:/etc/rebut/test-only-jwks.json:ro
     ports:
       - "9081:9081"
+  gateway-2:
+    environment: *load-gateway
+    volumes: *load-gateway-volumes
+    ports:
+      - "19081:9081"

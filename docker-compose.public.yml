@@ -9,6 +9,8 @@
 x-restart: &restart
   restart: unless-stopped
 
+# The -2 services and lb exist only with docker-compose.scale.yml, which must come before this file on the command line:
+# the port lb publishes there is taken away here.
 services:
   # Nothing but Caddy is published. The VM's firewall opens only 80 and 443 as well; this is the second lock.
   postgres:
@@ -28,20 +30,34 @@ services:
     <<: *restart
   inventory-service:
     <<: *restart
+  inventory-service-2:
+    <<: *restart
   order-service:
+    <<: *restart
+  order-service-2:
     <<: *restart
   payment-service:
     <<: *restart
+  payment-service-2:
+    <<: *restart
   notification-service:
     <<: *restart
-  identity-service:
+  notification-service-2:
+    <<: *restart
+  identity-service: &public-identity
     <<: *restart
     environment:
       # No public default here: compose stops if it is not set.
       IDENTITY_ADMIN_USERNAME: ${DEMO_ADMIN_USERNAME:-admin}
       IDENTITY_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:?Set DEMO_ADMIN_PASSWORD}
       IDENTITY_KEY_ENCRYPTION_KEY: ${IDENTITY_KEY_ENCRYPTION_KEY:?Set IDENTITY_KEY_ENCRYPTION_KEY}
+  identity-service-2: *public-identity
   gateway:
+    <<: *restart
+    ports: !reset []
+  gateway-2:
+    <<: *restart
+  lb:
     <<: *restart
     ports: !reset []
 

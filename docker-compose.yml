@@ -125,7 +125,7 @@ services:
       timeout: 3s
       retries: 10
 
-  inventory-service:
+  inventory-service: &inventory-service
     <<: *spring-service
     build:
       context: .
@@ -151,7 +151,7 @@ services:
       redis:
         condition: service_started
 
-  order-service:
+  order-service: &order-service
     <<: *spring-service
     # At 512m Order hit its cgroup limit over a thousand times at 700 buyers and the VM swapped; see load-tests/RESULTS.md.
     mem_limit: 768m
@@ -167,6 +167,9 @@ services:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
       SPRING_RABBITMQ_HOST: rabbitmq
       SPRING_DATA_REDIS_HOST: redis
+      # Where the stock gate's reconciliation asks for a category's count; used only with the gate on
+      # (docker-compose.stock-gate.yml).
+      ORDER_STOCKGATE_INVENTORYURL: http://inventory-service:8080
       # Heap share 60% instead of the Dockerfile's 75%: Order and the gateway filled their containers in repeated load runs, see load-tests/RESULTS.md.
       MAX_RAM_PERCENTAGE: "60"
     depends_on:
@@ -182,7 +185,7 @@ services:
       redis:
         condition: service_started
 
-  payment-service:
+  payment-service: &payment-service
     <<: *spring-service
     build:
       context: .
@@ -231,7 +234,7 @@ services:
       start_period: 10s
 
   # Tells buyers about the outcome of their orders; jobs come from Order through RabbitMQ.
-  notification-service:
+  notification-service: &notification-service
     <<: *spring-service
     mem_limit: 384m
     build:
@@ -262,7 +265,7 @@ services:
   # Accounts and the signed tokens the gateway takes buyers from. No published port: buyers reach /auth/** through the
   # gateway. Its management port 9086 has the key rotation call, and anything on this network can call it and the
   # internal token endpoint.
-  identity-service:
+  identity-service: &identity-service
     <<: *spring-service
     mem_limit: 384m
     build:
@@ -293,7 +296,7 @@ services:
         condition: service_completed_successfully
 
   # The only service with a published port. Buyers come in here and the rate limit is applied here.
-  gateway:
+  gateway: &gateway
     <<: *spring-service
     # At 384m the gateway hit its cgroup limit 245 and 1,018 times in the first two runs at 700 buyers; at 512m it hit it 959 times in one of the next two. See load-tests/RESULTS.md, "Through the gateway".
     mem_limit: 512m
@@ -415,6 +418,46 @@ services:
       timeout: 3s
       retries: 10
       start_period: 60s
+
+  # Second instances and their load balancer. Only docker-compose.scale.yml turns this profile off, so without it none
+  # of these exist. They are written here and not in that file because YAML anchors work inside one file only, and each
+  # second instance is the first one's definition, so a setting changed above reaches both. The other override files
+  # name both instances for the same reason.
+  inventory-service-2:
+    <<: *inventory-service
+    profiles: [scale]
+  order-service-2:
+    <<: *order-service
+    profiles: [scale]
+  payment-service-2:
+    <<: *payment-service
+    profiles: [scale]
+  notification-service-2:
+    <<: *notification-service
+    profiles: [scale]
+  identity-service-2:
+    <<: *identity-service
+    profiles: [scale]
+  gateway-2:
+    <<: *gateway
+    profiles: [scale]
+    # The load balancer takes the public port.
+    ports: []
+
+  # nginx in front of the two instances of each service; docker/nginx/nginx.conf says what it retries. Its published
+  # port is in docker-compose.scale.yml.
+  lb:
+    profiles: [scale]
+    image: nginx:1.30.9-alpine
+    # A setting, not a measurement.
+    mem_limit: 128m
+    volumes:
+      - ./docker/nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:8088/healthz"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
 volumes:
   postgres-data:
