@@ -67,7 +67,7 @@ UI tests. The default mode serves the static pages itself and runs them with `?f
 cd ui-tests && npm ci && npx playwright test
 ```
 
-Stack mode runs the same flows against the real demo service on port 8085 (compose profile `demo`): `UI_MODE=stack npx playwright test`. `BASE_URL`, `ADMIN_USER`, `ADMIN_PASSWORD` and `EVENT_NAME` override the defaults.
+Stack mode runs the same flows against the real demo service on port 8085 (compose profile `demo`): `UI_MODE=stack npx playwright test`. `BASE_URL`, `ADMIN_USER`, `ADMIN_PASSWORD` and `EVENT_NAME` override the defaults. The seat, stream and ticket tests (10 of the 18) need the simulated data and skip themselves in this mode. CI runs stack mode in its own job, "UI tests (Playwright, real stack)".
 
 Performance. Start `docker compose -f docker-compose.yml -f docker-compose.load.yml up --build --wait`, then:
 
@@ -165,6 +165,7 @@ The integration, API and end-to-end rows of this table need Docker. They passed 
 | End-to-end scenarios | push to main and manual runs, not pull requests | the untagged kill, rush and outage scenarios |
 | End-to-end scenarios at scale | push to main and manual runs, not pull requests | `ScaleTest` against two of every service |
 | UI tests | every pull request and push to main | Playwright in fixture mode |
+| UI tests, real stack | push to main and manual runs, not pull requests | starts the stack with the demo profile, then Playwright in stack mode |
 
 `.github/workflows/perf.yml` runs one Gatling scenario on a manual trigger only (`workflow_dispatch`, with the scenario and extra `-D` properties as inputs) and uploads the report. A shared runner's numbers are not measurements to compare.
 
@@ -186,7 +187,7 @@ These are the surefire reports of the last full `-Pe2e` run on a laptop, which r
 ## Not covered yet
 
 - Load, stress and soak have never run; the first short run may show problems in the simulations themselves.
-- UI stack mode has never run against the real demo service.
+- UI stack mode has not passed on a laptop. Four runs on 2026-12-25, on a 4-CPU laptop whose CPU was at 100% with other programs, ended with 1, 4, 1 and 5 tests passed of the 8 that run in this mode. Each failure was an answer that came too late, not a wrong one: a sign up answered 502 after 29.8 seconds because it was the identity service's first request, the rush start was not answered within the test's 10 seconds, and an order was still `PLACING` after 10 seconds while the store's category calls took 8.5 to 8.9 seconds.
 - No `data-testid` attributes in the pages. The UI tests use roles and labels where they can, and ids or text elsewhere. Where a `data-testid` should go: the My orders card and its status chip (`store.js`, `buildTicket()`), `#o-status`, `#code-value` and `#choose-gate` in `index.html`, `#pay-chip` and `#pay-note` in `pay.html`, `#auth-message` in `login.html` and `signup.html`, `#new-event` and `#event-list` in `admin.html`, and in `rush.html` the inputs `#f-buyers`, `#f-tickets`, `#f-bots`, `#f-room`, the live values `#run-line` and `#h-sold`, and the Buy it yourself `#o-status`, `#pay-go` and `#buy-choose`.
 - The login lock-out is not tested through the API, because it would block the logins of every test after it; `identity-service` tests it.
 - Mailpit is not read by the API tests; the end-to-end scenarios check notifications in Notification's database instead.
