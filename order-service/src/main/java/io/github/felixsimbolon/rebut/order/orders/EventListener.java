@@ -37,7 +37,10 @@ class EventListener {
         this.traces = traces;
     }
 
-    @KafkaListener(topics = Topics.INVENTORY_EVENTS, groupId = "order-service")
+    // Each listener has a client id of its own, starting with the instance's (spring.kafka.client-id), so the members
+    // of the consumer group can be told apart and two consumers in one JVM do not register under one name.
+    @KafkaListener(topics = Topics.INVENTORY_EVENTS, groupId = "order-service",
+            clientIdPrefix = "${spring.kafka.client-id:order-service}-inventory-events")
     void onInventoryEvent(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         InventoryEvent event = json.readValue(payload, InventoryEvent.class);
         traces.continueFrom(Topics.INVENTORY_EVENTS + " process", traceparent, () -> tx.executeWithoutResult(status -> {
@@ -47,7 +50,8 @@ class EventListener {
         }));
     }
 
-    @KafkaListener(topics = Topics.PAYMENT_EVENTS, groupId = "order-service")
+    @KafkaListener(topics = Topics.PAYMENT_EVENTS, groupId = "order-service",
+            clientIdPrefix = "${spring.kafka.client-id:order-service}-payment-events")
     void onPaymentEvent(String payload, @Header(name = Traces.HEADER, required = false) String traceparent) {
         PaymentEvent event = json.readValue(payload, PaymentEvent.class);
         traces.continueFrom(Topics.PAYMENT_EVENTS + " process", traceparent, () -> tx.executeWithoutResult(status -> {
