@@ -107,13 +107,37 @@ public class Backend {
         return byKey;
     }
 
-    /** The metrics of one service, read from its own /actuator/prometheus. */
-    public Prometheus metrics(String baseUrl) throws IOException, InterruptedException {
-        Reply reply = http.get(baseUrl + "/actuator/prometheus", Map.of(), Duration.ofSeconds(3));
-        if (reply.status() != 200) {
-            throw new IOException(baseUrl + " metrics answered " + reply.status());
+    /**
+     * The metrics of one service, read from /actuator/prometheus. {@code baseUrls} is one address, or one per instance
+     * with commas between: their pages are joined, so {@link Prometheus#sum} adds the instances up. An instance that
+     * does not answer is left out; it fails only when none answers.
+     */
+    public Prometheus metrics(String baseUrls) throws IOException, InterruptedException {
+        StringBuilder pages = new StringBuilder();
+        IOException failure = null;
+        for (String baseUrl : baseUrls.split(",")) {
+            try {
+                Reply reply = http.get(baseUrl.strip() + "/actuator/prometheus", Map.of(), Duration.ofSeconds(3));
+                if (reply.status() != 200) {
+                    throw new IOException(baseUrl + " metrics answered " + reply.status());
+                }
+                pages.append(reply.body()).append('\n');
+            } catch (IOException e) {
+                failure = e;
+            }
         }
-        return Prometheus.parse(reply.body());
+        if (pages.isEmpty()) {
+            throw failure;
+        }
+        return Prometheus.parse(pages.toString());
+    }
+
+    /**
+     * The gateway's counters. Each instance counts for itself, so they come from the instances named in demo.metrics,
+     * not from the management address, which with two gateways leads to either one.
+     */
+    public Prometheus gatewayMetrics() throws IOException, InterruptedException {
+        return metrics(props.metrics().getOrDefault("gateway", props.managementUrl()));
     }
 
     private String roomUrl(UUID eventId) {

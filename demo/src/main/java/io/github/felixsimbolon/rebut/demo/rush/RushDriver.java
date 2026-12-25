@@ -73,7 +73,7 @@ public class RushDriver {
         }
         RushRun run = new RushRun(id, eventId, request, List.copyOf(categories));
         try {
-            run.gatewayAtStart(backend.metrics(props.managementUrl()));
+            run.gatewayAtStart(backend.gatewayMetrics());
         } catch (IOException e) {
             // The gateway counters then show totals since the gateway started, not what this rush added.
         }
