@@ -75,7 +75,7 @@ class StockReconcilerRedisTests {
 
     @BeforeEach
     void empty() {
-        jdbc.sql("TRUNCATE listing, ticket_transfer, ticket, orders, outbox, inbox").update();
+        jdbc.sql("TRUNCATE resale_purchase, listing, ticket_transfer, ticket, orders, outbox, inbox").update();
         inventory.available.clear();
         await().atMost(Duration.ofSeconds(10)).ignoreExceptions().until(() -> {
             try (var connection = redis.getRequiredConnectionFactory().getConnection()) {

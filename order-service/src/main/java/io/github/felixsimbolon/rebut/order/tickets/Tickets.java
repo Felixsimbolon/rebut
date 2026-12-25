@@ -178,7 +178,7 @@ public class Tickets {
             if (claimed == 0) {
                 throw deadCode();
             }
-            UUID transferId = recordMove(pending.ticketId(), pending.owner(), claimerId, "TRANSFER");
+            UUID transferId = recordMove(pending.ticketId(), pending.owner(), claimerId, "TRANSFER", null);
             TicketView ticket = find(pending.ticketId(), claimerId).orElseThrow();
             outbox.addJob(Queues.NOTIFICATION_JOBS, new NotificationJob(UUID.randomUUID(), transferId, claimerId,
                     NotificationJob.Kind.TRANSFER_RECEIVED, clock.instant(), ticket.categoryId(), 1, email));
@@ -243,17 +243,39 @@ public class Tickets {
                 .update();
     }
 
+    /**
+     * A resold ticket goes from the seller to the buyer. Runs in the caller's transaction, after it marked the
+     * listing SOLD; UNIQUE (purchase_id) in the history refuses a second move for one purchase.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void moveToBuyer(UUID ticketId, String sellerId, String buyerId, UUID purchaseId) {
+        int moved = jdbc.sql("""
+                        UPDATE ticket SET owner_id = :buyer, status = 'ACTIVE', updated_at = :now
+                        WHERE id = :id AND owner_id = :seller AND status = 'LISTED'
+                        """)
+                .param("buyer", buyerId)
+                .param("now", now())
+                .param("id", ticketId)
+                .param("seller", sellerId)
+                .update();
+        if (moved != 1) {
+            throw new IllegalStateException("Ticket " + ticketId + " is not listed by " + sellerId);
+        }
+        recordMove(ticketId, sellerId, buyerId, "RESALE", purchaseId);
+    }
+
     /** One row of ownership history; returns its id. */
-    private UUID recordMove(UUID ticketId, String from, String to, String reason) {
+    private UUID recordMove(UUID ticketId, String from, String to, String reason, UUID purchaseId) {
         return jdbc.sql("""
-                        INSERT INTO ticket_transfer (ticket_id, from_owner, to_owner, reason, created_at)
-                        VALUES (:ticketId, :from, :to, :reason, :now)
+                        INSERT INTO ticket_transfer (ticket_id, from_owner, to_owner, reason, purchase_id, created_at)
+                        VALUES (:ticketId, :from, :to, :reason, :purchaseId, :now)
                         RETURNING id
                         """)
                 .param("ticketId", ticketId)
                 .param("from", from)
                 .param("to", to)
                 .param("reason", reason)
+                .param("purchaseId", purchaseId, java.sql.Types.OTHER)
                 .param("now", now())
                 .query(UUID.class)
                 .single();
