@@ -80,6 +80,18 @@ public class CatalogRepository {
 
     private static final String CATEGORY_COLUMNS = "c.id, c.name, c.total, " + AVAILABLE_NOW + ", c.price, c.kind";
 
+    // RETURNING is a plain string on purpose: a text block drops a space at the end of its last line, which glued the
+    // word to the first column. Package visible so a test without a database can read the statement.
+    static final String UPDATE_CATEGORY = """
+            UPDATE ticket_category c
+            SET name = COALESCE(CAST(:name AS text), name),
+                price = COALESCE(CAST(:price AS bigint), price),
+                total = COALESCE(CAST(:total AS integer), total),
+                available = available + (COALESCE(CAST(:total AS integer), total) - total)
+            WHERE id = :id AND available + (COALESCE(CAST(:total AS integer), total) - total) >= 0
+              AND (kind = 'GENERAL' OR COALESCE(CAST(:total AS integer), total) = total)
+            """ + "RETURNING " + CATEGORY_COLUMNS + ", c.event_id";
+
     private static final String EVENT_COLUMNS =
             "SELECT id, name, created_at, venue, city, starts_at, description FROM event";
 
@@ -256,15 +268,7 @@ public class CatalogRepository {
      * @throws org.springframework.dao.DuplicateKeyException for a name another category of the event already has
      */
     public Optional<EditedCategory> updateCategory(UUID categoryId, String name, Long price, Integer total) {
-        return jdbc.sql("""
-                        UPDATE ticket_category c
-                        SET name = COALESCE(CAST(:name AS text), name),
-                            price = COALESCE(CAST(:price AS bigint), price),
-                            total = COALESCE(CAST(:total AS integer), total),
-                            available = available + (COALESCE(CAST(:total AS integer), total) - total)
-                        WHERE id = :id AND available + (COALESCE(CAST(:total AS integer), total) - total) >= 0
-                          AND (kind = 'GENERAL' OR COALESCE(CAST(:total AS integer), total) = total)
-                        RETURNING """ + CATEGORY_COLUMNS + ", c.event_id")
+        return jdbc.sql(UPDATE_CATEGORY)
                 .param("name", name, Types.VARCHAR)
                 .param("price", price, Types.BIGINT)
                 .param("total", total, Types.INTEGER)
