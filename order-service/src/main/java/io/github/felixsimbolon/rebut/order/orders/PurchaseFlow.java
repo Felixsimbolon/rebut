@@ -31,6 +31,7 @@ import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentRefun
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
+import io.github.felixsimbolon.rebut.order.tickets.Tickets;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -48,16 +49,19 @@ class PurchaseFlow {
 
     private final Orders orders;
     private final Outbox outbox;
+    private final Tickets tickets;
 
-    PurchaseFlow(Orders orders, Outbox outbox) {
+    PurchaseFlow(Orders orders, Outbox outbox, Tickets tickets) {
         this.orders = orders;
         this.outbox = outbox;
+        this.tickets = tickets;
     }
 
     void on(InventoryEvent event) {
         UUID id = event.orderId();
         boolean applied = switch (event) {
-            case TicketsHeld held -> orders.markHeld(id, held.expiresAt(), held.amount(), held.seats());
+            case TicketsHeld held ->
+                    orders.markHeld(id, held.expiresAt(), held.amount(), held.seats(), held.eventId());
             case HoldRejected rejected -> switch (rejected.reason()) {
                 case SOLD_OUT -> orders.transition(id, SOLD_OUT, PENDING);
                 case UNKNOWN_CATEGORY, INVALID_QUANTITY, SEATS_TAKEN, NO_ADJACENT_SEATS, INVALID_SEATS ->
@@ -66,7 +70,7 @@ class PurchaseFlow {
             // Not from CONFIRMING: the confirm is already on its way and Inventory decides.
             // From PENDING too, so an expiry that overtakes its TicketsHeld cannot leave the order HELD forever.
             case HoldExpired _ -> orders.transition(id, EXPIRED, PENDING, HELD, PAYING, PAYMENT_CHECKING);
-            case HoldConfirmed _ -> orders.transition(id, CONFIRMED, CONFIRMING);
+            case HoldConfirmed _ -> orders.transition(id, CONFIRMED, CONFIRMING) && issueTickets(id);
             case ConfirmTooLate _ -> orders.transition(id, REFUND_PENDING, CONFIRMING, EXPIRED)
                     && send(Topics.PAYMENT_COMMANDS, PaymentCommand.class, new RefundPayment(UUID.randomUUID(), id));
         };
@@ -102,6 +106,12 @@ class PurchaseFlow {
             return send(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ConfirmHold(UUID.randomUUID(), id));
         }
         return false;
+    }
+
+    /** Same transaction as the CONFIRMED update, so an order is never confirmed without its tickets or ticketed twice. */
+    private boolean issueTickets(UUID id) {
+        tickets.issue(id);
+        return true;
     }
 
     private <T extends Message> boolean send(String topic, Class<T> type, T message) {

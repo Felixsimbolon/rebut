@@ -105,6 +105,7 @@ class InventoryCommandListener {
             return new HoldRejected(messageId, command.orderId(), hold.rejection());
         }
         return new TicketsHeld(messageId, command.orderId(), hold.expiresAt(),
-                category.get().price() * hold.quantity(), hold.seats());
+                category.get().price() * hold.quantity(), hold.seats(),
+                catalog.eventOfCategory(command.categoryId()).orElse(null));
     }
 }
