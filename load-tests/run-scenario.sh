@@ -9,6 +9,7 @@
 #   load-tests/run-scenario.sh load -DtargetRate=8 -DholdSeconds=600
 #
 # Environment:
+#   SCALE      1 calls the load balancer, for a stack started with the scale files (see load-tests/run.sh).
 #   STATS_OUT  a directory to copy Gatling's report (index.html and simulation.log) into; without it the report's
 #              location is printed.
 #
@@ -28,6 +29,13 @@ esac
 
 rm -rf load-tests/target/gatling
 
+gateway_url=http://gateway:8080
+inventory_url=http://inventory-service:8080
+if [[ "${SCALE:-0}" == 1 ]]; then
+  gateway_url=http://lb:8080
+  inventory_url=http://lb:8081
+fi
+
 # Gatling runs as a container on the compose network and calls the services by name, as in run.sh.
 repo=$(pwd -W 2>/dev/null || pwd)
 gatling_exit=0
@@ -37,7 +45,7 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -v "$repo:/src" -v rebut-m2:/root/.m2 -w /src maven:3.9.16-eclipse-temurin-25 \
   mvn -B -q -pl load-tests gatling:test \
   -Dgatling.simulationClass="io.github.felixsimbolon.rebut.load.$simulation" \
-  -DgatewayUrl=http://gateway:8080 -DinventoryUrl=http://inventory-service:8080 \
+  -DgatewayUrl="$gateway_url" -DinventoryUrl="$inventory_url" \
   -DrunFile="/src/load-tests/target/$scenario-run.properties" \
   "$@" || gatling_exit=$?
 echo "[scenario] $scenario finished at $(date +%s)"

@@ -6,6 +6,7 @@ VM_NAME=${VM_NAME:-rebut-demo}
 REGION=${REGION:-asia-southeast2}
 ZONE=${ZONE:-asia-southeast2-a}
 # 4 vCPUs and 16 GB: the stack's memory limits add up to about 6 GB, and the images are built on the VM.
+# SCALE=1 starts more containers, with higher limits in total; set a larger type here if the VM runs short.
 MACHINE_TYPE=${MACHINE_TYPE:-e2-standard-4}
 DISK_GB=${DISK_GB:-50}
 IMAGE_FAMILY=${IMAGE_FAMILY:-ubuntu-2404-lts-amd64}

@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs ON the VM, copied there by deploy.sh: installs Docker once, unpacks the code and (re)starts the demo.
-#   bash ~/vm-up.sh PUBLIC_HOST COMMIT
+#   bash ~/vm-up.sh PUBLIC_HOST COMMIT [SCALE]
 set -euo pipefail
 host=$1
 commit=$2
+scale=${3:-0}
 export DEBIAN_FRONTEND=noninteractive
 
 if ! command -v docker > /dev/null; then
@@ -46,8 +47,19 @@ cp ~/rebut.env ~/rebut/.env
 cd ~/rebut
 echo "$commit" > .deployed-commit
 # The first build downloads Maven and every dependency: 10 to 20 minutes. Later ones reuse the layers.
-sudo docker compose -f docker-compose.yml -f docker-compose.public.yml --profile demo up -d --build --remove-orphans
-sudo docker compose -f docker-compose.yml -f docker-compose.public.yml --profile demo ps
+files=(-f docker-compose.yml -f docker-compose.public.yml)
+if [[ $scale == 1 ]]; then
+  # The public file goes last: it takes away the ports the others publish.
+  files=(-f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml -f docker-compose.public.yml)
+else
+  # After a deploy at scale, "up" alone would leave the second instances running beside the new ones.
+  sudo docker compose "${files[@]}" --profile scale rm -sf \
+    lb gateway-2 order-service-2 inventory-service-2 payment-service-2 notification-service-2 identity-service-2
+fi
+# start.sh brings the VM back with the same files.
+echo "${files[*]}" > .compose-files
+sudo docker compose "${files[@]}" --profile demo up -d --build --remove-orphans
+sudo docker compose "${files[@]}" --profile demo ps
 
 if [[ ${first:-0} == 1 ]]; then
   echo

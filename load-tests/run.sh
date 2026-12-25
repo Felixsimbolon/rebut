@@ -12,6 +12,10 @@
 # and started again 5 seconds later, e.g. load-tests/run.sh 700 140 10 payment-service
 #
 # Environment:
+#   SCALE          1 runs against two of each service behind the load balancer. Start the stack with:
+#                  docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.scale.limits.yml \
+#                    -f docker-compose.load.yml up --build --wait
+#                  A fourth argument names one instance, e.g. order-service-2.
 #   EXTRA_COMPOSE  a compose override, used only by the kill and start commands. To apply an
 #                  experiment, recreate the service with it yourself first.
 #   BOTS           how many bots send POST /orders in a loop during the rush, each with its own buyer id (default 0)
@@ -41,7 +45,21 @@ buyers=${1:?buyers}
 tickets=${2:?tickets}
 ramp=${3:-10}
 kill_service=${4:-}
-compose=(docker compose -f docker-compose.yml -f docker-compose.load.yml ${EXTRA_COMPOSE:+-f "$EXTRA_COMPOSE"})
+compose_files=(-f docker-compose.yml)
+services=(order-service inventory-service payment-service gateway notification-service)
+# What Gatling calls: the services themselves, or the load balancer in front of their two instances.
+gateway_url=http://gateway:8080
+inventory_url=http://inventory-service:8080
+management_url=http://gateway:9081
+if [[ "${SCALE:-0}" == 1 ]]; then
+  compose_files+=(-f docker-compose.scale.yml -f docker-compose.scale.limits.yml)
+  services+=("${services[@]/%/-2}")
+  gateway_url=http://lb:8080
+  inventory_url=http://lb:8081
+  management_url=http://lb:9081
+fi
+compose_files+=(-f docker-compose.load.yml)
+compose=(docker compose "${compose_files[@]}" ${EXTRA_COMPOSE:+-f "$EXTRA_COMPOSE"})
 run_file="$PWD/load-tests/target/load-run.properties"
 verify_log="$PWD/load-tests/target/verify.log"
 buyers_csv="$PWD/load-tests/target/buyers.csv"
@@ -68,7 +86,7 @@ swap_before=$(swapped_out)
 # Times a service's container hit its own memory limit. A JVM that goes over the limit has its pages
 # pushed to swap or dropped from the page cache, which slows it without any error.
 limit_hits() {
-  for service in order-service inventory-service payment-service gateway notification-service; do
+  for service in "${services[@]}"; do
     echo "$service=$(docker exec "rebut-$service-1" sh -c 'grep "^max " /sys/fs/cgroup/memory.events' | cut -d' ' -f2)"
   done | tr '\n' ' '
 }
@@ -86,7 +104,7 @@ if [[ -n "$kill_service" ]]; then
     # of the buyers placed, or for Payment at least 10 orders already past "held", so charges are in flight.
     while [[ ! -f "$run_file" ]]; do sleep 1; done
     category=$(grep '^category=' "$run_file" | cut -d= -f2)
-    if [[ "$kill_service" == payment-service ]]; then
+    if [[ "$kill_service" == payment-service* ]]; then
       until [[ $(order_count "status not in ('PENDING','HELD','SOLD_OUT','FAILED','EXPIRED')") -ge 10 ]]; do sleep 0.5; done
     else
       until [[ $(order_count true) -ge ${KILL_AFTER_ORDERS:-$((buyers / 4))} ]]; do sleep 0.5; done
@@ -113,13 +131,13 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -v "$repo:/src" -v rebut-m2:/root/.m2 -w /src maven:3.9.16-eclipse-temurin-25 \
   mvn -B -q -pl load-tests gatling:test \
   -Dbuyers="$buyers" -Dtickets="$tickets" -DrampSeconds="$ramp" \
-  -DgatewayUrl=http://gateway:8080 -DinventoryUrl=http://inventory-service:8080 \
+  -DgatewayUrl="$gateway_url" -DinventoryUrl="$inventory_url" \
   -Dbots="${BOTS:-0}" -DbotSeconds="${BOT_SECONDS:-20}" \
   -DwaitingRoom="$([[ "$waiting_room" == 1 ]] && echo true || echo false)" -DadmitRate="${ADMIT_RATE:-0}" \
   -DopensAtDelay="${OPENS_AT_DELAY:-0}" -Dadaptive="$([[ "$adaptive" == 1 ]] && echo true || echo false)" \
   -DminRate="${MIN_RATE:-0}" -DmaxRate="${MAX_RATE:-0}" -DtargetP95="${TARGET_P95:-}" \
   -Dpush="$([[ "${PUSH:-0}" == 1 ]] && echo true || echo false)" \
-  -DmanagementUrl=http://gateway:9081 -DbuyersCsv=/src/load-tests/target/buyers.csv \
+  -DmanagementUrl="$management_url" -DbuyersCsv=/src/load-tests/target/buyers.csv \
   -Dreserved="$([[ "${RESERVED:-0}" == 1 ]] && echo true || echo false)" \
   -DexactShare="${EXACT_SHARE:-50}" -DfrontSeats="${FRONT_SEATS:-40}" \
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
