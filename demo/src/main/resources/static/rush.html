@@ -54,6 +54,7 @@
           <label><span class="lab">Bots <span class="range" id="r-bots"></span></span><input id="f-bots" type="number" min="0" inputmode="numeric" required></label>
           <label><span class="lab">Admit rate per second <span class="range" id="r-admit"></span></span><input id="f-admit" type="number" min="1" inputmode="numeric" required></label>
           <label class="check"><input id="f-room" type="checkbox"> Waiting room</label>
+          <label class="check"><input id="f-seats" type="checkbox"> Numbered seats</label>
           <div class="row buttons">
             <button type="submit" id="start" class="primary">Start rush</button>
             <button type="button" id="stop">Stop rush</button>
@@ -145,7 +146,8 @@
           <li class="yours-key" hidden><span class="tile yours-sold"></span> Yours, sold</li>
         </ul>
         <p id="tile-scale" class="muted note" hidden></p>
-        <p class="muted note yours-key" hidden>Inventory does not pick seats. Your tickets are shown as the last of the held or sold tiles of the stand, in a round tile.</p>
+        <p id="tile-seats" class="muted note" hidden>Numbered seats: each tile is one seat in its own state, the front row first, 20 to a row.</p>
+        <p class="muted note yours-key" hidden>Your tickets are in a round tile. With numbered seats it is your seat; without them Inventory only counts tickets, so they are shown as the last of the held or sold tiles of the stand.</p>
         <p id="tiles-state" class="muted">No rush yet. Start one to see its tickets.</p>
         <div id="stands"></div>
       </div>
@@ -157,8 +159,8 @@
           <li><span class="seat-swatch sold"></span> Sold</li>
           <li class="yours-key" hidden><span class="seat-swatch yours"></span> Yours, held or sold</li>
         </ul>
-        <p class="muted note">Seats show counts, not which buyer has which seat. In each stand the first seats are the sold ones, then the held ones, then the rest.</p>
-        <p class="muted note yours-key" hidden>Your tickets from Buy it yourself are drawn in their own colour, as the last of the sold or held seats of the stand.</p>
+        <p class="muted note">Without numbered seats, seats show counts and not which buyer has which seat: in each stand the first seats are the sold ones, then the held ones, then the rest. With numbered seats each seat is drawn in its own state, in the order of the seat map.</p>
+        <p class="muted note yours-key" hidden>Your tickets from Buy it yourself are drawn in their own colour.</p>
         </div>
         <p id="stadium-state" class="muted">Loading the stadium.</p>
         <div id="stadium-fallback" class="fallback" hidden>

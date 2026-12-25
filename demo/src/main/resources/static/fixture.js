@@ -34,6 +34,59 @@ export function statusOf(order, now) {
   }
 }
 
+/* Numbered seats: 20 to a row, row A first, as in a real rush. A seat is its index among its stand's seats. */
+
+const SEATS_PER_ROW = 20;
+const seatRank = (i) => Math.floor(i / SEATS_PER_ROW) * 10000 + Math.abs(2 * (i % SEATS_PER_ROW) - (SEATS_PER_ROW - 1));
+const rowName = (r) => (r < 26 ? String.fromCharCode(65 + r)
+  : String.fromCharCode(64 + Math.floor(r / 26), 65 + (r % 26)));
+const seatLabel = (i) => rowName(Math.floor(i / SEATS_PER_ROW)) + ((i % SEATS_PER_ROW) + 1);
+
+/** One letter per seat (A, H or S) that matches the stand's counts, the visitor's own seats among them. */
+function seatStates(stand, sold, held, now) {
+  const states = new Array(stand.total).fill("A");
+  for (const order of orders.values()) {
+    if (order.categoryId !== stand.id || !order.seats) continue;
+    const status = statusOf(order, now);
+    const mark = status === "CONFIRMED" ? "S" : ["HELD", "PAYING", "PAYMENT_CHECKING", "CONFIRMING"].includes(status) ? "H" : null;
+    if (!mark) continue;
+    for (const i of order.seats) states[i] = mark;
+    if (mark === "S") sold -= order.seats.length;
+    else held -= order.seats.length;
+  }
+  for (const i of stand.order) {
+    if (states[i] !== "A") continue;
+    if (sold > 0) {
+      states[i] = "S";
+      sold--;
+    } else if (held > 0) {
+      states[i] = "H";
+      held--;
+    }
+  }
+  return states.join("");
+}
+
+/** The best free seats side by side in one row, or any free ones when no row has room. */
+function bestSeats(stand, quantity, now) {
+  const mine = visitorTickets(stand.id, now);
+  const states = seatStates(stand, stand.confirmed.t + mine.sold, heldOf(stand) + mine.held, now);
+  const free = [...states].map((state, i) => (state === "A" ? i : -1)).filter((i) => i >= 0);
+  let best = null;
+  let score = Infinity;
+  for (let at = 0; at + quantity <= free.length; at++) {
+    const run = free.slice(at, at + quantity);
+    const together = run.every((seat, n) => seat === run[0] + n
+      && Math.floor(seat / SEATS_PER_ROW) === Math.floor(run[0] / SEATS_PER_ROW));
+    const sum = run.reduce((total, seat) => total + seatRank(seat), 0);
+    if (together && sum < score) {
+      best = run;
+      score = sum;
+    }
+  }
+  return best || free.slice(0, quantity);
+}
+
 function visitorTickets(id, now) {
   let sold = 0;
   let held = 0;
@@ -61,7 +114,8 @@ function sizes(tickets) {
 // Far larger than the real stack's defaults, because nothing runs behind this model. An admit rate of 200 keeps buyers
 // coming long enough for released holds to be bought again, so the stands nearly sell out.
 export const config = {
-  defaults: { buyers: 20000, tickets: 2000, bots: 200, waitingRoom: !params.has("noroom"), admitRate: 200, rampSeconds: 10 },
+  defaults: { buyers: 20000, tickets: 2000, bots: 200, waitingRoom: !params.has("noroom"), admitRate: 200, rampSeconds: 10,
+    numberedSeats: params.has("seats") },
   limits: { buyers: 100000, tickets: 10000, bots: 500, admitRate: 2000, rampSeconds: 120 },
   maxTicketsPerOrder: 4,
 };
@@ -120,6 +174,14 @@ function newSim(run) {
     id, name, total, logged: false, confirmed: pool(), held: pool(), paying: pool(), checking: pool(), confirming: pool(),
     unpaid: pool(), ring: Array.from({ length: HOLD_STEPS }, pool),
   }));
+  if (run.numberedSeats) {
+    const jitter = seeded(run.tickets * 31 + 1);
+    // The order the pretend buyers take seats in: mostly from the front and the middle of a row, with some noise.
+    for (const stand of stands) {
+      stand.order = Array.from({ length: stand.total }, (_, i) => [i, seatRank(i) + jitter() * 60000])
+        .sort((a, b) => a[1] - b[1]).map(([i]) => i);
+    }
+  }
   const weights = stands.map((stand, i) => stand.total * POPULARITY[i]);
   const whole = weights.reduce((n, w) => n + w, 0);
   let cumulative = 0;
@@ -414,6 +476,10 @@ function snapshot(now) {
     rush: { state, id: "fixture", eventId: "fixture", buyers: run.buyers, tickets: run.tickets, bots: run.bots,
       waitingRoom: run.waitingRoom, admitRate: run.admitRate, startedAt: run.startedAt, endedAt: run.endedAt },
     inventory: { status: "ok", data, reason: null },
+    seats: run.numberedSeats
+      ? { status: "ok", reason: null,
+          data: data.map((d, i) => ({ categoryId: d.id, states: seatStates(s.stands[i], d.sold, d.held, now) })) }
+      : { status: "none", data: null, reason: null },
     buyers: { phases: { scheduled: s.scheduled, queued: s.queued, ordering: s.ordering, paying, done: s.done, left: s.left }, total: run.buyers },
     orders: { byStatus, soldOutInQueue: s.soldOutInQueue, confirmedTickets: sum((st) => st.confirmed.t),
       tracked: Object.values(byStatus).reduce((n, v) => n + v, 0),
@@ -443,6 +509,7 @@ function idleSnapshot(now) {
     at: now,
     rush: { state: "idle", id: null, eventId: null, buyers: 0, tickets: 0, bots: 0, waitingRoom: false, admitRate: 0, startedAt: 0, endedAt: null },
     inventory: { status: "none", data: null, reason: null },
+    seats: { status: "none", data: null, reason: null },
     buyers: { phases: {}, total: 0 },
     orders: { byStatus: {}, soldOutInQueue: 0, confirmedTickets: 0, tracked: 0, visitor: { byStatus: {}, confirmedTickets: 0, tracked: 0 } },
     room: { status: "none", data: null, reason: null },
@@ -521,6 +588,7 @@ export function buyApi() {
     return {
       orderId: order.id, status, categoryId: order.categoryId, quantity: order.quantity,
       holdExpiresAt: new Date(order.at + PENDING_MS + HOLD_MS).toISOString(), failureReason: null, amount: null, serverTime: now,
+      seats: order.seats && status !== "PENDING" ? order.seats.map(seatLabel) : [],
     };
   }
 
@@ -544,6 +612,8 @@ export function buyApi() {
       const known = [...orders.values()].find((o) => o.key === body.idempotencyKey);
       if (known) return reply(202, { orderId: known.id, status: statusOf(known, Date.now()) });
       const order = { id: id(), key: body.idempotencyKey, categoryId: body.categoryId, quantity: body.quantity, at: Date.now(), paid: null };
+      const stand = run?.numberedSeats ? run.sim.stands.find((st) => st.id === body.categoryId) : null;
+      if (stand) order.seats = bestSeats(stand, body.quantity, order.at);
       orders.set(order.id, order);
       return reply(202, { orderId: order.id, status: "PENDING" });
     },

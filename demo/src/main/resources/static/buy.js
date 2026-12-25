@@ -202,8 +202,9 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
   function publishMine() {
     const mine = [];
     for (const item of history) {
-      if (item.status === "CONFIRMED") mine.push({ categoryId: item.categoryId, sold: item.quantity, held: 0 });
-      else if (HELD_LIKE.has(item.status)) mine.push({ categoryId: item.categoryId, sold: 0, held: item.quantity });
+      const { categoryId, quantity, seats } = item;
+      if (item.status === "CONFIRMED") mine.push({ categoryId, sold: quantity, held: 0, seats });
+      else if (HELD_LIKE.has(item.status)) mine.push({ categoryId, sold: 0, held: quantity, seats });
     }
     if (onMine) onMine(mine);
   }
@@ -320,6 +321,7 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
     }
 
     const details = [f.standName + ", " + plural(f.quantity, "ticket")];
+    if (f.seats) details.push("seats " + f.seats.join(" "));
     if (f.amount !== null && f.amount !== undefined) details.push("amount " + f.amount);
     if (f.orderId) details.push("order " + f.orderId.slice(0, 8));
     const marked = HELD_LIKE.has(status) || status === "CONFIRMED";
@@ -344,7 +346,11 @@ export function mount({ api, simulated, maxTickets, followSeconds, onMine }) {
       }
     }
     const item = history.find((h) => h.id === f.orderId);
-    if (item) item.status = status;
+    if (view && view.seats && view.seats.length) f.seats = view.seats;
+    if (item) {
+      item.status = status;
+      item.seats = f.seats;
+    }
     publishMine();
   }
 
