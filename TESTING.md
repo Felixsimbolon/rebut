@@ -55,6 +55,8 @@ The identity tests:
 | `demo` | Tokens staying in the session and out of every response, refreshing before expiry, the mint batches. `DemoContextTests` needs Docker. |
 | `e2e-tests` | `IdentityApiTest` and `SmokeIdentityFlowTest` through the gateway of the running stack. |
 
+These passed in GitHub Actions on 2026-12-25 (run 51743249077): the `identity-service`, `gateway` and `demo` tests, those on Testcontainers included, in the job "Unit, component and integration tests", and the two `e2e-tests` classes in the job "Smoke and API system tests".
+
 The other e2e tests and the load simulations sign their own tokens with a test-only key that only `docker-compose.e2e.yml` and `docker-compose.load.yml` make the gateway trust; see [Identity](README.md#identity).
 
 Base URLs default to the local compose ports. Point them elsewhere with a system property or an environment variable, for example `-Drebut.gatewayUrl=...` or `REBUT_GATEWAY_URL=...`; the full list is in the README under "API tests".
@@ -97,7 +99,7 @@ docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compo
 docker compose -f docker-compose.yml -f docker-compose.scale.yml -f docker-compose.e2e.yml down -v
 ```
 
-Without `-Drebut.scale=true` `ScaleTest` is skipped, so the other e2e commands are unaffected. `ScaleTest`, `JdbcAttemptLogTests` and the scale stack itself have not been run.
+Without `-Drebut.scale=true` `ScaleTest` is skipped, so the other e2e commands are unaffected. In GitHub Actions on 2026-12-25 (run 51743249077) `JdbcAttemptLogTests` passed (2 tests, job "Unit, component and integration tests") and `ScaleTest` passed against the scale stack (10 tests, 0 skipped, job "End-to-end scenarios at scale"). `ScaleTest` also passed 10 of 10 in run 51740900281.
 
 What `ScaleTest` does not cover: the expiry of a ticket claim code (it lasts too long for a test), a lost `lb`, Payment with one instance killed, and behaviour under load.
 
@@ -114,7 +116,7 @@ What `ScaleTest` does not cover: the expiry of a ticket claim code (it lasts too
 | `WaitingRoomAdaptiveTests` (gateway) | Integration | One step per interval with two gateway instances, and halving down to the minimum when orders fail. |
 | `WaitingRoomLotteryTest`, `WaitingRoomAdaptiveTest` (`e2e-tests`) | End-to-end | The two scenarios in the README's end-to-end table. |
 
-The integration and end-to-end rows of this table have been compiled and have not run, because they need Docker.
+The integration and end-to-end rows of this table need Docker. They passed in GitHub Actions on 2026-12-25 (run 51743249077): `WaitingRoomLotteryTests` (3 tests) and `WaitingRoomAdaptiveTests` (2) in the job "Unit, component and integration tests", `WaitingRoomLotteryTest` (1) and `WaitingRoomAdaptiveTest` (1) in the job "End-to-end scenarios (kills, rushes, outages)".
 
 ## Reserved seating
 
@@ -150,7 +152,7 @@ The integration and end-to-end rows of this table have been compiled and have no
 | `ResaleTest` (`e2e-tests`) | End-to-end | The transfer and resale scenarios in the README's table; every scenario's shared check now counts tickets and payouts. |
 | `ui-tests/tests/tickets.spec.js` | UI | Sending with a claim link, listing under the cap and buying with another account, a declined card, and a 375 px screen, in fixture mode. |
 
-The integration, API and end-to-end rows of this table have been compiled and have not run, because they need Docker.
+The integration, API and end-to-end rows of this table need Docker. They passed in GitHub Actions on 2026-12-25 (run 51743249077): `TransferTests` (7 tests), `ListingTests` (4), `ResaleFlowTests` (9) and `PayoutTests` in payment (5) in the job "Unit, component and integration tests", `TicketApiTest` (5) in the job "Smoke and API system tests", and `ResaleTest` (4) in the job "End-to-end scenarios (kills, rushes, outages)".
 
 ## CI
 
@@ -187,7 +189,6 @@ These are the surefire reports of the last full `-Pe2e` run on a laptop, which r
 - UI stack mode has never run against the real demo service.
 - No `data-testid` attributes in the pages. The UI tests use roles and labels where they can, and ids or text elsewhere. Where a `data-testid` should go: the My orders card and its status chip (`store.js`, `buildTicket()`), `#o-status`, `#code-value` and `#choose-gate` in `index.html`, `#pay-chip` and `#pay-note` in `pay.html`, `#auth-message` in `login.html` and `signup.html`, `#new-event` and `#event-list` in `admin.html`, and in `rush.html` the inputs `#f-buyers`, `#f-tickets`, `#f-bots`, `#f-room`, the live values `#run-line` and `#h-sold`, and the Buy it yourself `#o-status`, `#pay-go` and `#buy-choose`.
 - The login lock-out is not tested through the API, because it would block the logins of every test after it; `identity-service` tests it.
-- The identity service has not been run against the compose stack: its Testcontainers tests, `IdentityApiTest`, `SmokeIdentityFlowTest` and the reworked e2e tests are written and not yet run.
 - Mailpit is not read by the API tests; the end-to-end scenarios check notifications in Notification's database instead.
 
 ## Perlu dicek
