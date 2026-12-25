@@ -10,6 +10,10 @@ public class Refusal extends ResponseStatusException {
         super(status, reason);
     }
 
+    public static Refusal badRequest(String reason) {
+        return new Refusal(HttpStatus.BAD_REQUEST, reason);
+    }
+
     /** Also the answer for another buyer's ticket, so ids cannot be probed. */
     public static Refusal notFound(String reason) {
         return new Refusal(HttpStatus.NOT_FOUND, reason);

@@ -433,7 +433,7 @@ The buyer routes need a token, like the order routes:
 | `POST /tickets/{id}/listing` with `{"price": 150000, "email": "..."}` | puts it up for resale; the email is optional |
 | `POST /tickets/{id}/listing/cancel` | takes it off sale |
 | `GET /events/{id}/listings` | public: what is on sale for an event |
-| `POST /listings/{id}/reserve` with `Idempotency-Key` | holds a listing while you pay |
+| `POST /listings/{id}/reserve` with `Idempotency-Key` | holds a listing while you pay; the body is optional, `{"email": "..."}` |
 | `POST /resales/{id}/pay` with `{"paymentMethod": "tok_ok"}` | pays, with the same test cards as an order |
 | `GET /resales`, `GET /resales/{id}` | your resale purchases |
 

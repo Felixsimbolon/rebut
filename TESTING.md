@@ -116,6 +116,7 @@ The integration and end-to-end rows of this table have been compiled and have no
 | `PurposeCompatibilityTests` (contracts) | Unit | Payment messages without a purpose mean an order, and a resale purpose survives the round trip. |
 | `OrderWiringTests`, `PaymentWiringTests`, `NotificationWiringTests`, `InventoryWiringTests` | Component, no Docker | Each application context starts with nothing to connect to. |
 | `EventListenerTraceTests` (order) | Component | A payment event of a resale goes to `ResaleFlow`. |
+| `ReserveRequestTests` (order) | Component, no Docker | A reserve with no body is accepted whatever content type it names; a body that is not valid is refused. |
 | `TransferTests` (order) | Integration | One ticket per unit, none added by a repeated confirmation, only the code's hash stored, two claimers and claim against cancel with one winner, cancel and expiry. |
 | `ListingTests` (order) | Integration | The price cap, the public list, cancel, listing against a transfer and against a claim. |
 | `ResaleFlowTests` (order) | Integration | The payout only after the ticket moved, repeated events moving and paying once, decline, expiry, late money completing or refunded, two buyers for one listing, the seller not buying. |
