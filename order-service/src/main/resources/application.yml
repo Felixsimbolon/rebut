@@ -79,6 +79,10 @@ order:
   status-push:
     # Messages that may wait while Redis is slow; more are dropped and counted. A setting, not a measurement.
     queue-capacity: 10000
+  # Settings, not measurements. A transfer's claim code works this long.
+  tickets:
+    claim-expiry: 24h
+    sweep-interval: 5s
   # Pattern B. Off is Pattern A. The values below are settings, not measurements.
   stock-gate:
     enabled: false

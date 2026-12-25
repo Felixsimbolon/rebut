@@ -1,24 +1,50 @@
 package io.github.felixsimbolon.rebut.order.tickets;
 
+import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.time.Clock;
+import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
-/** The ticket table and its ownership history. Every change of a ticket is one UPDATE guarded by owner and status. */
+/**
+ * The ticket table and its ownership history. Every change of a ticket is one UPDATE guarded by its owner and
+ * status, so two requests racing for one ticket cannot both win, and a ticket is never listed and on its way to
+ * someone else at once.
+ */
 @Service
 public class Tickets {
 
-    private final JdbcClient jdbc;
-    private final Clock clock;
+    /** What "My tickets" shows. */
+    static final int LIST_LIMIT = 100;
 
-    Tickets(JdbcClient jdbc, Clock clock) {
+    private static final String VIEW_COLUMNS =
+            "t.id, t.order_id, t.event_id, t.category_id, t.seat, t.face_value, t.status, t.claim_expires_at";
+
+    /** @param code shown once; only its hash is kept */
+    public record Claim(UUID ticketId, String code, Instant expiresAt) {
+    }
+
+    private final JdbcClient jdbc;
+    private final TransactionTemplate tx;
+    private final Clock clock;
+    private final ClaimCodes codes;
+    private final TicketProperties properties;
+
+    Tickets(JdbcClient jdbc, TransactionTemplate tx, Clock clock, ClaimCodes codes, TicketProperties properties) {
         this.jdbc = jdbc;
+        this.tx = tx;
         this.clock = clock;
+        this.codes = codes;
+        this.properties = properties;
     }
 
     /**
@@ -49,7 +75,151 @@ public class Tickets {
                 .update();
     }
 
+    public List<TicketView> ownedBy(String ownerId) {
+        return jdbc.sql("SELECT " + VIEW_COLUMNS
+                        + " FROM ticket t WHERE t.owner_id = :owner ORDER BY t.created_at DESC, t.order_id, t.unit LIMIT :limit")
+                .param("owner", ownerId)
+                .param("limit", LIST_LIMIT)
+                .query(Tickets::mapView)
+                .list();
+    }
+
+    public Optional<TicketView> find(UUID ticketId, String ownerId) {
+        return jdbc.sql("SELECT " + VIEW_COLUMNS + " FROM ticket t WHERE t.id = :id AND t.owner_id = :owner")
+                .param("id", ticketId)
+                .param("owner", ownerId)
+                .query(Tickets::mapView)
+                .optional();
+    }
+
+    /** ACTIVE to TRANSFER_PENDING. The code is returned here and nowhere else. */
+    Claim startTransfer(UUID ticketId, String ownerId) {
+        String code = codes.next();
+        Instant now = clock.instant();
+        Instant expiresAt = now.plus(properties.claimExpiry());
+        int started = jdbc.sql("""
+                        UPDATE ticket SET status = 'TRANSFER_PENDING', claim_code_hash = :hash,
+                            claim_expires_at = :expiresAt, updated_at = :now
+                        WHERE id = :id AND owner_id = :owner AND status = 'ACTIVE'
+                        """)
+                .param("hash", ClaimCodes.hash(code))
+                .param("expiresAt", utc(expiresAt))
+                .param("now", utc(now))
+                .param("id", ticketId)
+                .param("owner", ownerId)
+                .update();
+        if (started == 0) {
+            throw notActive(ticketId, ownerId);
+        }
+        return new Claim(ticketId, code, expiresAt);
+    }
+
+    TicketView cancelTransfer(UUID ticketId, String ownerId) {
+        int cancelled = jdbc.sql("""
+                        UPDATE ticket SET status = 'ACTIVE', claim_code_hash = NULL, claim_expires_at = NULL,
+                            updated_at = :now
+                        WHERE id = :id AND owner_id = :owner AND status = 'TRANSFER_PENDING'
+                        """)
+                .param("now", now())
+                .param("id", ticketId)
+                .param("owner", ownerId)
+                .update();
+        if (cancelled == 0) {
+            if (find(ticketId, ownerId).isEmpty()) {
+                throw Refusal.notFound("Ticket " + ticketId + " not found");
+            }
+            throw Refusal.conflict("This ticket has no transfer waiting");
+        }
+        return find(ticketId, ownerId).orElseThrow();
+    }
+
+    /**
+     * Gives the ticket of a claim code to the claimer. The owner changes in one UPDATE that also requires the same
+     * owner, the same code and an unexpired claim, so of two claimers, or a claim against a cancel, one wins.
+     */
+    TicketView claim(String code, String claimerId) {
+        String hash = ClaimCodes.hash(code);
+        return tx.execute(status -> {
+            record Pending(UUID ticketId, String owner) {
+            }
+            Pending pending = jdbc.sql("SELECT id, owner_id FROM ticket WHERE claim_code_hash = :hash")
+                    .param("hash", hash)
+                    .query((rs, row) -> new Pending(rs.getObject("id", UUID.class), rs.getString("owner_id")))
+                    .optional()
+                    .orElseThrow(Tickets::deadCode);
+            if (pending.owner().equals(claimerId)) {
+                throw Refusal.conflict("This ticket is already yours; send the code to the person it is for");
+            }
+            OffsetDateTime now = now();
+            int claimed = jdbc.sql("""
+                            UPDATE ticket SET owner_id = :claimer, status = 'ACTIVE', claim_code_hash = NULL,
+                                claim_expires_at = NULL, updated_at = :now
+                            WHERE id = :id AND owner_id = :owner AND status = 'TRANSFER_PENDING'
+                                AND claim_code_hash = :hash AND claim_expires_at > :now
+                            """)
+                    .param("claimer", claimerId)
+                    .param("now", now)
+                    .param("id", pending.ticketId())
+                    .param("owner", pending.owner())
+                    .param("hash", hash)
+                    .update();
+            if (claimed == 0) {
+                throw deadCode();
+            }
+            jdbc.sql("""
+                            INSERT INTO ticket_transfer (ticket_id, from_owner, to_owner, reason, created_at)
+                            VALUES (:ticketId, :from, :to, 'TRANSFER', :now)
+                            """)
+                    .param("ticketId", pending.ticketId())
+                    .param("from", pending.owner())
+                    .param("to", claimerId)
+                    .param("now", now)
+                    .update();
+            return find(pending.ticketId(), claimerId).orElseThrow();
+        });
+    }
+
+    /** Puts tickets whose claim code ran out back to ACTIVE. Returns how many. */
+    int expireClaims() {
+        return jdbc.sql("""
+                        UPDATE ticket SET status = 'ACTIVE', claim_code_hash = NULL, claim_expires_at = NULL,
+                            updated_at = :now
+                        WHERE status = 'TRANSFER_PENDING' AND claim_expires_at <= :now
+                        """)
+                .param("now", now())
+                .update();
+    }
+
+    /** Why an action that needs an ACTIVE ticket of this owner found none. */
+    private Refusal notActive(UUID ticketId, String ownerId) {
+        TicketStatus status = find(ticketId, ownerId)
+                .orElseThrow(() -> Refusal.notFound("Ticket " + ticketId + " not found"))
+                .status();
+        return Refusal.conflict(switch (status) {
+            case TRANSFER_PENDING -> "This ticket has a transfer waiting to be claimed; cancel it first";
+            case LISTED -> "This ticket is listed for resale; cancel the listing first";
+            // It was busy a moment ago and is free now.
+            case ACTIVE -> "This ticket changed while you were asking; try again";
+        });
+    }
+
+    private static Refusal deadCode() {
+        return Refusal.notFound("This claim code does not work: it was used, cancelled or has expired");
+    }
+
+    private static TicketView mapView(ResultSet rs, int row) throws SQLException {
+        OffsetDateTime claimExpiresAt = rs.getObject("claim_expires_at", OffsetDateTime.class);
+        return new TicketView(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
+                rs.getObject("event_id", UUID.class), rs.getObject("category_id", UUID.class), rs.getString("seat"),
+                rs.getLong("face_value"), TicketStatus.valueOf(rs.getString("status")),
+                claimExpiresAt == null ? null : claimExpiresAt.toInstant());
+    }
+
     private OffsetDateTime now() {
-        return clock.instant().atOffset(ZoneOffset.UTC);
+        return utc(clock.instant());
+    }
+
+    private static OffsetDateTime utc(Instant instant) {
+        return instant.atOffset(ZoneOffset.UTC);
     }
 }
