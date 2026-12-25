@@ -24,7 +24,7 @@ abstract class OrderTestBase {
 
     @BeforeEach
     void emptyDatabase() {
-        jdbc.sql("TRUNCATE ticket_transfer, ticket, orders, outbox, inbox").update();
+        jdbc.sql("TRUNCATE listing, ticket_transfer, ticket, orders, outbox, inbox").update();
     }
 
     MvcTestResult post(String buyer, String key, int quantity) {

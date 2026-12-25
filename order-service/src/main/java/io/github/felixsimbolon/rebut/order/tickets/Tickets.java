@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.order.tickets;
 
+import io.github.felixsimbolon.rebut.order.resale.ResaleProperties;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Clock;
@@ -26,8 +27,11 @@ public class Tickets {
     /** What "My tickets" shows. */
     static final int LIST_LIMIT = 100;
 
-    private static final String VIEW_COLUMNS =
-            "t.id, t.order_id, t.event_id, t.category_id, t.seat, t.face_value, t.status, t.claim_expires_at";
+    private static final String VIEW_QUERY = """
+            SELECT t.id, t.order_id, t.event_id, t.category_id, t.seat, t.face_value, t.status, t.claim_expires_at,
+                l.id AS listing_id, l.price, l.status AS listing_status
+            FROM ticket t LEFT JOIN listing l ON l.ticket_id = t.id AND l.status IN ('LISTED', 'RESERVED')
+            """;
 
     /** @param code shown once; only its hash is kept */
     public record Claim(UUID ticketId, String code, Instant expiresAt) {
@@ -38,13 +42,16 @@ public class Tickets {
     private final Clock clock;
     private final ClaimCodes codes;
     private final TicketProperties properties;
+    private final ResaleProperties resale;
 
-    Tickets(JdbcClient jdbc, TransactionTemplate tx, Clock clock, ClaimCodes codes, TicketProperties properties) {
+    Tickets(JdbcClient jdbc, TransactionTemplate tx, Clock clock, ClaimCodes codes, TicketProperties properties,
+            ResaleProperties resale) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.codes = codes;
         this.properties = properties;
+        this.resale = resale;
     }
 
     /**
@@ -76,19 +83,18 @@ public class Tickets {
     }
 
     public List<TicketView> ownedBy(String ownerId) {
-        return jdbc.sql("SELECT " + VIEW_COLUMNS
-                        + " FROM ticket t WHERE t.owner_id = :owner ORDER BY t.created_at DESC, t.order_id, t.unit LIMIT :limit")
+        return jdbc.sql(VIEW_QUERY + "WHERE t.owner_id = :owner ORDER BY t.created_at DESC, t.order_id, t.unit LIMIT :limit")
                 .param("owner", ownerId)
                 .param("limit", LIST_LIMIT)
-                .query(Tickets::mapView)
+                .query(this::mapView)
                 .list();
     }
 
     public Optional<TicketView> find(UUID ticketId, String ownerId) {
-        return jdbc.sql("SELECT " + VIEW_COLUMNS + " FROM ticket t WHERE t.id = :id AND t.owner_id = :owner")
+        return jdbc.sql(VIEW_QUERY + "WHERE t.id = :id AND t.owner_id = :owner")
                 .param("id", ticketId)
                 .param("owner", ownerId)
-                .query(Tickets::mapView)
+                .query(this::mapView)
                 .optional();
     }
 
@@ -190,6 +196,52 @@ public class Tickets {
                 .update();
     }
 
+    /**
+     * ACTIVE to LISTED, refusing a price above the cap in the same statement. Runs in the caller's transaction.
+     *
+     * @return the event the listing is shown under
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public UUID markListed(UUID ticketId, String ownerId, long price) {
+        Optional<UUID> eventId = jdbc.sql("""
+                        UPDATE ticket SET status = 'LISTED', updated_at = :now
+                        WHERE id = :id AND owner_id = :owner AND status = 'ACTIVE' AND event_id IS NOT NULL
+                            AND :price <= face_value * :percent / 100
+                        RETURNING event_id
+                        """)
+                .param("now", now())
+                .param("id", ticketId)
+                .param("owner", ownerId)
+                .param("price", price)
+                .param("percent", resale.priceCapPercent())
+                .query(UUID.class)
+                .optional();
+        if (eventId.isPresent()) {
+            return eventId.get();
+        }
+        TicketView ticket = find(ticketId, ownerId)
+                .orElseThrow(() -> Refusal.notFound("Ticket " + ticketId + " not found"));
+        if (ticket.status() == TicketStatus.ACTIVE && price > ticket.maxResalePrice()) {
+            throw Refusal.unprocessable("The price can be at most " + ticket.maxResalePrice() + " ("
+                    + resale.priceCapPercent() + "% of the face value)");
+        }
+        // Only an order held before Order recorded the event has tickets without one.
+        if (ticket.status() == TicketStatus.ACTIVE && ticket.eventId() == null) {
+            throw Refusal.conflict("This ticket was bought before resale existed and cannot be listed");
+        }
+        throw notActive(ticketId, ownerId);
+    }
+
+    /** LISTED back to ACTIVE, after the caller took the listing off sale in the same transaction. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void unlist(UUID ticketId, String ownerId) {
+        jdbc.sql("UPDATE ticket SET status = 'ACTIVE', updated_at = :now WHERE id = :id AND owner_id = :owner AND status = 'LISTED'")
+                .param("now", now())
+                .param("id", ticketId)
+                .param("owner", ownerId)
+                .update();
+    }
+
     /** Why an action that needs an ACTIVE ticket of this owner found none. */
     private Refusal notActive(UUID ticketId, String ownerId) {
         TicketStatus status = find(ticketId, ownerId)
@@ -207,12 +259,16 @@ public class Tickets {
         return Refusal.notFound("This claim code does not work: it was used, cancelled or has expired");
     }
 
-    private static TicketView mapView(ResultSet rs, int row) throws SQLException {
+    private TicketView mapView(ResultSet rs, int row) throws SQLException {
         OffsetDateTime claimExpiresAt = rs.getObject("claim_expires_at", OffsetDateTime.class);
+        long faceValue = rs.getLong("face_value");
+        UUID listingId = rs.getObject("listing_id", UUID.class);
+        TicketView.OwnListing listing = listingId == null ? null
+                : new TicketView.OwnListing(listingId, rs.getLong("price"), "RESERVED".equals(rs.getString("listing_status")));
         return new TicketView(rs.getObject("id", UUID.class), rs.getObject("order_id", UUID.class),
                 rs.getObject("event_id", UUID.class), rs.getObject("category_id", UUID.class), rs.getString("seat"),
-                rs.getLong("face_value"), TicketStatus.valueOf(rs.getString("status")),
-                claimExpiresAt == null ? null : claimExpiresAt.toInstant());
+                faceValue, TicketStatus.valueOf(rs.getString("status")),
+                claimExpiresAt == null ? null : claimExpiresAt.toInstant(), resale.maxPrice(faceValue), listing);
     }
 
     private OffsetDateTime now() {
