@@ -3,6 +3,7 @@ package io.github.felixsimbolon.rebut.fakebank;
 import io.github.felixsimbolon.rebut.fakebank.admin.BankMode;
 import io.github.felixsimbolon.rebut.fakebank.admin.ModeState;
 import io.github.felixsimbolon.rebut.fakebank.charge.ChargeStore;
+import io.github.felixsimbolon.rebut.fakebank.payout.PayoutStore;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -25,9 +26,13 @@ public abstract class BankTestBase {
     @Autowired
     ModeState mode;
 
+    @Autowired
+    PayoutStore payouts;
+
     @BeforeEach
     void resetBank() {
         store.clear();
+        payouts.clear();
         mode.set(BankMode.NORMAL);
     }
 
