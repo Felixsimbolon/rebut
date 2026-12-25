@@ -2,13 +2,14 @@
 
 Rebut is a backend for selling concert tickets when thousands of buyers try to buy a limited number at the same moment. There is no frontend; everything is used through the API. Buyers sign in with an identity service, come in through a gateway that checks their signed token, hold tickets in Inventory, pay through a fake bank and are told the outcome; the Java services behind the gateway talk through Kafka and RabbitMQ and each keeps its own database.
 
-## The three promises
+## The promises
 
-The system is meant to keep three promises, each checked by tests (what has run and what has not is listed next):
+The system is meant to keep four promises, each checked by tests (what has run and what has not is listed next). The first three were there from the start; the fourth came with [resale](#tickets-transfer-and-resale):
 
 1. It never sells more tickets than exist.
 2. Tickets that were set aside but not paid for always go back on sale, even after a crash.
 3. A buyer is never charged without ending up with either tickets or a refund.
+4. A seller is paid exactly once for each ticket sold on, and only after the buyer owns it.
 
 ## What is proven and what is not yet
 
@@ -33,7 +34,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 
 **Not run:** the [identity service](#identity) and the gateway's token check against the compose stack (their unit and module tests that need no Docker passed on the laptop; the Testcontainers tests and the e2e cases are written and have not been run there), the panel through the waiting room, the slow and never-answers cards, a visitor order that expires and is refunded, the visitor's seats in the Stadium tab, bots, a second browser tab, a phone-sized screen, the email's text read in a mail client other than Mailpit, and any address that is not at `example.com`.
 
-**Written and not yet run:** the waiting room's lottery and adaptive rate, and [numbered seats](#numbered-seats). Their tests that need no Docker pass, and so do the pages in Playwright's simulated mode; their Testcontainers tests and end-to-end scenarios need Docker and have not run.
+**Written and not yet run:** the waiting room's lottery and adaptive rate, and [numbered seats](#numbered-seats). Their tests that need no Docker pass, and so do the pages in Playwright's simulated mode; their Testcontainers tests and end-to-end scenarios need Docker and have not run. The same holds for [tickets, transfer and resale](#tickets-transfer-and-resale), and so for the fourth promise: the tests that need no Docker and the simulated pages pass, the rest has been compiled only.
 
 **Not measured:**
 
@@ -51,7 +52,7 @@ The system is meant to keep three promises, each checked by tests (what has run 
 - [What is proven and what is not yet](#what-is-proven-and-what-is-not-yet)
 - [How the parts fit together](#how-the-parts-fit-together)
 - [Run it](#run-it)
-- [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [numbered seats](#numbered-seats), [paying](#paying), [telling the buyer](#telling-the-buyer)
+- [The purchase flow](#the-purchase-flow): [placing an order](#placing-an-order), [messages never lost](#how-messages-are-never-lost-and-never-applied-twice), [Inventory](#inventory), [numbered seats](#numbered-seats), [paying](#paying), [telling the buyer](#telling-the-buyer), [tickets and resale](#tickets-transfer-and-resale)
 - [In front of the services](#in-front-of-the-services): [identity](#identity), [gateway and rate limit](#gateway-and-rate-limit), [waiting room](#waiting-room), [updates without polling](#updates-without-polling), [Pattern B](#pattern-b-a-redis-counter-in-front)
 - [Observability](#observability): [metrics](#metrics-and-dashboards), [tracing](#tracing)
 - [Tests](#tests)
@@ -415,6 +416,64 @@ Known limit: a charge request delayed in the network could, in theory, reach a r
 
 **What was run.** Unit tests without Docker: the text for each kind, the sender with a mocked mail sender, the address mask, the job's JSON (including a job from before the new fields), the once-per-outcome rules with a stand-in table and transaction (a failed send, a duplicate, and a send followed by a failed commit), the category lookup against a local test server, the mail settings of `application.yml` turning into a sender, and in Order the optional field and its checks. The tests that need Docker have run: Order's `NotificationJobTests` (the address in the outbox row, a replay with another address) passed after one test helper was fixed, and Inventory's `AvailableTests` (the name in the reply) passed. On 2026-11-28 the emails were also checked against a real Mailpit: one mail for a confirmed order and one for a declined one, the full address absent from the logs, and the Mailpit-down behaviour described above (see [What is proven](#what-is-proven-and-what-is-not-yet)).
 
+### Tickets, transfer and resale
+
+When an order becomes `CONFIRMED`, Order writes one `ticket` row per unit in the same transaction as the status change: the owner (the order's buyer), the face value (the order's amount divided by its quantity) and, for numbered seats, the seat label. A unique key on (order, unit) refuses a second issue. `ticket_transfer` keeps who has owned each ticket: issued, sent on or resold.
+
+A ticket is `ACTIVE`, `TRANSFER_PENDING` (waiting to be claimed) or `LISTED` (for sale). That is one column with one value, so a ticket is never listed and on its way to someone else at once. Every change of a ticket is one `UPDATE` guarded by its owner and status: of two requests racing for one ticket, one changes the row and the other is refused.
+
+The buyer routes need a token, like the order routes:
+
+| Route | What it does |
+| --- | --- |
+| `GET /tickets` | your tickets, each with its transfer or listing |
+| `POST /tickets/{id}/transfer` | starts a transfer and answers with the claim code |
+| `POST /tickets/{id}/transfer/cancel` | takes the ticket back before it is claimed |
+| `POST /tickets/claim` with `{"code": "...", "email": "..."}` | makes the ticket yours; the email is optional |
+| `POST /tickets/{id}/listing` with `{"price": 150000, "email": "..."}` | puts it up for resale; the email is optional |
+| `POST /tickets/{id}/listing/cancel` | takes it off sale |
+| `GET /events/{id}/listings` | public: what is on sale for an event |
+| `POST /listings/{id}/reserve` with `Idempotency-Key` | holds a listing while you pay |
+| `POST /resales/{id}/pay` with `{"paymentMethod": "tok_ok"}` | pays, with the same test cards as an order |
+| `GET /resales`, `GET /resales/{id}` | your resale purchases |
+
+**Sending a ticket.** The claim code is 16 random characters and is shown once; Order stores only its SHA-256. The owner changes in one `UPDATE` that also requires the same old owner, the same code and an unexpired claim, so two claimers, or a claim against a cancel, end with one winner. A code nobody claims within `order.tickets.claim-expiry` (24 h) puts the ticket back to `ACTIVE`. While a transfer waits, the ticket is still the sender's.
+
+**The price cap.** A listing may ask at most the face value times `order.resale.price-cap-percent` divided by 100. It starts at 100, so nobody can ask more than the face value. The check is part of the statement that marks the ticket `LISTED`, so a price over the cap never gets a row (422). A seller cannot buy their own listing.
+
+**Buying a listing** is a second saga, `ResaleFlow`, written like the one for orders:
+
+```
+buyer ──reserve, pay──▶ Order ──ChargePayment (RESALE)──▶ Payment ──▶ bank
+                          ◀───────── PaymentSucceeded ────────┘
+                        move the ticket to the buyer, and in the same transaction:
+                        Order ──PayoutSeller──▶ Payment ──▶ bank (POST /payouts)
+                          ◀───────── PayoutCompleted ─────────┘
+```
+
+| Purchase status | Meaning |
+| --- | --- |
+| `RESERVED` | The listing is held for this buyer until `reservedUntil`. |
+| `PAYING`, `PAYMENT_CHECKING` | As for an order: calling the bank, or asking it what happened. |
+| `TRANSFERRING` | The money is in and the ticket is moving. It is committed together with the next status, so nobody sees it. |
+| `PAYOUT_PENDING` | The buyer has the ticket and the seller is owed the money. |
+| `COMPLETED` | The seller has been paid. |
+| `PAYMENT_FAILED` | Declined or bank unavailable. The listing is on sale again. |
+| `EXPIRED` | The reservation ran out. The listing is on sale again. |
+| `REFUND_PENDING`, `REFUNDED` | Money arrived for a ticket that could not be given. |
+
+**Escrow.** The buyer's money stays with the platform until the ticket has moved. Moving the ticket and asking for the payout are one transaction in Order: the command goes into the outbox there, so it cannot exist without the move. Payment pays the seller with the resale purchase id as the key, so a repeated command or a retry pays once. A payout the bank did not answer is looked up first and then tried again through RabbitMQ like a refund, and after an hour it goes to a dead letter queue.
+
+**Money that arrives late.** A reservation lasts `order.resale.reservation-duration` (10 min). When it runs out, also with a payment still unanswered, the purchase is `EXPIRED` and the listing goes back on sale. If the money arrives after that, the buyer gets the ticket when the same listing is still on sale, and is refunded otherwise.
+
+**One payment path.** Payment's commands and events carry a `purpose`, `ORDER` or `RESALE`, so one payments table, one charge path and one refund path serve both. A message without it, written before this, means `ORDER`.
+
+**The fourth promise: a seller is paid exactly once for each ticket sold, and only after the buyer owns it.** Unique indexes allow one live reservation and one winner per listing, the payout is asked for only in the transaction that moves the ticket, the history allows one move per purchase, and the bank keeps one payout per purchase id. Promise 3 covers a resale buyer as it covers an order: the money ends with a completed purchase or goes back.
+
+**Telling people.** The new owner of a claimed ticket, a resale buyer once the ticket is theirs and a seller once paid get the same log line as an order outcome, and an email when the request carried an address. The store sends the account's address.
+
+**What is left out.** Orders confirmed before this existed have no tickets, and a ticket of an order held before Order recorded its event cannot be listed. A reservation cannot be cancelled; it runs out. Buying a listing does not go through the waiting room. Ticket and resale changes are not sent over the [status streams](#updates-without-polling); the pages read them again.
+
 ## In front of the services
 
 ### Identity
@@ -477,7 +536,7 @@ A Postgres volume from before needs nothing done by hand for the new database: t
 
 ### Gateway and rate limit
 
-Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory, and `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and `GET /auth/me` to [Identity](#identity). The buyer routes, which need a token, are `/orders/**` (which includes the [order stream](#updates-without-polling)), `POST /events/{id}/queue`, `GET /events/{id}/queue/me` and its [stream](#updates-without-polling); the rest are public, among them the waiting room's [draw record](#checking-the-draw) at `GET /events/{id}/queue/draw`, which takes a token if one is sent and never asks for one. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
+Buyers reach the system only through the gateway on port 8080. It routes `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `GET /orders` (the buyer's own orders, newest first, at most 50) and `GET /orders/{id}` to Order, `GET /payments/{code}` and `POST /payments/{code}/pay` to Order (a held order has a random 16-digit payment code, payable by anyone who holds it until the hold expires; after that, or once paid or cancelled, the code answers `410 Gone` with a plain message), and `GET /events` and `GET /events/**` to Inventory, and `POST /auth/signup`, `/auth/login`, `/auth/refresh`, `/auth/logout` and `GET /auth/me` to [Identity](#identity). The ticket, listing and resale routes of [Tickets, transfer and resale](#tickets-transfer-and-resale) go to Order; `GET /events/{id}/listings` is public, limited by client address, and matched ahead of the `/events/**` route to Inventory. The buyer routes, which need a token, are `/tickets/**`, `/listings/**`, `/resales/**`, `/orders/**` (which includes the [order stream](#updates-without-polling)), `POST /events/{id}/queue`, `GET /events/{id}/queue/me` and its [stream](#updates-without-polling); the rest are public, among them the waiting room's [draw record](#checking-the-draw) at `GET /events/{id}/queue/draw`, which takes a token if one is sent and never asks for one. Nothing else is routed: `/admin` is a 404 at the gateway, and the other services have no host port (see [Run it](#the-base-stack)). The gateway serves its own health and metrics on a separate management port, 9081, which the base compose file does not publish (Prometheus and the container health check reach it inside the network, and the e2e compose file publishes it for the tests). `/actuator/**` on port 8080 is a 404.
 
 **What is limited.** Each buyer, taken from the access token, has two token buckets in Redis; on the public routes the buckets belong to the client's address instead. The public read of a [lottery draw](#checking-the-draw) counts against the buyer when the request carries a valid token, and against the address when not. The write bucket covers `POST /orders`, `POST /orders/{id}/pay`, `POST /orders/{id}/cancel`, `POST /payments/{code}/pay` and the `POST /auth/**` calls; the read bucket covers the GET routes, so polling for status cannot use up the allowance for placing orders. The address is the connection's own, or the one in `X-Forwarded-For` when the connection comes from a proxy named in `gateway.trusted-proxies` (compose names the demo), so a client cannot choose its own. Every request takes one token, and a bucket holds a fixed number and gets some back every refill period. The configured settings (in `gateway/src/main/resources/application.yml`, starting values that were not tuned from measurements) are 5 tokens and one back every 5 seconds for writes, and 20 tokens and 5 back every second for reads. A request that finds the bucket empty gets `429` with `Retry-After` in whole seconds, and never reaches Order. A new buyer id now costs a sign up, which is limited per address, so this limits a client with a few accounts; one with many addresses can still collect many.
 
@@ -773,10 +832,15 @@ The `e2e-tests` module drives the running compose stack and checks both database
 | Room lottery | Twenty buyers join before `opensAt` and wait in the lobby; five join after the draw. The line and the admitted buyers, read in one script, hold each early buyer exactly once, in an order that is not the order of arrival, with the five late ones behind in their own order. Admission follows the drawn places and no late buyer is let in before an early one. The commitment seen in the lobby is the SHA-256 of the revealed seed, and redoing the shuffle with `LotteryDraw` gives the listed and admitted order. |
 | Room adaptive rate | Orders are placed steadily while an adaptive room has a 1 ms target: its rate halves down to `minRate`. With a 30 second target it climbs again. |
 | Kill Notification | Five orders are settled and notified, then Notification is killed and ten more are confirmed or declined. Nothing is recorded while it is down; after it starts, every order has exactly its notification. |
+| Transfer | A bought ticket is sent with a claim code. One person claims it, and the code is then spent. |
+| Resale | A price above the face value is refused. Two buyers reserve one listing at once; one gets it, pays and owns the ticket, and the seller is paid once, after the move. |
+| Resale, bank outage | The bank takes the money and is then down until the reservation runs out. With the ticket still on sale the purchase ends `COMPLETED`; with the seller having taken it back it ends `REFUNDED` and nobody is paid out. |
 
 Buyer traffic in every scenario goes through the gateway; a client that gets `429` waits `Retry-After` and sends the same request with the same key. Admin calls, the fake bank's admin endpoints and the kill commands go to the services directly. The end of every scenario also checks Notification: an order that ended `CONFIRMED`, `PAYMENT_FAILED`, `REFUNDED` or `EXPIRED` has exactly one notification row of that kind in `notification_db`, and an order that ended `SOLD_OUT` or `FAILED` has none. A `REFUNDED` order may also have an `EXPIRED` row, because a payment that succeeded after the hold ran out goes `EXPIRED`, then `REFUND_PENDING`, then `REFUNDED`, while one that was being confirmed when the hold ran out skips `EXPIRED`.
 
-The commands are under [Run it](#tests-and-load-tests). The e2e override shortens holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs these scenarios on every push to main and the smoke and API tests on every pull request; [TESTING.md](TESTING.md) has the full map of test levels and CI jobs.
+Every scenario also checks the tickets: a confirmed order has one per unit and no other order has any, each ticket's owner is the one its history ends with, and it is on sale exactly when it says `LISTED`. A `COMPLETED` resale purchase has one charge and one payout made after the ticket moved; any other has no payout and no money kept.
+
+The commands are under [Run it](#tests-and-load-tests). The e2e override shortens resale reservations to 30 seconds, holds to 30 seconds so expiry can be observed and opens the service ports the tests use for admin calls and kill commands. CI runs these scenarios on every push to main and the smoke and API tests on every pull request; [TESTING.md](TESTING.md) has the full map of test levels and CI jobs.
 
 #### Payment scenarios
 
@@ -808,6 +872,7 @@ The `e2e-tests` module also holds API tests written with REST Assured and JUnit 
 | `OrderStateTest` | Cancel a confirmed order, pay a cancelled or expired one, pay twice, cancel twice. |
 | `InventoryAdminApiTest` | Event dates and size limits at the boundary, category totals and prices, conflicts and unknown ids. |
 | `DemoApiTest` | Sign up and login rules, CSRF, admin routes without login and as a plain user, the store as two different accounts. Skipped with a message when the demo service is not running. |
+| `TicketApiTest` | The ticket and resale routes need a token and listings do not; the price cap; a listed ticket cannot also be sent; the reserve key; other buyers' tickets and purchases are not there. |
 
 ```sh
 # smoke only
@@ -885,12 +950,13 @@ The demo service serves the pages below with one top nav, and a page talks only 
 | Page | Path | What it is |
 | --- | --- | --- |
 | Buy tickets | `/` | The store. A list of events, an event's categories with name, price and available count, for a category of [numbered seats](#numbered-seats) a seat map to pick from (or "best available", side by side unless unticked), a quantity (up to `demo.max-tickets-per-order`) and an optional email (filled in from the account when it has one, still editable), then the waiting room when the event has one, the order, the hold countdown, the payment step and the follow to the final status, as in the Buy it yourself panel below. Browsing needs no account; buying and My orders need a login. The payment step shows the order's 16-digit payment code (grouped 4-4-4-4, with a copy button), the amount, the deadline and a link to Rebut Pay, and still offers paying right there with a test card. My orders lists the account's orders, from any device, with their status, the payment code and a Cancel button while an order is `HELD`. Rush events from the load test show up here too. |
+| My tickets | `/#tickets` | One card per ticket of the account. Send one with a claim link (the page shows the code once), claim one with a link or a typed code, put one up for resale at no more than the cap shown, or cancel either. An event page lists what others are selling, and buying one reserves it and is paid with a test card like an order. Needs a login. |
 | Manage events | `/admin.html` | Create, rename and delete events; for each event create, rename and delete categories, counted or with numbered seats (rows, seats per row, section) and change a category's price or total; turn the event's waiting room on or off with an admit rate, optionally with the time the sale opens (which starts the [lottery](#the-lottery)) and an adaptive rate; see available, held and sold per category from Inventory's summary. A refusal from Inventory (409) is shown in the words it sent. Only an admin account can use it: the page says so to anyone else, and the demo service answers 401 without a login and 403 for a normal account. |
 | Rebut Pay | `/pay.html` | A simulated bank, labelled as one. Type or paste a payment code (or open `/pay.html?code=...`), see the event, category, quantity, amount and deadline, pick a test card and pay. It needs no login, like paying a bank virtual account: whoever holds the code can pay it. An expired, cancelled or already paid code is shown in plain words (the 410 messages from Order), an unknown one as "No payment with this code". |
 | Log in, Sign up | `/login.html`, `/signup.html` | Username and password, see [Accounts](#accounts). The header shows the logged-in username with a Log out button, or Log in and Sign up links. |
 | Load test | `/rush.html` | The rush page described in the rest of this section. It stays open to everyone, as before, and keeps its own per-tab buyer. |
 
-The demo service reaches Inventory's admin endpoints and the gateway's management port on the compose network (`/api/admin/...`), and the gateway's public and buyer endpoints: `/api/store/...` for the store, as the logged-in account, `/api/buy/...` for the load test page's Buy it yourself panel, as the browser tab, and `/api/pay/{code}` for Rebut Pay, as nobody in particular. Opening any of the pages with `?fixture` runs it on a simulation in the browser, with no backend: `fixture-store.js` answers the store and the admin page (its state lives in the tab's `sessionStorage`, so an event made on the admin page shows in the store of the same tab) and `fixture.js` answers the load test page, Start rush and Stop rush included. Each page says on it that the data is simulated. In a simulated visit the accounts are the browser's own (kept in `localStorage`, passwords only as a SHA-256 digest, the login in the tab's `sessionStorage`), the fixture admin is `admin` with the password `admin-local-pw` (the login page says so), orders get payment codes, Rebut Pay pays them, and `?fixture&hold=8` shortens the hold to 8 seconds so an expired code can be seen without waiting two minutes. In a simulated visit Rebut Pay opens in the same tab, because the simulated orders live in that tab. The top nav keeps `?fixture` on its links. For static hosting such as Vercel, serve the folder `demo/src/main/resources/static` and open `/?fixture` for the store, `/admin.html?fixture` and `/rush.html?fixture`; the pages without `?fixture` need the demo service behind them.
+The demo service reaches Inventory's admin endpoints and the gateway's management port on the compose network (`/api/admin/...`), and the gateway's public and buyer endpoints: `/api/store/...` for the store, as the logged-in account, `/api/buy/...` for the load test page's Buy it yourself panel, as the browser tab, and `/api/pay/{code}` for Rebut Pay, as nobody in particular. Opening any of the pages with `?fixture` runs it on a simulation in the browser, with no backend: `fixture-store.js` answers the store and the admin page (its state lives in the tab's `sessionStorage`, so an event made on the admin page shows in the store of the same tab) and `fixture.js` answers the load test page, Start rush and Stop rush included. The fixture also simulates tickets, transfer and resale, with one offer from a made-up seller on one event. Each page says on it that the data is simulated. In a simulated visit the accounts are the browser's own (kept in `localStorage`, passwords only as a SHA-256 digest, the login in the tab's `sessionStorage`), the fixture admin is `admin` with the password `admin-local-pw` (the login page says so), orders get payment codes, Rebut Pay pays them, and `?fixture&hold=8` shortens the hold to 8 seconds so an expired code can be seen without waiting two minutes. In a simulated visit Rebut Pay opens in the same tab, because the simulated orders live in that tab. The top nav keeps `?fixture` on its links. For static hosting such as Vercel, serve the folder `demo/src/main/resources/static` and open `/?fixture` for the store, `/admin.html?fixture` and `/rush.html?fixture`; the pages without `?fixture` need the demo service behind them.
 
 **View with simulated data.** The three pages, `/`, `/admin.html` and `/rush.html`, are on Vercel at https://rebut-demo.vercel.app. It is simulated data made up by the browser, not a running system: no Rebut service, Docker container or database is behind it. A request without `?fixture` is redirected to the same page with it. Vercel serves a copy of `demo/src/main/resources/static` that was deployed separately, so a later change to the files here reaches it only when it is deployed again. To run the real stack on a public server instead, see [deploy/gcp/README.md](deploy/gcp/README.md).
 
@@ -950,8 +1016,8 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 | `messaging` | Outbox, inbox, dead letter handling and the carrying of a trace across a message, shared by the services. Mechanism only, no business rules. |
 | `inventory-service` | Ticket counts and numbered seats per category, holds, and the sweeper. |
 | `identity-service` | Accounts, signed access tokens and their keys, refresh tokens. |
-| `order-service` | Accepts purchase requests and coordinates each purchase. |
-| `payment-service` | Charges and refunds through the fake bank. |
+| `order-service` | Accepts purchase requests and coordinates each purchase; holds the tickets, their transfers, listings and resale purchases. |
+| `payment-service` | Charges, refunds and pays sellers through the fake bank. |
 | `notification-service` | Takes notification jobs from RabbitMQ, records each order outcome once, logs it and, when the order has an address, sends the confirmation email to Mailpit. |
 | `e2e-tests` | Tests against the running compose stack through the gateway, including killing services and Redis. Run with `-Pe2e`. |
 | `load-tests` | Gatling ticket rush through the gateway, with an optional group of bots and an optional waiting room, and `run.sh`, which runs it, checks the three promises and the notifications and writes a per-buyer CSV, and `report.sh`, which prints a run's numbers. Never runs in a normal build. |
@@ -970,6 +1036,7 @@ Kill and Start on Redis work: the waiting room answers again after Redis starts.
 - **The Order service coordinates each purchase** (orchestration). After a crash, one table shows which step every order is on.
 - **Outbox with a polling job, not change data capture.** Debezium reading the Postgres log is the option at larger scale; polling is enough here and has no extra moving parts.
 - **Kafka for what happened, RabbitMQ for jobs to do.** Kafka carries the purchase flow between services. RabbitMQ holds jobs: Payment's "try again after a pause" and Notification's "tell the buyer".
+- **Tickets and resale live in Order.** Moving a ticket and asking for the seller's payout are then one local transaction. A service of its own for tickets would need another saga step between the two.
 - **One payment attempt per order.** A declined order is finished and the buyer places a new one. Several attempts per order would need a key per attempt and make every timeout case track several charges.
 - **One public port, the gateway.** Buyers get a limit per buyer and the services have no host port; the admin API is not routed.
 - **The gateway verifies tokens itself.** Identity is not called per request, so an order does not depend on it being up; the price is that an access token works until it expires, even after a log out. See [Identity](#identity).

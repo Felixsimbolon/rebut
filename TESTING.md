@@ -109,6 +109,25 @@ The integration and end-to-end rows of this table have been compiled and have no
 
 `load-tests/run.sh <buyers> <tickets>` with `RESERVED=1` rushes numbered seats: part of the buyers name seats among the front rows and the rest ask for the best available, and the same promise check runs after it, which for a reserved category includes AVAILABLE + HELD + SOLD = total and one owner per taken seat. The default rush is unchanged.
 
+## Tickets, transfer and resale
+
+| Test | Level | What it checks |
+| --- | --- | --- |
+| `PurposeCompatibilityTests` (contracts) | Unit | Payment messages without a purpose mean an order, and a resale purpose survives the round trip. |
+| `OrderWiringTests`, `PaymentWiringTests`, `NotificationWiringTests`, `InventoryWiringTests` | Component, no Docker | Each application context starts with nothing to connect to. |
+| `EventListenerTraceTests` (order) | Component | A payment event of a resale goes to `ResaleFlow`. |
+| `TransferTests` (order) | Integration | One ticket per unit, none added by a repeated confirmation, only the code's hash stored, two claimers and claim against cancel with one winner, cancel and expiry. |
+| `ListingTests` (order) | Integration | The price cap, the public list, cancel, listing against a transfer and against a claim. |
+| `ResaleFlowTests` (order) | Integration | The payout only after the ticket moved, repeated events moving and paying once, decline, expiry, late money completing or refunded, two buyers for one listing, the seller not buying. |
+| `PayoutTests` (payment) | Integration | One payout however often the command arrives, retries, a lost answer not paid again, the safety net. |
+| `PayoutTests` (fake-bank) | Component | One payout per key, also under concurrent requests. |
+| `TicketProxyTests`, `AuthSecurityTests`, `StaticPagesTests` (demo), `AuthRoutingTests` (gateway) | Component | What the demo forwards, which calls need a login, the listings being public. |
+| `TicketApiTest` (`e2e-tests`) | API system | The routes through the gateway. |
+| `ResaleTest` (`e2e-tests`) | End-to-end | The transfer and resale scenarios in the README's table; every scenario's shared check now counts tickets and payouts. |
+| `ui-tests/tests/tickets.spec.js` | UI | Sending with a claim link, listing under the cap and buying with another account, a declined card, and a 375 px screen, in fixture mode. |
+
+The integration, API and end-to-end rows of this table have been compiled and have not run, because they need Docker.
+
 ## CI
 
 `.github/workflows/ci.yml`:
