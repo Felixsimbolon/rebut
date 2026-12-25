@@ -41,7 +41,7 @@ class ScaleComposeTests {
     private static final Object RESET = new Object();
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "e2e", "load", "public", "stock-gate", "tracing"})
+    @ValueSource(strings = {"", "scale.limits", "e2e", "load", "public", "stock-gate", "tracing"})
     void eachSecondInstanceIsTheFirstApartFromItsNames(String override) throws IOException {
         Map<String, Object> services = scale(override);
 
@@ -65,7 +65,7 @@ class ScaleComposeTests {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"", "e2e", "load", "public", "stock-gate", "tracing"})
+    @ValueSource(strings = {"", "scale.limits", "e2e", "load", "public", "stock-gate", "tracing"})
     void everyServiceIsDefinedAndNoHostPortIsPublishedTwice(String override) throws IOException {
         Map<String, Object> services = scale(override);
         Map<String, String> published = new HashMap<>();
@@ -104,6 +104,18 @@ class ScaleComposeTests {
         }
         // A POST that may have reached an instance must not be sent to the other one.
         assertThat(nginx.replaceAll("#.*", "")).doesNotContain("non_idempotent");
+    }
+
+    @Test
+    void theLimitsFileGivesBackTheBaseFilesMemoryLimits() throws IOException {
+        Map<String, Object> base = map(load("docker-compose.yml").get("services"));
+        Map<String, Object> services = scale("scale.limits");
+
+        for (String name : SCALED) {
+            Object limit = map(base.get(name)).get("mem_limit");
+            assertThat(map(services.get(name)).get("mem_limit")).as("mem_limit of %s", name).isEqualTo(limit);
+            assertThat(map(services.get(name + "-2")).get("mem_limit")).as("mem_limit of %s-2", name).isEqualTo(limit);
+        }
     }
 
     @Test
