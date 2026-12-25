@@ -400,6 +400,26 @@ class BuyerProxyTests {
     }
 
     @Test
+    void namedSeatsGoToOrderAndGiveTheQuantity() throws Exception {
+        when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+
+        proxy.place(BUYER, OTHER_EVENT, new Place(FLOOR, null, null, "key-4", null, List.of(first, second), null, null));
+        proxy.place(BUYER, OTHER_EVENT, new Place(FLOOR, 3, null, "key-5", null, null, true, false));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http, times(2)).post(eq(GATEWAY + "/orders"), body.capture(), anyMap());
+        assertThat(body.getAllValues().get(0)).contains("\"quantity\":2", first.toString(), second.toString())
+                .doesNotContain("together");
+        assertThat(body.getAllValues().get(1)).contains("\"quantity\":3", "\"bestAvailable\":true", "\"together\":false")
+                .doesNotContain("seatIds");
+        assertThatThrownBy(() -> proxy.place(BUYER, OTHER_EVENT,
+                new Place(FLOOR, null, null, "k", null, List.of(first, first), null, null)))
+                .hasMessageContaining("seat once");
+    }
+
+    @Test
     void anOrderOnTheRushsEventIsTrackedLikeThePanelsOrders() throws Exception {
         when(http.post(contains("/orders"), anyString(), anyMap())).thenReturn(reply(202, accepted()));
         when(http.get(anyString(), anyMap())).thenReturn(reply(200, "{\"status\":\"HELD\"}"));

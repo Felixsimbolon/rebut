@@ -149,6 +149,40 @@ class CommandListenerTests extends HoldTestBase {
     }
 
     @Test
+    void namedSeatsAreAnsweredWithTheirLabelsAndTakenOnesWithSeatsTaken() {
+        UUID category = reservedCategory(1, 4);
+        UUID first = UUID.randomUUID();
+        UUID second = UUID.randomUUID();
+        List<UUID> seats = List.of(seat(category, "A2"), seat(category, "A3"));
+
+        send(new HoldTickets(UUID.randomUUID(), first, category, 2, seats, null));
+        TicketsHeld held = (TicketsHeld) awaitEventFor(first);
+        send(new HoldTickets(UUID.randomUUID(), second, category, 2, seats, null));
+
+        assertThat(held.seats()).containsExactly("A2", "A3");
+        assertThat(held.amount()).isEqualTo(2 * 150_000L);
+        assertThat(awaitEventFor(second)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.SEATS_TAKEN));
+    }
+
+    @Test
+    void aRepeatedOrDoubledSeatListIsRejected() {
+        UUID category = reservedCategory(1, 4);
+        UUID doubled = UUID.randomUUID();
+        UUID tooFew = UUID.randomUUID();
+        UUID seat = seat(category, "A1");
+
+        send(new HoldTickets(UUID.randomUUID(), doubled, category, 2, List.of(seat, seat), null));
+        send(new HoldTickets(UUID.randomUUID(), tooFew, category, 2, List.of(seat), null));
+
+        assertThat(awaitEventFor(doubled)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.INVALID_SEATS));
+        assertThat(awaitEventFor(tooFew)).isInstanceOfSatisfying(HoldRejected.class,
+                rejected -> assertThat(rejected.reason()).isEqualTo(Reason.INVALID_QUANTITY));
+        assertThat(available(category)).isEqualTo(4);
+    }
+
+    @Test
     void sweeperAnnouncesEachExpiredHold() {
         UUID category = category(10);
         UUID order = UUID.randomUUID();

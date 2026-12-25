@@ -19,6 +19,8 @@
 #   KILL_AFTER_ORDERS  orders of the run's category that must exist before the kill (default a quarter of the buyers).
 #                  With Pattern B the stock gate keeps most buyers from writing a row, and one run had only 151 orders for
 #                  700 buyers, so the default of 175 was never reached and the run waited for the kill indefinitely.
+#   RESERVED       1 rushes numbered seats: <tickets> seats, 20 to a row. EXACT_SHARE percent of the buyers (default 50)
+#                  name seats among the first FRONT_SEATS (default 40); the rest ask for the best available.
 #   WAITING_ROOM   1 opens a waiting room for the run's event; buyers then queue, and bots (no token) must get no order
 #   ADMIT_RATE     buyers let in per second, needed with WAITING_ROOM=1 unless ADAPTIVE=1, where it is the starting rate
 #   OPENS_AT_DELAY with WAITING_ROOM=1, the sale opens this many seconds after the run creates the room; buyers who
@@ -113,6 +115,8 @@ MSYS_NO_PATHCONV=1 docker run --rm --name rebut-gatling --network rebut_default 
   -DopensAtDelay="${OPENS_AT_DELAY:-0}" -Dadaptive="$([[ "$adaptive" == 1 ]] && echo true || echo false)" \
   -DminRate="${MIN_RATE:-0}" -DmaxRate="${MAX_RATE:-0}" -DtargetP95="${TARGET_P95:-}" \
   -DmanagementUrl=http://gateway:9081 -DbuyersCsv=/src/load-tests/target/buyers.csv \
+  -Dreserved="$([[ "${RESERVED:-0}" == 1 ]] && echo true || echo false)" \
+  -DexactShare="${EXACT_SHARE:-50}" -DfrontSeats="${FRONT_SEATS:-40}" \
   -DrunFile=/src/load-tests/target/load-run.properties || gatling_exit=$?
 gatling_end=$(date +%s)
 echo "[load] gatling finished at $gatling_end"

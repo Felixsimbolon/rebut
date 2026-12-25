@@ -25,24 +25,26 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Component
 public class HoldSweeper {
 
-    private record Expired(UUID orderId, UUID categoryId, int quantity) {
+    private record Expired(UUID id, UUID orderId, UUID categoryId, int quantity) {
     }
 
     private final JdbcClient jdbc;
     private final TransactionTemplate tx;
     private final Clock clock;
     private final Holds holds;
+    private final Seats seats;
     private final Outbox outbox;
     private final int batchSize;
     private final Counter expiredHolds;
     private final Timer runTime;
 
-    public HoldSweeper(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Holds holds, Outbox outbox,
+    public HoldSweeper(JdbcClient jdbc, TransactionTemplate tx, Clock clock, Holds holds, Seats seats, Outbox outbox,
             InventoryProperties properties, MeterRegistry metrics) {
         this.jdbc = jdbc;
         this.tx = tx;
         this.clock = clock;
         this.holds = holds;
+        this.seats = seats;
         this.outbox = outbox;
         this.batchSize = properties.sweeper().batchSize();
         this.expiredHolds = Counter.builder("inventory.holds.expired")
@@ -88,15 +90,19 @@ public class HoldSweeper {
                             )
                             UPDATE hold h SET status = 'EXPIRED', updated_at = :now
                             FROM due WHERE h.id = due.id
-                            RETURNING h.order_id, h.category_id, h.quantity
+                            RETURNING h.id, h.order_id, h.category_id, h.quantity
                             """)
                     .param("now", Holds.utc(now))
                     .param("batchSize", batchSize)
                     .query((rs, row) -> new Expired(
+                            rs.getObject("id", UUID.class),
                             rs.getObject("order_id", UUID.class),
                             rs.getObject("category_id", UUID.class),
                             rs.getInt("quantity")))
                     .list();
+
+            // All seats in one statement, which locks them in id order.
+            seats.free(expired.stream().map(Expired::id).toList());
 
             // One update per category, in id order so two sweepers never wait on each other in a cycle.
             Map<UUID, Integer> perCategory = new TreeMap<>();

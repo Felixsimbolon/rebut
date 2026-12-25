@@ -86,6 +86,12 @@ class BuyController {
         return Forwarded.call(() -> proxy.categories(reader(visitor, request), eventId));
     }
 
+    @GetMapping("/events/{eventId}/categories/{categoryId}/seats")
+    ResponseEntity<String> seats(@RequestHeader(VISITOR) String visitor, @PathVariable UUID eventId,
+            @PathVariable UUID categoryId, HttpServletRequest request) {
+        return Forwarded.call(() -> proxy.seats(reader(visitor, request), eventId, categoryId));
+    }
+
     @PostMapping("/events/{eventId}/queue")
     ResponseEntity<String> joinEvent(@RequestHeader(VISITOR) String visitor, @PathVariable UUID eventId) {
         return Forwarded.call(() -> proxy.join(buyer(visitor), eventId));

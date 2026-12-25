@@ -39,13 +39,15 @@ function countsText(stand, yours) {
 function yoursIn(stand, mine) {
   let sold = 0;
   let held = 0;
+  const seats = new Set();
   for (const m of mine) {
     if (m.categoryId === stand.id) {
       sold += m.sold;
       held += m.held;
+      for (const index of m.seats) seats.add(index);
     }
   }
-  return { sold: Math.min(sold, stand.sold), held: Math.min(held, stand.held) };
+  return { sold: Math.min(sold, stand.sold), held: Math.min(held, stand.held), seats };
 }
 
 function mergeGeometries(parts) {
@@ -227,7 +229,9 @@ export function mount() {
     request();
   }
 
+  // states is the seat by seat picture of a numbered stand, or undefined when Inventory only counts it.
   function paint(stand, force) {
+    const states = stand.seats;
     const total = stand.layout.stand.total;
     const sold = clamp(stand.data.sold, 0, total);
     const held = clamp(stand.data.held, 0, total - sold);
@@ -235,7 +239,13 @@ export function mount() {
     // Seats are counts, so the visitor's are the last of the sold seats and the last of the held seats.
     const yours = stand.yours;
     for (let i = 0; i < total; i++) {
-      const want = i < sold ? (i >= sold - yours.sold ? 3 : 2) : i < sold + held ? (i >= sold + held - yours.held ? 3 : 1) : 0;
+      let want;
+      if (states) {
+        const taken = states[i] === "S" ? 2 : states[i] === "H" ? 1 : 0;
+        want = taken && yours.seats.has(i) ? 3 : taken;
+      } else {
+        want = i < sold ? (i >= sold - yours.sold ? 3 : 2) : i < sold + held ? (i >= sold + held - yours.held ? 3 : 1) : 0;
+      }
       if (force || stand.states[i] !== want) {
         stand.mesh.setColorAt(i, palette[want]);
         stand.states[i] = want;
@@ -528,6 +538,7 @@ export function mount() {
       }
       built.stands.forEach((stand, i) => {
         stand.data = stands[i];
+        stand.seats = view.seats.get(stands[i].id);
         stand.yours = yoursIn(stands[i], view.mine || []);
         stand.counts.textContent = countsText(stands[i], stand.yours);
         stand.tagCounts.textContent = stands[i].sold + " sold, " + stands[i].held + " held, " + stands[i].available + " available";

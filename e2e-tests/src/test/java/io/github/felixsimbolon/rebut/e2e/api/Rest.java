@@ -108,6 +108,17 @@ final class Rest {
         return new Category(UUID.fromString(eventId), UUID.fromString(categoryId));
     }
 
+    /** A category of numbered seats, {@code rows} rows of {@code seatsPerRow}, in a new event. */
+    static Category createReservedCategory(int rows, int seatsPerRow) {
+        String eventId = inventory().contentType(ContentType.JSON).body(json(Map.of("name", "api-" + UUID.randomUUID())))
+                .post("/admin/events").then().statusCode(201).extract().path("id");
+        String categoryId = inventory().contentType(ContentType.JSON)
+                .body(json(Map.of("name", "numbered", "price", 150_000,
+                        "layout", Map.of("rows", rows, "seatsPerRow", seatsPerRow))))
+                .post("/admin/events/{id}/categories", eventId).then().statusCode(201).extract().path("id");
+        return new Category(UUID.fromString(eventId), UUID.fromString(categoryId));
+    }
+
     record Category(UUID eventId, UUID categoryId) {
     }
 

@@ -24,6 +24,14 @@ const EXPLAIN = {
   CANCELLED: "The order was cancelled before it was paid. The tickets went back on sale and no money moved.",
 };
 
+// Why Inventory refused seats, shown in place of the general text for a FAILED order.
+const SEAT_REFUSALS = {
+  SEATS_TAKEN: "Someone else got one of those seats first. Nothing was held and no money moved.",
+  NO_ADJACENT_SEATS: "Enough seats are free, but not that many side by side in one row. Ask for fewer, or pick seats on the map. No money moved.",
+  INVALID_SEATS: "Those seats are not part of this category. No money moved.",
+};
+const explainFor = (status, reason) => (status === "FAILED" && SEAT_REFUSALS[reason]) || EXPLAIN[status] || "The order is " + status + ".";
+
 // The same loose shape and length limit as the demo service and Order, so a typo is caught before the wait in the queue.
 const EMAIL_SHAPE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 const EMAIL_MAX = 254;
@@ -51,6 +59,8 @@ const catalog = new Map();
 const cards = new Map();
 const filter = { query: "", city: "" };
 let priceRun = 0;
+// The seat map of the chosen reserved category, and the seats picked on it (id to label, in map order).
+const seatMap = { categoryId: null, seats: [], picked: new Map() };
 
 /* Names of categories, kept so an order list can say "Floor" and not an id */
 
@@ -438,21 +448,170 @@ function selected() {
   return checked && current ? current.categories.find((c) => c.id === checked.value) : null;
 }
 
+const isReserved = (category) => Boolean(category) && category.kind === "RESERVED";
+const seatMode = () => document.querySelector('input[name="seat-mode"]:checked').value;
+const pickingSeats = (category) => isReserved(category) && seatMode() === "map";
+const pickedLabels = () => [...seatMap.picked.values()];
+
 function refreshChoose() {
   const category = selected();
+  const reserved = isReserved(category);
+  const picking = pickingSeats(category);
+  $("seat-box").hidden = !reserved;
+  $("seat-picker").hidden = !picking;
+  $("together-field").hidden = !reserved || picking;
+  $("qty-block").hidden = picking;
   const left = category ? Math.max(0, category.available) : max;
   const cap = Math.max(1, Math.min(max, left));
   qty.max = String(cap);
   $("qty-hint").textContent = "Up to " + max + " tickets per order." + (category ? " " + left + " left in " + category.name + "." : "");
-  const count = Number(qty.value);
+  const count = picking ? seatMap.picked.size : Number(qty.value);
   const valid = Number.isInteger(count) && count >= 1;
   $("total-line").textContent = category && valid ? rupiah(category.price * count) : "";
   $("sum-event").textContent = current ? current.name : "";
-  $("sum-line").textContent = category && valid ? category.name + " × " + plural(count, "ticket") : "Pick a category";
-  $("go").textContent = valid ? "Buy " + plural(count, "ticket") : "Buy tickets";
-  $("go").disabled = !category || inProgress();
+  let line = "Pick a category";
+  if (category && valid) line = category.name + " × " + plural(count, "ticket") + (picking ? ": " + pickedLabels().join(", ") : "");
+  else if (picking) line = category.name + ": no seats picked";
+  $("sum-line").textContent = line;
+  $("go").textContent = valid ? "Buy " + plural(count, "ticket") : picking ? "Pick seats" : "Buy tickets";
+  $("go").disabled = !category || inProgress() || (picking && !valid);
   $("qty-minus").disabled = !valid || count <= 1;
   $("qty-plus").disabled = !category || (valid && count >= cap);
+}
+
+/* The seat map of a reserved category. Seats are buttons with one tab stop for the whole map; the arrow keys move. */
+
+const seatButton = (id) => $("seat-map").querySelector('button[data-id="' + id + '"]');
+
+function buildSeats(list) {
+  const map = $("seat-map");
+  map.replaceChildren();
+  let row = null;
+  let seatsOfRow = null;
+  for (const seat of list) {
+    const name = seat.section + "|" + seat.row;
+    if (!row || row.dataset.row !== name) {
+      row = el("div", "seat-row");
+      row.dataset.row = name;
+      row.setAttribute("role", "group");
+      row.setAttribute("aria-label", "Row " + seat.row + (seat.section ? ", " + seat.section : ""));
+      const tag = el("span", "row-name", seat.row);
+      tag.setAttribute("aria-hidden", "true");
+      seatsOfRow = el("div", "row-seats");
+      row.append(tag, seatsOfRow);
+      map.append(row);
+    }
+    const button = el("button", "seat", String(seat.number));
+    button.type = "button";
+    button.dataset.id = seat.id;
+    button.tabIndex = -1;
+    seatsOfRow.append(button);
+  }
+  const first = map.querySelector("button");
+  if (first) first.tabIndex = 0;
+}
+
+function paintSeats() {
+  for (const seat of seatMap.seats) {
+    const button = seatButton(seat.id);
+    const taken = seat.status !== "AVAILABLE";
+    const picked = seatMap.picked.has(seat.id);
+    button.setAttribute("aria-pressed", String(picked));
+    button.setAttribute("aria-disabled", String(taken));
+    button.setAttribute("aria-label", "Seat " + seat.label + (taken ? ", taken" : ", free"));
+  }
+  $("seat-hint").textContent = "Pick up to " + max + " seats. Row A is nearest the stage. Arrow keys move between seats, Space picks one.";
+  $("seat-chosen").textContent = seatMap.picked.size ? "Your seats: " + pickedLabels().join(", ") + "." : "No seats picked yet.";
+}
+
+function setPicked(ids) {
+  const wanted = new Set(ids);
+  seatMap.picked = new Map(seatMap.seats.filter((s) => wanted.has(s.id)).map((s) => [s.id, s.label]));
+}
+
+async function loadSeats() {
+  const category = selected();
+  if (!category || !isReserved(category)) return;
+  const eventId = current.id;
+  if (seatMap.categoryId !== category.id) {
+    seatMap.categoryId = category.id;
+    seatMap.seats = [];
+    seatMap.picked = new Map();
+    $("seat-map").replaceChildren();
+    $("seat-chosen").textContent = "";
+    $("seat-state").textContent = "Loading the seat map.";
+    refreshChoose();
+  }
+  const res = await api.seats(eventId, category.id);
+  if (!current || current.id !== eventId || seatMap.categoryId !== category.id) return;
+  if (res.status !== 200 || !Array.isArray(res.body)) {
+    if (!seatMap.seats.length) $("seat-state").textContent = "Could not load the seat map (" + problem(res) + "). The page tries again in a moment.";
+    return;
+  }
+  $("seat-state").textContent = "";
+  const same = res.body.length === seatMap.seats.length && res.body.every((s, i) => s.id === seatMap.seats[i].id);
+  seatMap.seats = res.body;
+  if (!same) buildSeats(res.body);
+  const lost = res.body.filter((s) => s.status !== "AVAILABLE" && seatMap.picked.has(s.id));
+  setPicked([...seatMap.picked.keys()].filter((id) => !lost.some((s) => s.id === id)));
+  paintSeats();
+  if (lost.length) {
+    const text = "Someone else took " + lost.map((s) => s.label).join(", ") + ", so " + (lost.length === 1 ? "it is" : "they are") + " no longer picked.";
+    setMessage(text, true);
+    say(text);
+  }
+  refreshChoose();
+}
+
+function toggleSeat(id) {
+  const seat = seatMap.seats.find((s) => s.id === id);
+  if (!seat || seat.status !== "AVAILABLE") return;
+  const ids = new Set(seatMap.picked.keys());
+  if (ids.has(id)) {
+    ids.delete(id);
+  } else if (ids.size >= max) {
+    setMessage("You can pick up to " + max + " seats per order. Take one off to pick another.", true);
+    return;
+  } else {
+    ids.add(id);
+  }
+  setMessage("", false);
+  setPicked(ids);
+  paintSeats();
+  refreshChoose();
+}
+
+$("seat-map").addEventListener("click", (event) => {
+  const button = event.target.closest("button.seat");
+  if (button) toggleSeat(button.dataset.id);
+});
+
+$("seat-map").addEventListener("keydown", (event) => {
+  const from = event.target.closest("button.seat");
+  const steps = { ArrowLeft: [0, -1], ArrowRight: [0, 1], ArrowUp: [-1, 0], ArrowDown: [1, 0], Home: [0, -Infinity], End: [0, Infinity] };
+  if (!from || !steps[event.key]) return;
+  event.preventDefault();
+  const rows = [...$("seat-map").querySelectorAll(".row-seats")];
+  const at = rows.indexOf(from.parentElement);
+  const column = [...from.parentElement.children].indexOf(from);
+  const [down, along] = steps[event.key];
+  const row = rows[Math.min(rows.length - 1, Math.max(0, at + down))];
+  const next = row.children[Math.min(row.children.length - 1, Math.max(0, column + along))];
+  next.focus();
+});
+
+// The tab stop follows the focus, so tabbing back into the map returns to the same seat.
+$("seat-map").addEventListener("focusin", (event) => {
+  if (!event.target.matches("button.seat")) return;
+  for (const other of $("seat-map").querySelectorAll('button[tabindex="0"]')) other.tabIndex = -1;
+  event.target.tabIndex = 0;
+});
+
+for (const input of document.querySelectorAll('input[name="seat-mode"]')) {
+  input.addEventListener("change", () => {
+    setMessage("", false);
+    refreshChoose();
+  });
 }
 
 function buildCategories() {
@@ -468,7 +627,10 @@ function buildCategories() {
       input.type = "radio";
       input.name = "category";
       input.value = category.id;
-      input.addEventListener("change", refreshChoose);
+      input.addEventListener("change", () => {
+        refreshChoose();
+        loadSeats();
+      });
       label.append(input, el("span", "name", category.name), el("span", "cost"), el("span", "left"));
       label.dataset.id = category.id;
       categoriesBox.append(label);
@@ -493,6 +655,7 @@ function buildCategories() {
     } else {
       left.append(category.available + " left");
     }
+    if (isReserved(category)) left.append(", numbered seats");
   }
   if (!selected()) {
     const first = list.find((c) => c.available > 0);
@@ -524,6 +687,7 @@ async function loadCategories() {
     state.textContent = inProgress() ? "You have a checkout in progress. Open Checkout to finish it or stop it before buying again." : "";
     showChoose(true);
     buildCategories();
+    loadSeats();
   } else if (res.status === 404) {
     state.textContent = "This event does not exist any more.";
     showChoose(false);
@@ -596,10 +760,13 @@ $("choose").addEventListener("submit", async (event) => {
   }
   if (inProgress()) return setMessage("You have a checkout in progress. Open Checkout to finish it or stop it first.", true);
   const category = selected();
-  const count = Number(qty.value);
   if (!category) return setMessage("Pick a category first.", true);
+  const picking = pickingSeats(category);
+  const count = picking ? seatMap.picked.size : Number(qty.value);
+  if (picking && count === 0) return setMessage("Pick at least one seat on the map.", true);
   if (!Number.isInteger(count) || count < 1 || count > max) return setMessage("Pick between 1 and " + max + " tickets.", true);
-  if (count > category.available) return setMessage("Only " + category.available + " left in " + category.name + ".", true);
+  // Picked seats are free on the map, which is fresher than the category list, so Inventory decides about them.
+  if (!picking && count > category.available) return setMessage("Only " + category.available + " left in " + category.name + ".", true);
   const email = $("email").value.trim();
   if (email && (email.length > EMAIL_MAX || !EMAIL_SHAPE.test(email))) {
     return setMessage("That does not look like an email address. Use name@example.com or leave it empty.", true);
@@ -609,6 +776,15 @@ $("choose").addEventListener("submit", async (event) => {
     categoryName: category.name, quantity: count, token: "", email: email || null, paying: false,
     paid: false, status: null, skew: 0, placedAt: 0, stopped: false, amount: null, estimate: category.price * count,
     holdEnds: 0, orderId: null, room: null };
+  if (picking) {
+    flow.seatIds = [...seatMap.picked.keys()];
+    flow.seats = pickedLabels();
+    seatMap.picked = new Map();
+    paintSeats();
+  } else if (isReserved(category)) {
+    flow.bestAvailable = true;
+    flow.together = $("together").checked;
+  }
   showLobby(null);
   $("q-place").textContent = "Joining the line";
   $("q-wait").textContent = "";
@@ -682,6 +858,8 @@ function renderSteps(f) {
   });
 }
 
+const seatText = (seats) => (Array.isArray(seats) ? seats.join(", ") : "");
+
 function renderSummary(f) {
   const aside = $("co-summary");
   aside.hidden = !f;
@@ -690,7 +868,7 @@ function renderSummary(f) {
     return;
   }
   const event = eventById(f.eventId || labelOf(f.categoryId).eventId);
-  const key = (f.orderId || f.key || "") + "|" + f.categoryId + "|" + (event ? "e" : "-");
+  const key = (f.orderId || f.key || "") + "|" + f.categoryId + "|" + (event ? "e" : "-") + "|" + seatText(f.seats);
   if (aside.dataset.key !== key) {
     aside.dataset.key = key;
     const name = f.eventName || "Event";
@@ -700,6 +878,7 @@ function renderSummary(f) {
     const heading = el("h2", "", "Your order");
     heading.id = "co-summary-h";
     inner.append(heading, el("p", "sum-event", name), el("p", "sum-line", f.categoryName + " × " + plural(f.quantity, "ticket")));
+    if (seatText(f.seats)) inner.append(el("p", "sum-line", "Seats " + seatText(f.seats)));
     if (event) inner.append(line("calendar", whenText(event, true)), line("pin", venueText(event)));
     const total = el("p", "sum-total");
     const amount = el("strong");
@@ -714,7 +893,8 @@ function renderSummary(f) {
 
 function ticketFor(f) {
   return { id: f.orderId, status: f.status, eventId: f.eventId || labelOf(f.categoryId).eventId, eventName: f.eventName,
-    category: f.categoryName, quantity: f.quantity, amount: f.amount, holdEnds: f.holdEnds, code: f.code };
+    category: f.categoryName, quantity: f.quantity, amount: f.amount, holdEnds: f.holdEnds, code: f.code, seats: f.seats,
+    reason: f.reason };
 }
 
 // A ticket card. The bars on a confirmed one are decoration for the demo and say so; they encode nothing.
@@ -742,11 +922,12 @@ function buildTicket(t, tag, actions, explain) {
   const add = (term, value) => details.append(el("dt", "", term), el("dd", "", value));
   add("Date", event ? whenText(event, true) : "Not shown here");
   if (event) add("Venue", venueText(event));
+  if (seatText(t.seats)) add("Seats", seatText(t.seats));
   if (typeof t.amount === "number") add("Total", rupiah(t.amount));
   if (t.status === "HELD" && t.code) add("Payment code", groupCode(t.code));
   add("Order", t.id.slice(0, 8));
   main.append(details);
-  if (explain) main.append(el("p", "", EXPLAIN[t.status] || "The order is " + t.status + "."));
+  if (explain) main.append(el("p", "", explainFor(t.status, t.reason)));
   if (actions) main.append(actions);
   const stub = el("div", "et-stub");
   if (t.status === "CONFIRMED") {
@@ -787,7 +968,7 @@ function renderFlow() {
   const status = f.status || "PENDING";
   $("o-status").textContent = f.step === "placing" ? "PLACING" : status;
   $("o-status").className = f.step === "placing" ? "chip wait" : chipClass(status);
-  let explain = EXPLAIN[status] || "The order is " + status + ".";
+  let explain = explainFor(status, f.reason);
   if (f.step === "placing") explain = "Placing the order.";
   if (status === "EXPIRED" && f.paid && !f.stopped) {
     explain += followMs === null ? " The page keeps checking until the payment is settled."
@@ -812,6 +993,7 @@ function renderFlow() {
 
   const details = [];
   if (f.amount !== null && f.amount !== undefined) details.push(rupiah(f.amount));
+  if (seatText(f.seats)) details.push("seats " + seatText(f.seats));
   if (f.orderId) details.push("order " + f.orderId.slice(0, 8));
   $("o-details").textContent = details.join(", ");
 
@@ -860,6 +1042,8 @@ function note(f, status, view) {
     }
     if (view.paymentCode) f.code = view.paymentCode;
     if (view.paymentExpiresAt) f.codeEnds = Date.parse(view.paymentExpiresAt);
+    if (seatText(view.seats)) f.seats = view.seats;
+    if (view.failureReason) f.reason = view.failureReason;
   }
 }
 
@@ -871,7 +1055,7 @@ function finish(f, status) {
   $("o-limit").textContent = "";
   renderFlow();
   if (current) refreshChoose();
-  say("Order " + status + ". " + (EXPLAIN[status] || ""));
+  say("Order " + status + ". " + explainFor(status, f.reason));
 }
 
 // The order is not final but the follow limit has passed, so the page says it stopped instead of going on silently.
@@ -1031,7 +1215,8 @@ async function place(f) {
   renderFlow();
   while (alive(f)) {
     const res = await api.order(f.eventId, { categoryId: f.categoryId, quantity: f.quantity,
-      admissionToken: f.token || undefined, idempotencyKey: f.key, email: f.email || undefined });
+      admissionToken: f.token || undefined, idempotencyKey: f.key, email: f.email || undefined,
+      seatIds: f.seatIds, bestAvailable: f.bestAvailable, together: f.together });
     if (!alive(f)) return "stop";
     if (res.status === 202 && res.body) {
       f.orderId = res.body.orderId;
@@ -1279,7 +1464,7 @@ async function loadOrders() {
 }
 
 function renderOrders() {
-  const key = rows.map((o) => idOf(o) + ":" + o.status + ":" + (names.has(o.categoryId) ? "n" : "") + (eventById(labelOf(o.categoryId).eventId) ? "e" : "")).join("|")
+  const key = rows.map((o) => idOf(o) + ":" + o.status + ":" + seatText(o.seats) + ":" + (names.has(o.categoryId) ? "n" : "") + (eventById(labelOf(o.categoryId).eventId) ? "e" : "")).join("|")
     + "#" + [...rowMessages].join("|");
   if (key === rowsKey) return;
   rowsKey = key;
@@ -1332,7 +1517,8 @@ function renderOrders() {
     message.setAttribute("role", "status");
     wrap.append(message);
     list.append(buildTicket({ id, status: order.status, eventId: label.eventId, eventName: label.event, category: label.category,
-      quantity: order.quantity, amount: order.amount, holdEnds: holdEnds ? holdEnds.getTime() : 0, code: order.paymentCode }, "li", wrap, true));
+      quantity: order.quantity, amount: order.amount, holdEnds: holdEnds ? holdEnds.getTime() : 0, code: order.paymentCode,
+      seats: order.seats, reason: order.failureReason }, "li", wrap, true));
   }
   if (focused) {
     const again = list.querySelector('[data-focus-key="' + focused + '"]');

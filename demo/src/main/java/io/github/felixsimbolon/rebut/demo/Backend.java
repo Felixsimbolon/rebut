@@ -46,6 +46,28 @@ public class Backend {
         return UUID.fromString(category.path("id").asString());
     }
 
+    /** A reserved category of {@code total} seats in rows of {@code seatsPerRow}, the last row short if need be. */
+    public UUID createReservedCategory(UUID eventId, String name, int total, long price, int seatsPerRow)
+            throws IOException, InterruptedException {
+        Map<String, Object> layout = Map.of("rows", (total + seatsPerRow - 1) / seatsPerRow, "seatsPerRow", seatsPerRow);
+        String body = json.writeValueAsString(Map.of("name", name, "total", total, "price", price, "layout", layout));
+        JsonNode category = expect(http.post(props.inventoryUrl() + "/admin/events/" + eventId + "/categories", body, Map.of()),
+                201, "create category " + name);
+        return UUID.fromString(category.path("id").asString());
+    }
+
+    /** One letter per seat of a reserved category, row by row: A for available, H for held, S for sold. */
+    public String seatStates(UUID eventId, UUID categoryId) throws IOException, InterruptedException {
+        JsonNode seats = expect(
+                http.get(props.inventoryUrl() + "/events/" + eventId + "/categories/" + categoryId + "/seats", Map.of()),
+                200, "read the seats");
+        StringBuilder states = new StringBuilder();
+        for (JsonNode seat : seats) {
+            states.append(seat.path("status").asString().charAt(0));
+        }
+        return states.toString();
+    }
+
     public List<CategoryView> summary(UUID eventId) throws IOException, InterruptedException {
         JsonNode rows = expect(http.get(props.inventoryUrl() + "/admin/events/" + eventId + "/summary", Map.of()), 200,
                 "read the summary");

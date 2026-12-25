@@ -200,6 +200,18 @@ class AuthRoutingTests {
     }
 
     @Test
+    void theSeatMapIsAPublicReadOfInventory() {
+        String path = "/events/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a11/categories/0b7f7c1e-7f55-4f9e-9a57-2f4f6d1f0a22/seats";
+
+        assertThat(http.get(path, "X-Forwarded-For", "203.0.113.8").statusCode()).isEqualTo(200);
+
+        assertThat(INVENTORY.received()).singleElement().satisfies(request -> {
+            assertThat(request.path()).isEqualTo(path);
+            assertThat(request.headers()).containsEntry("X-Client-Address", "203.0.113.8");
+        });
+    }
+
+    @Test
     void theAccountCallsReachIdentityAndItsOtherPathsDoNot() {
         assertThat(http.post("/auth/signup", "{\"a\":1}", "Content-Type", "application/json").statusCode())
                 .isEqualTo(200);

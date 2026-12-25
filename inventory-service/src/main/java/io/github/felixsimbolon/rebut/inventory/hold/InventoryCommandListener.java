@@ -17,6 +17,8 @@ import io.github.felixsimbolon.rebut.inventory.hold.Holds.ConfirmResult;
 import io.github.felixsimbolon.rebut.messaging.Inbox;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
 import io.github.felixsimbolon.rebut.messaging.Traces;
+import java.util.HashSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.kafka.annotation.KafkaListener;
@@ -85,17 +87,24 @@ class InventoryCommandListener {
     private InventoryEvent answer(HoldTickets command) {
         UUID messageId = UUID.randomUUID();
         // Checked here because a failed insert would abort the whole transaction, inbox entry included.
-        if (!holds.allowedQuantity(command.quantity())) {
+        List<UUID> seatIds = command.seatIds();
+        if (!holds.allowedQuantity(command.quantity())
+                || !seatIds.isEmpty() && seatIds.size() != command.quantity()) {
             return new HoldRejected(messageId, command.orderId(), Reason.INVALID_QUANTITY);
+        }
+        if (new HashSet<>(seatIds).size() != seatIds.size()) {
+            return new HoldRejected(messageId, command.orderId(), Reason.INVALID_SEATS);
         }
         Optional<Category> category = catalog.category(command.categoryId());
         if (category.isEmpty()) {
             return new HoldRejected(messageId, command.orderId(), Reason.UNKNOWN_CATEGORY);
         }
-        Hold hold = holds.hold(command.orderId(), command.categoryId(), command.quantity());
+        Hold hold = holds.hold(command.orderId(), command.categoryId(), command.quantity(),
+                new SeatChoice(seatIds, !Boolean.FALSE.equals(command.together())));
         if (hold.status() == HoldStatus.REJECTED) {
-            return new HoldRejected(messageId, command.orderId(), Reason.SOLD_OUT);
+            return new HoldRejected(messageId, command.orderId(), hold.rejection());
         }
-        return new TicketsHeld(messageId, command.orderId(), hold.expiresAt(), category.get().price() * hold.quantity());
+        return new TicketsHeld(messageId, command.orderId(), hold.expiresAt(),
+                category.get().price() * hold.quantity(), hold.seats());
     }
 }

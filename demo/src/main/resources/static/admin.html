@@ -136,7 +136,16 @@
             <div class="fields three">
               <div><label for="add-name">Name</label><input id="add-name" type="text" maxlength="200" autocomplete="off" required></div>
               <div><label for="add-price">Price, whole rupiah</label><input id="add-price" type="number" min="1" inputmode="numeric" required></div>
-              <div><label for="add-total">Total tickets</label><input id="add-total" type="number" min="1" inputmode="numeric" required></div>
+              <div id="add-total-field"><label for="add-total">Total tickets</label><input id="add-total" type="number" min="1" inputmode="numeric" required></div>
+            </div>
+            <label class="check"><input type="checkbox" id="add-reserved"> Numbered seats, chosen on a seat map</label>
+            <div id="add-layout" hidden>
+              <div class="fields even">
+                <div><label for="add-rows">Rows</label><input id="add-rows" type="number" min="1" max="100" inputmode="numeric"></div>
+                <div><label for="add-per-row">Seats per row</label><input id="add-per-row" type="number" min="1" max="100" inputmode="numeric"></div>
+                <div><label for="add-section">Section, optional</label><input id="add-section" type="text" maxlength="40" autocomplete="off"></div>
+              </div>
+              <p id="add-layout-hint" class="hint"></p>
             </div>
             <div class="row"><button type="submit" class="btn">Add category</button></div>
             <p id="add-message" class="message" role="status"></p>

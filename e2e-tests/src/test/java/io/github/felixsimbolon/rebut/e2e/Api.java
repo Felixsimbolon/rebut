@@ -169,6 +169,35 @@ final class Api {
         return new Category(eventId, UUID.fromString(category.path("id").asString()));
     }
 
+    /** A category of numbered seats, {@code rows} rows of {@code seatsPerRow}, in a new event. */
+    static Category createReservedCategory(int rows, int seatsPerRow) {
+        JsonNode event = post(Stack.INVENTORY + "/admin/events", Map.of("name", "e2e-" + UUID.randomUUID()), 201);
+        UUID eventId = UUID.fromString(event.path("id").asString());
+        JsonNode category = post(Stack.INVENTORY + "/admin/events/" + eventId + "/categories",
+                Map.of("name", "numbered", "price", 150_000, "layout", Map.of("rows", rows, "seatsPerRow", seatsPerRow)),
+                201);
+        return new Category(eventId, UUID.fromString(category.path("id").asString()));
+    }
+
+    /** The seat map as the store reads it through the gateway: every seat with id, row, number, label and status. */
+    static JsonNode seatMap(Category category) {
+        return getHonouringLimit(Stack.GATEWAY + "/events/" + category.eventId() + "/categories/"
+                + category.categoryId() + "/seats", "reader-" + UUID.randomUUID());
+    }
+
+    /** An order for these seats, retried like {@link #placeOrder(String, String, UUID, int)}. */
+    static UUID placeSeats(String buyerId, String key, UUID categoryId, List<UUID> seatIds) {
+        return postUntilAccepted(orderRequest(buyerId, key, Map.of("categoryId", categoryId, "seatIds", seatIds), null),
+                "POST /orders for " + buyerId).orderId();
+    }
+
+    /** An order for the best free seats, side by side in one row. */
+    static UUID placeBest(String buyerId, String key, UUID categoryId, int quantity) {
+        return postUntilAccepted(orderRequest(buyerId, key,
+                Map.of("categoryId", categoryId, "quantity", quantity, "bestAvailable", true), null),
+                "POST /orders for " + buyerId).orderId();
+    }
+
     /** One POST /orders with no retry, so a test can look at a 429. */
     static Answer placeOnce(String buyerId, String key, UUID categoryId, int quantity) throws IOException {
         return exchange(placeRequest(buyerId, key, categoryId, quantity));
@@ -393,7 +422,11 @@ final class Api {
     }
 
     private static HttpRequest placeRequest(String buyerId, String key, UUID categoryId, int quantity, String admissionToken) {
-        String body = JSON.writeValueAsString(Map.of("categoryId", categoryId, "quantity", quantity));
+        return orderRequest(buyerId, key, Map.of("categoryId", categoryId, "quantity", quantity), admissionToken);
+    }
+
+    private static HttpRequest orderRequest(String buyerId, String key, Map<String, Object> order, String admissionToken) {
+        String body = JSON.writeValueAsString(order);
         HttpRequest.Builder request = asBuyer(buyerId, Stack.GATEWAY + "/orders")
                 .timeout(Duration.ofSeconds(10))
                 .header("Content-Type", "application/json")

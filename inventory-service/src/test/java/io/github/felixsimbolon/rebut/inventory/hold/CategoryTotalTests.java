@@ -11,6 +11,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.junit.jupiter.api.Test;
 
@@ -52,38 +53,44 @@ class CategoryTotalTests extends HoldTestBase {
         CountDownLatch start = new CountDownLatch(1);
 
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
-            Future<?> checker = pool.submit(() -> {
-                while (running.get()) {
-                    Counts c = counts(category);
-                    if (c.available() + c.held() + c.sold() != c.total() || c.available() < 0) {
-                        violations.add(c);
-                    }
-                }
-            });
-            List<Future<?>> work = new ArrayList<>();
-            for (int i = 0; i < 600; i++) {
-                int action = i % 3;
-                work.add(pool.submit(() -> {
-                    start.await();
-                    ThreadLocalRandom random = ThreadLocalRandom.current();
-                    switch (action) {
-                        case 0 -> holds.hold(UUID.randomUUID(), category, 1 + random.nextInt(4));
-                        case 1 -> {
-                            UUID order = UUID.randomUUID();
-                            holds.hold(order, category, 1 + random.nextInt(4));
-                            holds.confirm(order);
+            try {
+                Future<?> checker = pool.submit(() -> {
+                    while (running.get()) {
+                        Counts c = counts(category);
+                        if (c.available() + c.held() + c.sold() != c.total() || c.available() < 0) {
+                            violations.add(c);
                         }
-                        default -> catalog.updateCategory(category, null, null, 10 + random.nextInt(100));
                     }
-                    return null;
-                }));
+                });
+                List<Future<?>> work = new ArrayList<>();
+                for (int i = 0; i < 600; i++) {
+                    int action = i % 3;
+                    work.add(pool.submit(() -> {
+                        start.await();
+                        ThreadLocalRandom random = ThreadLocalRandom.current();
+                        switch (action) {
+                            case 0 -> holds.hold(UUID.randomUUID(), category, 1 + random.nextInt(4));
+                            case 1 -> {
+                                UUID order = UUID.randomUUID();
+                                holds.hold(order, category, 1 + random.nextInt(4));
+                                holds.confirm(order);
+                            }
+                            default -> catalog.updateCategory(category, null, null, 10 + random.nextInt(100));
+                        }
+                        return null;
+                    }));
+                }
+                start.countDown();
+                for (Future<?> future : work) {
+                    future.get(60, TimeUnit.SECONDS);
+                }
+                running.set(false);
+                checker.get(60, TimeUnit.SECONDS);
+            } finally {
+                // Otherwise a failed or stuck buyer leaves the checker looping and close() waiting for it for ever.
+                running.set(false);
+                pool.shutdownNow();
             }
-            start.countDown();
-            for (Future<?> future : work) {
-                future.get();
-            }
-            running.set(false);
-            checker.get();
         }
 
         assertThat(violations).isEmpty();

@@ -362,6 +362,7 @@ input:disabled { cursor: not-allowed; opacity: 0.6; }
 .stand-tiles { display: flex; flex-wrap: wrap; gap: 2px; }
 .stand-tiles .tile { width: 10px; height: 10px; border-radius: 2px; }
 .stand-tiles .tile.held { border-width: 1.5px; }
+.stand-tiles.numbered { display: grid; grid-template-columns: repeat(20, 10px); }
 
 /* Proportional bars: one whole split into parts, a 2 px surface gap between parts, parts at zero draw nothing. */
 .seg { display: flex; gap: 2px; height: 12px; border-radius: 6px; overflow: hidden; background: var(--sunk); margin-bottom: 6px; }

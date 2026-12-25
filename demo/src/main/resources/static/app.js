@@ -107,6 +107,7 @@ function fillForm(config) {
   $("f-bots").value = defaults.bots;
   $("f-admit").value = defaults.admitRate;
   $("f-room").checked = defaults.waitingRoom;
+  $("f-seats").checked = Boolean(defaults.numberedSeats);
   $("f-buyers").max = limits.buyers;
   $("f-tickets").max = limits.tickets;
   $("f-bots").max = limits.bots;
@@ -194,6 +195,7 @@ $("rush-form").addEventListener("submit", async (event) => {
       waitingRoom: $("f-room").checked,
       admitRate: Number($("f-admit").value),
       rampSeconds,
+      numberedSeats: $("f-seats").checked,
     });
     message("Rush started.", "ok");
     started = true;
@@ -236,19 +238,39 @@ let stadium = null;
 let stadiumLoading = false;
 
 function ticketsView(s) {
-  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data, mine };
+  return { status: s.inventory.status, reason: s.inventory.reason, idle: s.rush.state === "idle", stands: s.inventory.data, mine,
+    seats: seatStates(s) };
+}
+
+// A rush over numbered seats also sends every seat's state: by stand id, a letter per seat (A, H or S), rows of 20.
+const SEATS_PER_ROW = 20;
+
+function seatStates(s) {
+  const list = s.seats && s.seats.status === "ok" ? s.seats.data : [];
+  return new Map(list.map((stand) => [stand.categoryId, stand.states]));
+}
+
+/** Where a seat such as "C7" sits among a stand's states, or -1. */
+function seatIndex(label) {
+  const seat = /([A-Z]+)(\d+)$/.exec(label);
+  if (!seat) return -1;
+  let row = 0;
+  for (const letter of seat[1]) row = row * 26 + letter.charCodeAt(0) - 64;
+  return (row - 1) * SEATS_PER_ROW + Number(seat[2]) - 1;
 }
 
 function mineIn(id) {
   let sold = 0;
   let held = 0;
+  const seats = new Set();
   for (const m of mine) {
     if (m.categoryId === id) {
       sold += m.sold;
       held += m.held;
+      for (const index of m.seats) seats.add(index);
     }
   }
-  return { sold, held };
+  return { sold, held, seats };
 }
 
 /* Buy it yourself */
@@ -263,7 +285,7 @@ function startBuy(api, simulated) {
 }
 
 function setMine(list) {
-  mine = list;
+  mine = list.map((m) => ({ ...m, seats: (m.seats || []).map(seatIndex) }));
   for (const node of document.querySelectorAll(".yours-key")) node.hidden = mine.length === 0;
   if (lastSnapshot) {
     renderStands(lastSnapshot);
@@ -398,6 +420,7 @@ function renderStands(s) {
     delete holder.dataset.key;
     standNodes.clear();
     $("tile-scale").hidden = true;
+    $("tile-seats").hidden = true;
     return;
   }
   if (s.inventory.status === "unavailable") {
@@ -407,8 +430,11 @@ function renderStands(s) {
   }
   state.hidden = true;
   const stands = s.inventory.data;
-  const unit = tileUnit(stands);
-  const key = unit + "|" + stands.map((x) => x.id + ":" + x.total).join(",");
+  const seats = seatStates(s);
+  // A stand with seat states gets one tile per seat; the others share a scale.
+  const unit = tileUnit(stands.filter((x) => !seats.has(x.id)));
+  const unitOf = (stand) => (seats.has(stand.id) ? 1 : unit);
+  const key = unit + "|" + stands.map((x) => x.id + ":" + x.total + ":" + seats.has(x.id)).join(",");
   if (holder.dataset.key !== key) {
     clear(holder);
     standNodes.clear();
@@ -423,9 +449,9 @@ function renderStands(s) {
       bar.className = "seg";
       bar.setAttribute("role", "presentation");
       const grid = document.createElement("div");
-      grid.className = "stand-tiles";
+      grid.className = seats.has(stand.id) ? "stand-tiles numbered" : "stand-tiles";
       const tiles = [];
-      for (let i = 0; i < Math.ceil(stand.total / unit); i++) {
+      for (let i = 0; i < Math.ceil(stand.total / unitOf(stand)); i++) {
         const tile = document.createElement("span");
         tile.className = "tile available";
         grid.appendChild(tile);
@@ -437,6 +463,7 @@ function renderStands(s) {
     }
   }
   const scale = $("tile-scale");
+  $("tile-seats").hidden = seats.size === 0;
   scale.hidden = unit === 1;
   if (unit > 1) {
     scale.textContent = "One tile is " + unit + " tickets and shows what most of them are. The bar counts every ticket.";
@@ -455,12 +482,19 @@ function renderStands(s) {
     node.counts.textContent = fmt(stand.sold) + " sold (" + percent(sold, stand.total) + "%), " + fmt(stand.held) + " held, "
       + fmt(stand.available) + " available of " + fmt(stand.total) + (ofYours.length ? ". Yours: " + ofYours.join(", ") + "." : "");
     renderBar(node.bar, [{ cls: "s-sold", n: sold }, { cls: "s-held", n: held }, { cls: "s-track", n: Math.max(0, stand.total - sold - held) }]);
-    const cuts = tileCuts(stand.total, sold, held, unit);
-    const ownSold = Math.ceil(yoursSold / unit);
-    const ownHeld = Math.ceil(yoursHeld / unit);
+    const states = seats.get(stand.id);
+    const cuts = tileCuts(stand.total, sold, held, unitOf(stand));
+    const ownSold = Math.ceil(yoursSold / unitOf(stand));
+    const ownHeld = Math.ceil(yoursHeld / unitOf(stand));
     node.tiles.forEach((tile, i) => {
-      const wanted = i < cuts.soldTiles ? (i >= cuts.soldTiles - ownSold ? "yours-sold" : "sold")
-        : i < cuts.heldEnd ? (i >= cuts.heldEnd - ownHeld ? "yours-held" : "held") : "available";
+      let wanted;
+      if (states) {
+        const state = states[i] === "S" ? "sold" : states[i] === "H" ? "held" : "available";
+        wanted = state !== "available" && yours.seats.has(i) ? "yours-" + state : state;
+      } else {
+        wanted = i < cuts.soldTiles ? (i >= cuts.soldTiles - ownSold ? "yours-sold" : "sold")
+          : i < cuts.heldEnd ? (i >= cuts.heldEnd - ownHeld ? "yours-held" : "held") : "available";
+      }
       if (tile.dataset.state !== wanted) {
         tile.dataset.state = wanted;
         tile.className = "tile " + wanted;

@@ -79,6 +79,7 @@ input[type="text"], input[type="search"], input[type="number"], input[type="emai
 textarea { min-height: 96px; resize: vertical; }
 input::placeholder, textarea::placeholder { color: var(--r-muted); opacity: 1; }
 input:disabled { cursor: not-allowed; opacity: 0.6; }
+input:read-only:not([type="checkbox"], [type="radio"]) { background: var(--r-sunk); color: var(--r-muted); cursor: default; }
 fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px; }
 .message { margin: 8px 0 0; min-height: 1.5em; }
@@ -174,7 +175,7 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .facts .fine { color: var(--r-muted); }
 .about p { margin: 6px 0 0; max-width: 62ch; }
 .about p.muted { font-style: normal; }
-#choose { display: grid; gap: 20px; margin-top: 8px; }
+#choose { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; margin-top: 8px; }
 .cats { display: grid; gap: 10px; }
 .cat {
   display: grid; grid-template-columns: auto 1fr auto; gap: 2px 14px; align-items: center; padding: 14px 16px; margin: 0; cursor: pointer;
@@ -198,6 +199,45 @@ legend { font-weight: 700; font-size: 1.0625rem; padding: 0; margin-bottom: 10px
 .stepper input::-webkit-outer-spin-button, .stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 .stepper input:focus-visible { outline-offset: -3px; }
 .stepper button:focus-visible { outline-offset: -3px; }
+
+/* Seat map. The box scrolls on its own, so a wide row never makes the page scroll sideways. */
+.seat-mode { display: flex; flex-wrap: wrap; column-gap: 24px; margin: 0; }
+.seat-mode legend { font-weight: 600; font-size: 0.9375rem; padding: 0; }
+.seat-scroll {
+  overflow: auto; max-height: 26rem; margin-top: 8px; padding: 12px; background: var(--r-surface);
+  border: 1px solid var(--r-line); border-radius: 12px;
+}
+.stage {
+  position: sticky; left: 0; margin: 0 0 12px; padding-bottom: 4px; text-align: center; font-weight: 700; color: var(--r-muted);
+  border-bottom: 3px solid var(--r-field);
+}
+#seat-map { width: max-content; min-width: 100%; }
+.seat-row { display: flex; justify-content: center; align-items: center; gap: 4px; margin-top: 4px; }
+.row-name {
+  position: sticky; left: -12px; z-index: 1; flex: none; width: 32px; align-self: stretch; display: grid; place-items: center;
+  background: var(--r-surface); font-weight: 700; margin-right: auto;
+}
+.row-seats { display: flex; gap: 4px; margin-right: auto; }
+button.seat {
+  flex: none; width: 44px; height: 44px; padding: 0; border-radius: 8px 8px 4px 4px; border: 1.5px solid var(--r-field);
+  background: var(--r-surface); font-size: 0.875rem; font-weight: 600;
+}
+button.seat:hover:not([aria-disabled="true"]) { border-width: 3px; border-color: var(--r-brand); background: var(--r-brand-soft); }
+button.seat[aria-pressed="true"], button.seat[aria-pressed="true"]:hover:not([aria-disabled="true"]) {
+  background: var(--r-brand); border-color: var(--r-brand); color: var(--r-on-brand); font-weight: 800;
+  box-shadow: inset 0 0 0 2px var(--r-on-brand);
+}
+button.seat[aria-disabled="true"] {
+  cursor: not-allowed; color: var(--r-muted); border-color: var(--r-line); text-decoration: line-through;
+  background: repeating-linear-gradient(135deg, var(--r-sunk) 0 6px, var(--r-line) 6px 8px);
+}
+button.seat[aria-disabled="true"]:active { transform: none; }
+button.seat:focus-visible { outline-offset: 1px; }
+.seat-legend { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 0.875rem; }
+.seat-legend li { display: flex; align-items: center; gap: 6px; }
+.swatch { width: 16px; height: 16px; border-radius: 4px; border: 1.5px solid var(--r-field); }
+.swatch.picked { background: var(--r-brand); border-color: var(--r-brand); }
+.swatch.taken { border-color: var(--r-line); background: repeating-linear-gradient(135deg, var(--r-sunk) 0 3px, var(--r-line) 3px 5px); }
 
 /* Summary: sticky beside the content on a wide screen, a bar on the bottom edge of a phone */
 .summary { background: var(--r-surface); border: 1px solid var(--r-line); border-radius: 16px; padding: 20px; }

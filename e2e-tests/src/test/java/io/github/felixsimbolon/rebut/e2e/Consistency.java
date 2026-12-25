@@ -20,6 +20,8 @@ final class Consistency {
     /** How long Order's outbox, RabbitMQ and Notification may take after an order reached its final status. */
     private static final Duration NOTIFICATION_TIMEOUT = Duration.ofSeconds(Long.getLong("e2e.notificationSeconds", 90));
     private static final Duration POLL = Duration.ofMillis(500);
+    /** Refusals of seats, each of which leaves a REJECTED hold behind. */
+    private static final Set<String> SEATS_REFUSED = Set.of("SEATS_TAKEN", "NO_ADJACENT_SEATS");
 
     /** Statuses an order passes through on its way to a final one. */
     private static final Set<String> IN_FLIGHT =
@@ -75,9 +77,13 @@ final class Consistency {
             switch (order.status()) {
                 case "SOLD_OUT" -> assertHold(order, hold, "REJECTED");
                 case "FAILED" -> {
-                    assertThat(hold).as("hold of FAILED order %s", order.id()).isNull();
-                    assertThat(Db.holdOfOrder(order.id())).as("hold of FAILED order %s in any category", order.id())
-                            .isEmpty();
+                    if (SEATS_REFUSED.contains(order.failureReason())) {
+                        assertHold(order, hold, "REJECTED");
+                    } else {
+                        assertThat(hold).as("hold of FAILED order %s", order.id()).isNull();
+                        assertThat(Db.holdOfOrder(order.id())).as("hold of FAILED order %s in any category", order.id())
+                                .isEmpty();
+                    }
                 }
                 case "CONFIRMED" -> assertHold(order, hold, "CONFIRMED");
                 case "EXPIRED", "PAYMENT_FAILED", "REFUNDED", "CANCELLED" -> assertHold(order, hold, "EXPIRED", "RELEASED");
@@ -175,6 +181,16 @@ final class Consistency {
         assertThat(counters.held()).as("tickets held, total %d: %s", total, counters).isLessThanOrEqualTo(total);
         assertThat(counters.available() + counters.held() + counters.confirmed())
                 .as("available + held + confirmed, total %d: %s", total, counters).isEqualTo(total);
+        Db.seatState(categoryId).ifPresent(seats -> assertSeats(seats, total));
+    }
+
+    /** No seat is sold twice: each HELD or SOLD seat has one owner, and each owner has the seats it paid for. */
+    private static void assertSeats(Db.SeatState seats, int total) {
+        assertThat(seats.seats()).as("seat rows: %s", seats).isEqualTo(total);
+        assertThat(seats.available() + seats.held() + seats.sold()).as("AVAILABLE + HELD + SOLD: %s", seats)
+                .isEqualTo(total);
+        assertThat(seats.unowned()).as("taken seats without their hold: %s", seats).isZero();
+        assertThat(seats.shortHolds()).as("holds without all their seats: %s", seats).isZero();
     }
 
     private static void assertHold(Db.OrderRow order, Db.HoldRow hold, String... expectedStatuses) {

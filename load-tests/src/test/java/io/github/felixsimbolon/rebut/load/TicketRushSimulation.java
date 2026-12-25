@@ -68,6 +68,10 @@ import java.util.stream.Stream;
  * Order's answers under -DtargetP95 (for example 500ms); -DadmitRate is then only where it starts and may be left out.
  * Limits left out take the gateway's defaults. With -DbuyersCsv=<file> one line
  * per buyer (times, queue end, order outcome) is written when the simulation ends.
+ *
+ * <p>-Dreserved=true rushes numbered seats instead, 20 to a row: -DexactShare percent of the buyers (50 by default)
+ * each name neighbouring seats among the first -DfrontSeats (40), so they fight for the same ones, and the rest ask
+ * for the best available. A buyer who loses a seat ends as FAILED.
  */
 public class TicketRushSimulation extends Simulation {
 
@@ -87,6 +91,10 @@ public class TicketRushSimulation extends Simulation {
     private static final int MAX_RATE = Integer.getInteger("maxRate", 0);
     private static final String TARGET_P95 = System.getProperty("targetP95", "");
     private static final String BUYERS_CSV = System.getProperty("buyersCsv", "");
+    private static final boolean RESERVED = Boolean.getBoolean("reserved");
+    private static final int EXACT_SHARE = Integer.getInteger("exactShare", 50);
+    private static final int FRONT_SEATS = Integer.getInteger("frontSeats", 40);
+    private static final int SEATS_PER_ROW = 20;
 
     /** About how often a status page refreshes; faster polling turns the test into a read benchmark. */
     private static final Duration POLL = Duration.ofSeconds(1);
@@ -104,7 +112,8 @@ public class TicketRushSimulation extends Simulation {
     /** Turned away by Order's stock gate before any order row exists; kept apart from SOLD_OUT, which Inventory decided. */
     private static final String SOLD_OUT_AT_THE_DOOR = "SOLD_OUT_AT_THE_DOOR";
 
-    private record Target(String eventId, String categoryId) {
+    /** {@code frontSeats} is empty unless the run is over numbered seats. */
+    private record Target(String eventId, String categoryId, List<String> frontSeats) {
     }
 
     private static final Target TARGET = createTarget();
@@ -120,13 +129,31 @@ public class TicketRushSimulation extends Simulation {
 
     private final Iterator<Map<String, Object>> buyers = Stream.generate((Supplier<Map<String, Object>>) () -> {
         String buyer = "buyer-" + UUID.randomUUID();
+        int quantity = ThreadLocalRandom.current().nextInt(1, 5);
         return Map.<String, Object>of(
                 "buyer", buyer,
                 "auth", TestTokens.bearer(buyer),
                 "key", UUID.randomUUID().toString(),
-                "quantity", ThreadLocalRandom.current().nextInt(1, 5),
+                "quantity", quantity,
+                "seatOrder", RESERVED ? seatOrder(quantity) : "",
                 "paymentMethod", paymentMethod());
     }).iterator();
+
+    /** The body of one buyer's order for numbered seats: either neighbouring front seats by id, or the best free ones. */
+    private static String seatOrder(int quantity) {
+        ThreadLocalRandom random = ThreadLocalRandom.current();
+        String category = "{\"categoryId\":\"" + CATEGORY_ID + "\",";
+        List<String> front = TARGET.frontSeats();
+        if (random.nextInt(100) >= EXACT_SHARE) {
+            return category + "\"quantity\":" + quantity + ",\"bestAvailable\":true}";
+        }
+        int first = random.nextInt(front.size());
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < Math.min(quantity, front.size()); i++) {
+            ids.add("\"" + front.get((first + i) % front.size()) + "\"");
+        }
+        return category + "\"seatIds\":[" + String.join(",", ids) + "]}";
+    }
 
     /** Mostly successful payments, with a few of each way a payment can go differently. */
     private static String paymentMethod() {
@@ -179,7 +206,8 @@ public class TicketRushSimulation extends Simulation {
                 .post("/orders")
                 .header("Authorization", "#{auth}")
                 .header("Idempotency-Key", "#{key}")
-                .body(StringBody("{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":#{quantity}}"));
+                .body(StringBody(RESERVED ? "#{seatOrder}"
+                        : "{\"categoryId\":\"" + CATEGORY_ID + "\",\"quantity\":#{quantity}}"));
         if (withToken) {
             request = request.header("X-Admission-Token", "#{token}");
         }
@@ -316,8 +344,14 @@ public class TicketRushSimulation extends Simulation {
             HttpClient client = HttpClient.newHttpClient();
             String eventId = field(post(client, INVENTORY + "/admin/events",
                     "{\"name\":\"load-" + UUID.randomUUID() + "\"}", 201), "id");
+            // A layout whose last row may be short, so a reserved run has exactly TICKETS seats too.
+            String kind = RESERVED
+                    ? ",\"layout\":{\"rows\":" + (TICKETS + SEATS_PER_ROW - 1) / SEATS_PER_ROW + ",\"seatsPerRow\":"
+                            + SEATS_PER_ROW + "}"
+                    : "";
             String categoryId = field(post(client, INVENTORY + "/admin/events/" + eventId + "/categories",
-                    "{\"name\":\"general\",\"total\":" + TICKETS + ",\"price\":150000}", 201), "id");
+                    "{\"name\":\"general\",\"total\":" + TICKETS + ",\"price\":150000" + kind + "}", 201), "id");
+            List<String> frontSeats = RESERVED ? frontSeats(client, eventId, categoryId) : List.of();
             if (WAITING_ROOM) {
                 post(client, MANAGEMENT + "/actuator/waitingroom/" + eventId, roomSettings(), 200);
             }
@@ -326,14 +360,29 @@ public class TicketRushSimulation extends Simulation {
             Files.createDirectories(runFile.getParent());
             Files.writeString(runFile, "category=" + categoryId + "\nevent=" + eventId + "\ntotal=" + TICKETS
                     + "\nbuyers=" + BUYERS + "\nrampSeconds=" + RAMP_SECONDS + "\nwaitingRoom=" + WAITING_ROOM
-                    + "\nadmitRate=" + ADMIT_RATE + "\nopensAtDelay=" + OPENS_AT_DELAY + "\nadaptive=" + ADAPTIVE + "\n");
-            return new Target(eventId, categoryId);
+                    + "\nadmitRate=" + ADMIT_RATE + "\nopensAtDelay=" + OPENS_AT_DELAY + "\nadaptive=" + ADAPTIVE
+                    + "\nreserved=" + RESERVED + "\n");
+            return new Target(eventId, categoryId, frontSeats);
         } catch (IOException e) {
             throw new IllegalStateException("Could not create the category for the load test", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);
         }
+    }
+
+    /** The ids of the first seats of the map, which lists row A first. */
+    private static List<String> frontSeats(HttpClient client, String eventId, String categoryId)
+            throws IOException, InterruptedException {
+        String url = INVENTORY + "/events/" + eventId + "/categories/" + categoryId + "/seats";
+        HttpResponse<String> response = client.send(HttpRequest.newBuilder(URI.create(url)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        List<String> ids = Pattern.compile("\"id\"\\s*:\\s*\"([^\"]+)\"").matcher(response.body()).results()
+                .map(match -> match.group(1)).limit(FRONT_SEATS).toList();
+        if (response.statusCode() != 200 || ids.isEmpty()) {
+            throw new IllegalStateException("GET " + url + " answered " + response.statusCode() + ": " + response.body());
+        }
+        return ids;
     }
 
     private static String roomSettings() {

@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
@@ -83,9 +84,13 @@ class ConcurrencyTests extends HoldTestBase {
                     return null;
                 });
             }
-            runAtOnce(work);
-            running.set(false);
-            checker.get();
+            try {
+                runAtOnce(work);
+            } finally {
+                // Otherwise a failed task leaves the checker looping and close() waiting for it for ever.
+                running.set(false);
+            }
+            checker.get(60, TimeUnit.SECONDS);
         }
 
         assertThat(violations).isEmpty();
@@ -148,8 +153,13 @@ class ConcurrencyTests extends HoldTestBase {
             }
             start.countDown();
             List<T> results = new ArrayList<>();
-            for (Future<T> future : futures) {
-                results.add(future.get());
+            try {
+                for (Future<T> future : futures) {
+                    results.add(future.get(60, TimeUnit.SECONDS));
+                }
+            } finally {
+                // Interrupts whatever is still stuck after a failure, so that close() returns.
+                pool.shutdownNow();
             }
             return results;
         }

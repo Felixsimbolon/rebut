@@ -53,7 +53,7 @@ class AdminControllerTests {
 
     @Test
     void everyBodyReachesTheProxyWithItsFieldsSplitOut() throws Exception {
-        when(proxy.createCategory(EVENT, "Floor", 50, 150000L)).thenReturn(new Proxied(201, "{}", null));
+        when(proxy.createCategory(EVENT, "Floor", 50, 150000L, null)).thenReturn(new Proxied(201, "{}", null));
         when(proxy.updateCategory(CATEGORY, "VIP", null, 10)).thenReturn(new Proxied(200, "{}", null));
         when(proxy.createEvent(eq("Jazz"), any())).thenReturn(new Proxied(201, "{}", null));
         when(proxy.editEvent(eq(EVENT), any())).thenReturn(new Proxied(200, "{}", null));

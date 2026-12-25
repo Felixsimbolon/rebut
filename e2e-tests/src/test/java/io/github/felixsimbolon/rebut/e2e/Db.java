@@ -28,12 +28,23 @@ final class Db {
     record Counters(int total, int available, long held, long confirmed) {
     }
 
+    /**
+     * One reserved category's seats, read in a single statement. {@code unowned} counts HELD or SOLD seats whose hold
+     * is not a live or confirmed hold of the category, and {@code shortHolds} counts such holds that do not have as
+     * many seats as their quantity.
+     */
+    record SeatState(long seats, long available, long held, long sold, long unowned, long shortHolds) {
+    }
+
     private Db() {
     }
 
     static Counters counters(UUID categoryId) {
         return inventory("""
-                SELECT c.total, c.available,
+                SELECT c.total,
+                       CASE c.kind WHEN 'RESERVED'
+                           THEN (SELECT count(*) FROM seat s WHERE s.category_id = c.id AND s.status = 'AVAILABLE')
+                           ELSE c.available END,
                        COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'HELD'), 0),
                        COALESCE(SUM(h.quantity) FILTER (WHERE h.status = 'CONFIRMED'), 0)
                 FROM ticket_category c LEFT JOIN hold h ON h.category_id = c.id
@@ -44,6 +55,30 @@ final class Db {
                 throw new AssertionError("Category " + categoryId + " not found in inventory_db");
             }
             return new Counters(rs.getInt(1), rs.getInt(2), rs.getLong(3), rs.getLong(4));
+        });
+    }
+
+    /** Empty for a general category, which has no seats. */
+    static Optional<SeatState> seatState(UUID categoryId) {
+        return inventory("""
+                SELECT c.kind,
+                       (SELECT count(*) FROM seat s WHERE s.category_id = c.id),
+                       (SELECT count(*) FROM seat s WHERE s.category_id = c.id AND s.status = 'AVAILABLE'),
+                       (SELECT count(*) FROM seat s WHERE s.category_id = c.id AND s.status = 'HELD'),
+                       (SELECT count(*) FROM seat s WHERE s.category_id = c.id AND s.status = 'SOLD'),
+                       (SELECT count(*) FROM seat s
+                         LEFT JOIN hold h ON h.id = s.hold_id AND h.category_id = s.category_id
+                              AND h.status = CASE s.status WHEN 'HELD' THEN 'HELD' ELSE 'CONFIRMED' END
+                         WHERE s.category_id = c.id AND s.status <> 'AVAILABLE' AND h.id IS NULL),
+                       (SELECT count(*) FROM hold h WHERE h.category_id = c.id AND h.status IN ('HELD', 'CONFIRMED')
+                              AND h.quantity <> (SELECT count(*) FROM seat s WHERE s.hold_id = h.id))
+                FROM ticket_category c WHERE c.id = ?
+                """, categoryId, rs -> {
+            if (!rs.next() || !rs.getString(1).equals("RESERVED")) {
+                return Optional.empty();
+            }
+            return Optional.of(new SeatState(rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5), rs.getLong(6),
+                    rs.getLong(7)));
         });
     }
 

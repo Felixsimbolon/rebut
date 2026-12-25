@@ -214,7 +214,10 @@ function buildCategories() {
     };
     const name = field("Name", "text", category.name);
     const price = field("Price, whole rupiah", "number", category.price, 1);
-    const total = field("Total tickets", "number", category.total, 1);
+    const reserved = category.kind === "RESERVED";
+    const total = field(reserved ? "Numbered seats" : "Total tickets", "number", category.total, 1);
+    // A reserved category's total is its number of seats, which Inventory does not let anyone change.
+    total.readOnly = reserved;
     const counts = el("dl", "counts");
     const stat = (label, key) => {
       const wrap = el("div");
@@ -325,6 +328,27 @@ function setNote(card, message, isError) {
   card.message.className = isError ? "message error" : "message";
 }
 
+// The same limits as Inventory's, so a layout it would refuse is explained before it is sent.
+const MAX_ROW = 100;
+const MAX_SEATS = 2000;
+
+function paintLayout() {
+  const reserved = $("add-reserved").checked;
+  $("add-layout").hidden = !reserved;
+  $("add-total-field").hidden = reserved;
+  $("add-total").required = !reserved;
+  for (const id of ["add-rows", "add-per-row"]) $(id).required = reserved;
+  const seats = Number($("add-rows").value) * Number($("add-per-row").value);
+  $("add-layout-hint").textContent = whole(seats)
+    ? plural(seats, "seat") + " in all. Row A is nearest the stage."
+    : "Row A is nearest the stage.";
+}
+
+$("add-reserved").addEventListener("change", paintLayout);
+$("add-rows").addEventListener("input", paintLayout);
+$("add-per-row").addEventListener("input", paintLayout);
+paintLayout();
+
 $("add-category").addEventListener("submit", async (event) => {
   event.preventDefault();
   if (!detail) return;
@@ -332,11 +356,24 @@ $("add-category").addEventListener("submit", async (event) => {
   const price = Number($("add-price").value);
   const total = Number($("add-total").value);
   if (!name) return setMessage("add-message", "Give the category a name.", true);
-  if (!whole(price) || !whole(total)) return setMessage("add-message", "The price and the total are whole numbers of at least 1.", true);
+  let body;
+  if ($("add-reserved").checked) {
+    const rows = Number($("add-rows").value);
+    const seatsPerRow = Number($("add-per-row").value);
+    if (!whole(price)) return setMessage("add-message", "The price is a whole number of at least 1.", true);
+    if (!whole(rows) || !whole(seatsPerRow) || rows > MAX_ROW || seatsPerRow > MAX_ROW || rows * seatsPerRow > MAX_SEATS) {
+      return setMessage("add-message", "Rows and seats per row are 1 to " + MAX_ROW + ", with at most " + MAX_SEATS + " seats in all.", true);
+    }
+    body = { name, price, layout: { rows, seatsPerRow, section: text("add-section") } };
+  } else {
+    if (!whole(price) || !whole(total)) return setMessage("add-message", "The price and the total are whole numbers of at least 1.", true);
+    body = { name, total, price };
+  }
   setMessage("add-message", "Adding the category.", false);
-  const res = await api.createCategory(detail.id, { name, total, price });
+  const res = await api.createCategory(detail.id, body);
   if (res.status === 201) {
-    for (const id of ["add-name", "add-price", "add-total"]) $(id).value = "";
+    for (const id of ["add-name", "add-price", "add-total", "add-rows", "add-per-row", "add-section"]) $(id).value = "";
+    paintLayout();
     setMessage("add-message", "Added " + name + ".", false);
     say("Added " + name + ".");
     await loadDetail();

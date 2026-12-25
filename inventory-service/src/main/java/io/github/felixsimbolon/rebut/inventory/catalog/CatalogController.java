@@ -5,7 +5,11 @@ import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Change;
 import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Details;
 import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.EventListing;
 import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.EventPatch;
+import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.Layout;
+import io.github.felixsimbolon.rebut.inventory.catalog.CatalogRepository.SeatView;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Positive;
@@ -36,19 +40,32 @@ class CatalogController {
 
     private static final int MAX_PLACE = 120;
     private static final int MAX_DESCRIPTION = 2000;
+    private static final int MAX_ROWS = 100;
+    private static final int MAX_SEATS_PER_ROW = 100;
+    /** The seat map is drawn as one button per seat, so a category is kept to a size a page can draw. */
+    private static final int MAX_SEATS = 2000;
 
     record CreateEvent(@NotBlank String name, @Size(max = MAX_PLACE) String venue, @Size(max = MAX_PLACE) String city,
             Instant startsAt, @Size(max = MAX_DESCRIPTION) String description) {
     }
 
-    record CreateCategory(@NotBlank String name, @Positive int total, @Positive long price) {
+    /**
+     * With a layout the category is reserved and its total is the number of seats: every seat of the layout, or the
+     * total sent, which may leave the last row short. Without a layout total is needed.
+     */
+    record CreateCategory(@NotBlank String name, @Positive Integer total, @Positive long price,
+            @Valid SeatLayout layout) {
+    }
+
+    record SeatLayout(@Min(1) @Max(MAX_ROWS) int rows, @Min(1) @Max(MAX_SEATS_PER_ROW) int seatsPerRow,
+            @Size(max = 40) @Pattern(regexp = "\\P{Cntrl}*") String section) {
     }
 
     /** A field left out stays as it is; one that is sent must be usable. */
     record EditCategory(@Pattern(regexp = ".*\\S.*") String name, @Positive Long price, @Positive Integer total) {
     }
 
-    record Available(UUID categoryId, int available, String name) {
+    record Available(UUID categoryId, int available, String name, String kind) {
     }
 
     record Message(String message) {
@@ -85,8 +102,27 @@ class CatalogController {
 
     @PostMapping("/admin/events/{eventId}/categories")
     ResponseEntity<Category> createCategory(@PathVariable UUID eventId, @Valid @RequestBody CreateCategory request) {
+        SeatLayout layout = request.layout();
+        if (layout == null && request.total() == null) {
+            throw badRequest("Send a total, or a layout for reserved seats");
+        }
+        int seats = 0;
+        if (layout != null) {
+            int places = layout.rows() * layout.seatsPerRow();
+            seats = request.total() != null ? request.total() : places;
+            if (seats > places || seats <= places - layout.seatsPerRow()) {
+                throw badRequest("A layout of " + layout.rows() + " rows of " + layout.seatsPerRow() + " holds "
+                        + (places - layout.seatsPerRow() + 1) + " to " + places + " seats, not " + seats);
+            }
+            if (seats > MAX_SEATS) {
+                throw badRequest("A reserved category can have at most " + MAX_SEATS + " seats");
+            }
+        }
         try {
-            Category category = catalog.createCategory(eventId, request.name(), request.total(), request.price());
+            Category category = layout == null
+                    ? catalog.createCategory(eventId, request.name(), request.total(), request.price())
+                    : catalog.createReservedCategory(eventId, request.name(), request.price(), new Layout(layout.rows(),
+                            layout.seatsPerRow(), layout.section() == null ? "" : layout.section().strip(), seats));
             // The insert has committed (no surrounding transaction), so a reader that misses now sees it.
             cache.evict(eventId);
             return ResponseEntity.created(URI.create("/events/" + eventId + "/categories")).body(category);
@@ -215,6 +251,9 @@ class CatalogController {
         if (catalog.category(categoryId).isEmpty()) {
             throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Category " + categoryId + " not found");
         }
+        if (catalog.category(categoryId).get().reserved()) {
+            throw new Conflict("The total of a reserved category is its number of seats and cannot be changed");
+        }
         CatalogRepository.Committed committed = catalog.committed(categoryId);
         throw new Conflict("Cannot set the total to " + request.total() + ": " + committed.held() + " tickets are held and "
                 + committed.sold() + " are sold, so the total cannot go below " + (committed.held() + committed.sold()));
@@ -231,6 +270,7 @@ class CatalogController {
         UUID event = eventId.orElseThrow(
                 () -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category " + categoryId + " not found"));
         cache.evict(event);
+        cache.evictSeatMap(event, categoryId);
         return ResponseEntity.noContent().build();
     }
 
@@ -247,7 +287,7 @@ class CatalogController {
     @GetMapping("/admin/categories/{categoryId}/available")
     Available available(@PathVariable UUID categoryId) {
         return catalog.category(categoryId)
-                .map(category -> new Available(category.id(), category.available(), category.name()))
+                .map(category -> new Available(category.id(), category.available(), category.name(), category.kind()))
                 .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "Category " + categoryId + " not found"));
     }
 
@@ -259,5 +299,13 @@ class CatalogController {
             }
             return catalog.categoriesOf(eventId);
         });
+    }
+
+    /** For the seat map. Cached for a few seconds: a hold always checks the database, never this. */
+    @GetMapping("/events/{eventId}/categories/{categoryId}/seats")
+    List<SeatView> seats(@PathVariable UUID eventId, @PathVariable UUID categoryId) {
+        return cache.seatMap(eventId, categoryId, () -> catalog.seatMap(eventId, categoryId).orElseThrow(
+                () -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                        "Event " + eventId + " has no reserved category " + categoryId)));
     }
 }

@@ -71,6 +71,14 @@ class HttpInventoryStockTests {
     }
 
     @Test
+    void aReservedCategoryHasNoCount() throws Exception {
+        HttpInventoryStock inventory = inventory(200,
+                "{\"categoryId\":\"" + CATEGORY + "\",\"available\":42,\"kind\":\"RESERVED\"}", Duration.ofSeconds(2));
+
+        assertThat(inventory.available(CATEGORY)).isEmpty();
+    }
+
+    @Test
     void anUnknownCategoryIsEmpty() throws Exception {
         assertThat(inventory(404, "{}", Duration.ofSeconds(2)).available(CATEGORY)).isEmpty();
     }

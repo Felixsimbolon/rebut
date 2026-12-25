@@ -154,10 +154,25 @@ class AdminProxyTests {
     }
 
     @Test
+    void creatingAReservedCategorySendsItsLayoutAndNoTotal() throws Exception {
+        when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{}"));
+
+        proxy.createCategory(EVENT, "Stalls", null, 150000L, new AdminProxy.Layout(4, 10, "Floor"));
+
+        ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
+        verify(http).post(eq(INVENTORY + "/admin/events/" + EVENT + "/categories"), body.capture(), eq(Map.of()));
+        JsonNode category = sent(body);
+        assertThat(category.has("total")).isFalse();
+        assertThat(category.path("layout").path("rows").asInt()).isEqualTo(4);
+        assertThat(category.path("layout").path("seatsPerRow").asInt()).isEqualTo(10);
+        assertThat(category.path("layout").path("section").asString()).isEqualTo("Floor");
+    }
+
+    @Test
     void creatingACategorySendsNameTotalAndPrice() throws Exception {
         when(http.post(anyString(), anyString(), anyMap())).thenReturn(reply(201, "{}"));
 
-        proxy.createCategory(EVENT, "Floor", 50, 150000L);
+        proxy.createCategory(EVENT, "Floor", 50, 150000L, null);
 
         ArgumentCaptor<String> body = ArgumentCaptor.forClass(String.class);
         verify(http).post(eq(INVENTORY + "/admin/events/" + EVENT + "/categories"), body.capture(), eq(Map.of()));
@@ -169,10 +184,12 @@ class AdminProxyTests {
 
     @Test
     void aCategoryWithoutAPositiveTotalOrPriceIsRefusedBeforeInventory() {
-        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 0, 10L)).hasMessageContaining("total");
-        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", null, 10L)).hasMessageContaining("total");
-        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, 0L)).hasMessageContaining("price");
-        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, null)).hasMessageContaining("price");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 0, 10L, null)).hasMessageContaining("total");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", null, 10L, null)).hasMessageContaining("total");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, 0L, null)).hasMessageContaining("price");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", 5, null, null)).hasMessageContaining("price");
+        assertThatThrownBy(() -> proxy.createCategory(EVENT, "Floor", null, 10L, new AdminProxy.Layout(0, 5, null)))
+                .hasMessageContaining("Rows");
         verifyNoInteractions(http);
     }
 

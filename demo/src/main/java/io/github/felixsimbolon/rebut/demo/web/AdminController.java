@@ -1,6 +1,7 @@
 package io.github.felixsimbolon.rebut.demo.web;
 
 import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
+import io.github.felixsimbolon.rebut.demo.admin.AdminProxy.Layout;
 import jakarta.servlet.http.HttpServletRequest;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -22,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 @RequestMapping("/api/admin")
 class AdminController {
 
-    record NewCategory(String name, Integer total, Long price) {
+    record NewCategory(String name, Integer total, Long price, Layout layout) {
     }
 
     record CategoryChange(String name, Long price, Integer total) {
@@ -77,7 +78,8 @@ class AdminController {
 
     @PostMapping("/events/{eventId}/categories")
     ResponseEntity<String> createCategory(@PathVariable UUID eventId, @RequestBody NewCategory body) {
-        return Forwarded.call(() -> proxy.createCategory(eventId, body.name(), body.total(), body.price()));
+        return Forwarded.call(
+                () -> proxy.createCategory(eventId, body.name(), body.total(), body.price(), body.layout()));
     }
 
     @PatchMapping("/categories/{categoryId}")

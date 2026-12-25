@@ -57,10 +57,11 @@ class PurchaseFlow {
     void on(InventoryEvent event) {
         UUID id = event.orderId();
         boolean applied = switch (event) {
-            case TicketsHeld held -> orders.markHeld(id, held.expiresAt(), held.amount());
+            case TicketsHeld held -> orders.markHeld(id, held.expiresAt(), held.amount(), held.seats());
             case HoldRejected rejected -> switch (rejected.reason()) {
                 case SOLD_OUT -> orders.transition(id, SOLD_OUT, PENDING);
-                case UNKNOWN_CATEGORY, INVALID_QUANTITY -> orders.markFailed(id, rejected.reason().name());
+                case UNKNOWN_CATEGORY, INVALID_QUANTITY, SEATS_TAKEN, NO_ADJACENT_SEATS, INVALID_SEATS ->
+                        orders.markFailed(id, rejected.reason().name());
             };
             // Not from CONFIRMING: the confirm is already on its way and Inventory decides.
             // From PENDING too, so an expiry that overtakes its TicketsHeld cannot leave the order HELD forever.

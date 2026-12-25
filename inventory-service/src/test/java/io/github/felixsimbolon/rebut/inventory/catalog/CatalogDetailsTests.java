@@ -38,7 +38,7 @@ class CatalogDetailsTests {
 
     @BeforeEach
     void emptyDatabase() {
-        jdbc.sql("TRUNCATE hold, ticket_category, event, outbox, inbox").update();
+        jdbc.sql("TRUNCATE seat, hold, ticket_category, event, outbox, inbox").update();
     }
 
     @Test
