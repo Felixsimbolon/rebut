@@ -14,6 +14,7 @@ import io.github.felixsimbolon.rebut.demo.admin.AdminProxy;
 import io.github.felixsimbolon.rebut.demo.buy.BuyerProxy;
 import io.github.felixsimbolon.rebut.demo.buy.PaymentProxy;
 import io.github.felixsimbolon.rebut.demo.buy.StreamRelay;
+import io.github.felixsimbolon.rebut.demo.buy.TicketProxy;
 import io.github.felixsimbolon.rebut.demo.docker.Containers;
 import io.github.felixsimbolon.rebut.demo.identity.IdentityClient;
 import io.github.felixsimbolon.rebut.demo.identity.SimTokens;
@@ -45,6 +46,8 @@ class LockedControlsTests {
     SimTokens tokens;
     @MockitoBean
     BuyerProxy buyer;
+    @MockitoBean
+    TicketProxy ticketProxy;
     @MockitoBean
     PaymentProxy payments;
     @MockitoBean

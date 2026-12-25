@@ -256,7 +256,7 @@ public class BuyerProxy {
     }
 
     /** Empty means none. The message never repeats the address, because a refusal can end up in a log. */
-    private static String email(String given) {
+    static String email(String given) {
         if (given == null || given.isBlank()) {
             return null;
         }
@@ -279,12 +279,12 @@ public class BuyerProxy {
         return props.gatewayUrl() + "/events/" + eventId + "/queue";
     }
 
-    private static Map<String, String> who(Buyer buyer) throws IOException, InterruptedException {
+    static Map<String, String> who(Buyer buyer) throws IOException, InterruptedException {
         return Map.of("Authorization", "Bearer " + buyer.token().value());
     }
 
     /** A public read carries no token, only the address the gateway counts it against. */
-    private static Map<String, String> from(String address) {
+    static Map<String, String> from(String address) {
         return Map.of("X-Forwarded-For", address);
     }
 
@@ -296,7 +296,7 @@ public class BuyerProxy {
         return "you-" + visitorId;
     }
 
-    private static Proxied forward(Reply reply) {
+    static Proxied forward(Reply reply) {
         return new Proxied(reply.status(), reply.body(), reply.retryAfter());
     }
 
