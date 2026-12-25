@@ -356,6 +356,35 @@ button.seat:focus-visible { outline-offset: 1px; }
 #o-ticket { margin: 12px 0; }
 #o-ticket .eticket { box-shadow: none; }
 
+/* My tickets and resale. A ticket's actions sit inside its card; the offers are plain rows under the choice form. */
+.claim-form { margin: 0 0 24px; max-width: 640px; }
+.claim-form .message { margin-bottom: 0; }
+.resale { display: grid; gap: 8px; margin: 8px 0 24px; }
+.resale > p { margin: 0; }
+.offers { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.offer {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; align-items: center; padding: 12px 16px;
+  background: var(--r-surface); border: 1px solid var(--r-line); border-radius: 12px;
+}
+.offer p { margin: 0; overflow-wrap: anywhere; }
+.offer-name { font-weight: 700; }
+#purchase-list .offer { grid-template-columns: minmax(0, 1fr) auto; }
+/* On a phone the price and the button go under the name, so neither squeezes it. */
+@media (max-width: 479px) {
+  #resale-list .offer { grid-template-columns: minmax(0, 1fr) auto; }
+  #resale-list .offer > div { grid-column: 1 / -1; }
+}
+.ticket-actions { display: grid; gap: 8px; min-width: 0; }
+.ticket-actions p, .ticket-actions .row { margin: 0; }
+.sell-form { display: grid; gap: 6px; max-width: 320px; }
+.sell-form label { margin: 0; }
+.sell-form .hint { margin: 0; }
+.claim-box { display: grid; gap: 6px; padding: 12px; background: var(--r-brand-soft); border: 1.5px solid var(--r-brand); border-radius: 12px; min-width: 0; }
+.claim-box label { margin: 0; }
+.claim-box .btn { justify-self: start; }
+.claim-code { font-size: clamp(1rem, 5vw, 1.375rem); font-weight: 800; letter-spacing: 0.05em; overflow-wrap: anywhere; }
+.resale-panel { max-width: 560px; }
+
 /* Manage events */
 .admin-head { max-width: 1120px; margin: 0 auto; padding: 24px 16px 4px; }
 .admin-head p { margin: 6px 0 0; max-width: 62ch; }

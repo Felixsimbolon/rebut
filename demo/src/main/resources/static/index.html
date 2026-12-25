@@ -25,6 +25,7 @@
         <ul class="rb-links">
           <li><a href="./" data-nav="buy" aria-current="page">Buy tickets</a></li>
           <li><a href="./#orders" data-nav="orders">My orders</a></li>
+          <li><a href="./#tickets" data-nav="tickets">My tickets</a></li>
           <li><a href="admin.html">Manage events</a></li>
           <li><a href="rush.html">Load test</a></li>
         </ul>
@@ -135,6 +136,12 @@
             </div>
             <p id="choose-message" class="message" role="status"></p>
           </form>
+          <section id="resale-box" class="resale" aria-labelledby="resale-h" hidden>
+            <h2 id="resale-h">Resale tickets</h2>
+            <p class="muted">Tickets other buyers are selling, priced within the resale cap.</p>
+            <p id="resale-message" class="message" role="status"></p>
+            <ul id="resale-list" class="offers"></ul>
+          </section>
         </div>
         <aside id="summary" class="summary" aria-labelledby="summary-h" hidden>
           <h2 id="summary-h">Your order</h2>
@@ -207,6 +214,7 @@
             </form>
             <p id="o-limit" class="message error" role="status"></p>
             <div id="o-ticket" hidden></div>
+            <p id="o-mine" hidden><a href="#tickets">Open My tickets</a> to send one to a friend or put it up for resale.</p>
             <div class="row">
               <button type="button" id="o-cancel" class="btn danger" hidden>Cancel this order</button>
               <button type="button" id="o-again" class="btn quiet" hidden>Buy again</button>
@@ -233,6 +241,69 @@
         </div>
       </div>
       <ul id="order-list" class="tickets"></ul>
+    </section>
+
+    <section id="view-tickets" class="view wrap" aria-labelledby="tickets-h" hidden>
+      <div class="head-row">
+        <h1 id="tickets-h" tabindex="-1">My tickets</h1>
+        <button type="button" id="tickets-refresh" class="btn quiet small">Refresh</button>
+      </div>
+      <p class="muted">One card per ticket. Send one to someone with a claim code, or put it up for resale. Emails about that go to your account's address, if it has one.</p>
+      <div id="tickets-gate" class="gate" hidden>
+        <p><strong>Log in to see your tickets.</strong> A ticket you were sent is claimed here too.</p>
+        <div class="row">
+          <a id="tickets-login" class="btn accent" href="login.html">Log in</a>
+          <a id="tickets-signup" class="btn quiet" href="signup.html">Sign up</a>
+        </div>
+      </div>
+      <form id="claim-form" class="claim-form" novalidate>
+        <label for="claim-code">Claim code of a ticket someone sent you</label>
+        <div class="code-field">
+          <input id="claim-code" type="text" autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="64" placeholder="XXXX-XXXX-XXXX-XXXX">
+          <button type="submit" id="claim-go" class="btn">Claim ticket</button>
+        </div>
+        <p id="claim-message" class="message" role="status"></p>
+      </form>
+      <section id="purchase-box" class="resale" aria-labelledby="purchase-h" hidden>
+        <h2 id="purchase-h">Resale purchases</h2>
+        <ul id="purchase-list" class="offers"></ul>
+      </section>
+      <p id="tickets-state" class="state-line" role="status">Loading your tickets.</p>
+      <ul id="ticket-list" class="tickets"></ul>
+    </section>
+
+    <section id="view-resale" class="view wrap" aria-labelledby="resale-view-h" hidden>
+      <a class="back" href="#tickets">My tickets</a>
+      <h1 id="resale-view-h" tabindex="-1">Buy a resale ticket</h1>
+      <p id="r-state" class="state-line" role="status"></p>
+      <div id="resale-gate" class="gate" hidden>
+        <p><strong>Log in to see this purchase.</strong> It is kept with your account.</p>
+        <div class="row">
+          <a id="resale-login" class="btn accent" href="login.html">Log in</a>
+          <a id="resale-signup" class="btn quiet" href="signup.html">Sign up</a>
+        </div>
+      </div>
+      <div id="r-panel" class="panel resale-panel" hidden>
+        <p id="r-status-line" tabindex="-1"><span id="r-status" class="chip"></span></p>
+        <p id="r-explain"></p>
+        <p id="r-hold" class="hold-line" hidden><span>Reservation ends in</span> <strong id="r-timer" class="hold" role="timer">0:00</strong> <span id="r-until"></span></p>
+        <dl class="numbers">
+          <dt>Event</dt><dd id="r-event"></dd>
+          <dt>Ticket</dt><dd id="r-ticket"></dd>
+          <dt>Price</dt><dd id="r-price"></dd>
+        </dl>
+        <form id="r-pay" hidden>
+          <fieldset id="r-cards" class="methods">
+            <legend>Pay with a test card</legend>
+          </fieldset>
+          <button type="submit" id="r-pay-go" class="btn accent big">Pay with this test card</button>
+        </form>
+        <p id="r-message" class="message error" role="status"></p>
+        <div class="row">
+          <a id="r-mine" class="btn quiet" href="#tickets" hidden>See it in My tickets</a>
+          <a id="r-back" class="btn quiet" href="#events" hidden>Back to the event</a>
+        </div>
+      </div>
     </section>
   </main>
 

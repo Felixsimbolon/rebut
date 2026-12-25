@@ -14,7 +14,7 @@ class StaticPagesTests {
     private static final List<String> PAGES = List.of("index.html", "admin.html", "rush.html");
     private static final List<String> OWN_FILES = List.of("index.html", "admin.html", "rush.html", "login.html", "signup.html", "pay.html",
             "store.js", "admin.js", "common.js", "nav.js", "fixture-store.js", "app.css", "app.js", "buy.js", "fixture.js", "site.css",
-            "store.css", "poster.js", "account.js", "auth.js", "pay.js", "cards.js", "timeline.js");
+            "store.css", "poster.js", "account.js", "auth.js", "pay.js", "cards.js", "timeline.js", "tickets.js");
 
     private static String read(String name) throws IOException {
         try (InputStream in = StaticPagesTests.class.getResourceAsStream("/static/" + name)) {
@@ -24,10 +24,11 @@ class StaticPagesTests {
     }
 
     @Test
-    void everyPageHasTheSameFourNavLinksAndMarksItself() throws IOException {
+    void everyPageHasTheSameNavLinksAndMarksItself() throws IOException {
         for (String page : PAGES) {
             String html = read(page);
-            assertThat(html).as(page).contains("href=\"./\"").contains("href=\"./#orders\"").contains("href=\"admin.html\"").contains("href=\"rush.html\"");
+            assertThat(html).as(page).contains("href=\"./\"").contains("href=\"./#orders\"")
+                    .contains("href=\"./#tickets\"").contains("href=\"admin.html\"").contains("href=\"rush.html\"");
             assertThat(html).as(page).contains("href=\"site.css\"").contains("class=\"rb-header\"");
             assertThat(html).as(page).contains("src=\"nav.js\"");
             assertThat(html.split("aria-current=\"page\"", -1)).as(page + " marks one current page").hasSize(2);
@@ -142,7 +143,7 @@ class StaticPagesTests {
     void theStoreFormatsPricesAsRupiahAndKeepsItsStatusRegions() throws IOException {
         assertThat(read("common.js")).contains("currency: \"IDR\"").contains("\"id-ID\"");
         String html = read("index.html");
-        for (String id : List.of("events-state", "orders-state", "event-state", "o-limit", "q-limit", "choose-message", "live")) {
+        for (String id : List.of("events-state", "orders-state", "tickets-state", "claim-message", "resale-message", "event-state", "o-limit", "q-limit", "choose-message", "live")) {
             assertThat(html).as(id).containsPattern("id=\"" + id + "\"[^>]*role=\"status\"");
         }
         assertThat(html).contains("role=\"timer\"");
