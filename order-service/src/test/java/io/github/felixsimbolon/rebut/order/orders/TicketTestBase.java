@@ -44,6 +44,8 @@ abstract class TicketTestBase extends KafkaTestBase {
         assertThat(postAs(buyer, "/orders/" + order + "/pay", "{\"paymentMethod\":\"tok_ok\"}"))
                 .hasStatus(HttpStatus.ACCEPTED);
         publish(new PaymentSucceeded(UUID.randomUUID(), order));
+        // The two events are on different topics, and a HoldConfirmed that overtakes the payment is ignored.
+        awaitStatus(order, OrderStatus.CONFIRMING);
         publish(new HoldConfirmed(UUID.randomUUID(), order));
         awaitStatus(order, OrderStatus.CONFIRMED);
         return order;

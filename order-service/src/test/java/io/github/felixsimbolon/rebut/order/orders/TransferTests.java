@@ -34,10 +34,14 @@ class TransferTests extends TicketTestBase {
         UUID order = confirmedOrder("alice");
         UUID repeat = UUID.randomUUID();
 
+        UUID last = UUID.randomUUID();
+
         publish(new HoldConfirmed(repeat, order));
         publish(new HoldConfirmed(repeat, order));
+        publish(new HoldConfirmed(last, order));
+        // Same topic and key, so the repeats have been read once the last one has.
         await().atMost(Duration.ofSeconds(30)).until(() -> jdbc.sql("SELECT count(*) FROM inbox WHERE message_id = :id")
-                .param("id", repeat).query(Long.class).single() == 1);
+                .param("id", last).query(Long.class).single() == 1);
 
         assertThat(count("ticket")).isEqualTo(2);
     }
