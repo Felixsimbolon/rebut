@@ -89,6 +89,11 @@ payment:
     second-delay: 5s
     later-delay: 30s
     give-up-after: 1h
+  payout:
+    first-delay: 1s
+    second-delay: 5s
+    later-delay: 30s
+    give-up-after: 1h
   safety-net:
     enabled: true
     interval: 10s

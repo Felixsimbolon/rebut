@@ -30,15 +30,17 @@ public class SafetyNet {
 
     private final TransactionTemplate tx;
     private final Payments payments;
+    private final Payouts payouts;
     private final Outcomes outcomes;
     private final JobQueues jobs;
     private final Clock clock;
     private final PaymentProperties.SafetyNet settings;
 
-    SafetyNet(TransactionTemplate tx, Payments payments, Outcomes outcomes, JobQueues jobs, Clock clock,
-            PaymentProperties properties) {
+    SafetyNet(TransactionTemplate tx, Payments payments, Payouts payouts, Outcomes outcomes, JobQueues jobs,
+            Clock clock, PaymentProperties properties) {
         this.tx = tx;
         this.payments = payments;
+        this.payouts = payouts;
         this.outcomes = outcomes;
         this.jobs = jobs;
         this.clock = clock;
@@ -48,6 +50,7 @@ public class SafetyNet {
     public void run() {
         recoverStuckCharges();
         republishLostJobs();
+        republishLostPayouts();
     }
 
     /**
@@ -85,6 +88,21 @@ public class SafetyNet {
         for (LostJob job : lost) {
             log.warn("The job for order {} ({}) never ran, scheduling it again", job.orderId(), job.status());
             jobs.schedule(kind(job), job.orderId(), RESCUE_ATTEMPT);
+        }
+    }
+
+    /** A payout whose first call or retry never happened, because the service stopped in between. */
+    void republishLostPayouts() {
+        Instant now = clock.instant();
+        Instant cutoff = now.minus(settings.jobLostAfter());
+        List<UUID> lost = tx.execute(status -> {
+            List<UUID> due = payouts.lockLostJobs(cutoff, settings.batchSize());
+            due.forEach(id -> payouts.setNextAttempt(id, now.plus(jobs.delay(JobKind.PAYOUT, RESCUE_ATTEMPT))));
+            return due;
+        });
+        for (UUID purchaseId : lost) {
+            log.warn("The payout job of resale {} never ran, scheduling it again", purchaseId);
+            jobs.schedule(JobKind.PAYOUT, purchaseId, RESCUE_ATTEMPT);
         }
     }
 

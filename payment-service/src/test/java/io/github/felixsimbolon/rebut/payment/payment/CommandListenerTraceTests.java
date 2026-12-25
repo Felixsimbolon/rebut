@@ -25,7 +25,8 @@ class CommandListenerTraceTests {
     private final JsonMapper json = JsonMapper.builder().build();
     private final ChargeService charges = mock(ChargeService.class);
     private final RefundService refunds = mock(RefundService.class);
-    private final PaymentCommandListener listener = new PaymentCommandListener(json, charges, refunds, tracing.traces);
+    private final PaymentCommandListener listener = new PaymentCommandListener(json, charges, refunds,
+            mock(PayoutService.class), tracing.traces);
     private final AtomicReference<String> traceparentSeen = new AtomicReference<>();
 
     @Test

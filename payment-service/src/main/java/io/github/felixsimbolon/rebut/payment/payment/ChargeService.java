@@ -76,12 +76,12 @@ public class ChargeService {
         String failureReason = tooLate ? Reason.TOO_LATE.name() : null;
         // A second command for the same order, even with a new message id, must not charge again.
         if (!payments.create(command.orderId(), command.amount(), command.paymentMethod(), command.holdExpiresAt(),
-                status, failureReason, now)) {
+                status, failureReason, command.purpose(), now)) {
             log.info("Order {} already has a payment, ignoring the repeated charge command", command.orderId());
             return null;
         }
         if (tooLate) {
-            outcomes.tooLate(command.orderId());
+            outcomes.tooLate(command.orderId(), command.purpose());
             return null;
         }
         return new Charge(command.orderId(), command.amount(), command.paymentMethod(), command.holdExpiresAt());

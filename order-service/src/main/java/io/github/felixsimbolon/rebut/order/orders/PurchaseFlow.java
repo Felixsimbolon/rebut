@@ -30,6 +30,7 @@ import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentFaile
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentRefunded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentSucceeded;
 import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PaymentUnknown;
+import io.github.felixsimbolon.rebut.contracts.payment.PaymentEvent.PayoutCompleted;
 import io.github.felixsimbolon.rebut.messaging.Outbox;
 import io.github.felixsimbolon.rebut.order.tickets.Tickets;
 import java.util.UUID;
@@ -89,6 +90,8 @@ class PurchaseFlow {
                         && send(Topics.INVENTORY_COMMANDS, InventoryCommand.class, new ReleaseHold(UUID.randomUUID(), id));
             };
             case PaymentRefunded _ -> orders.transition(id, REFUNDED, REFUND_PENDING);
+            // Only a resale pays anyone out, and resale events go to ResaleFlow.
+            case PayoutCompleted _ -> false;
         };
         logIfIgnored(event, applied);
     }

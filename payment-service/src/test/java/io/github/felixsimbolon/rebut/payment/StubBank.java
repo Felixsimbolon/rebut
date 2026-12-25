@@ -38,6 +38,10 @@ public final class StubBank implements AutoCloseable {
     private record Stored(String status, long amount) {
     }
 
+    /** A payout the bank has made. */
+    public record Payout(long amount, String payee) {
+    }
+
     private final JsonMapper json = JsonMapper.builder().build();
     private final HttpServer server;
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -46,10 +50,15 @@ public final class StubBank implements AutoCloseable {
     private final Map<String, AtomicInteger> lookups = new ConcurrentHashMap<>();
     private final Map<String, AtomicInteger> refundPosts = new ConcurrentHashMap<>();
     private final AtomicInteger allChargePosts = new AtomicInteger();
+    private final Map<String, Payout> payouts = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> payoutPosts = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> payoutsMade = new ConcurrentHashMap<>();
 
     private volatile Behaviour behaviour = Behaviour.NORMAL;
     private volatile boolean refundsDown;
     private volatile boolean lookupsDown;
+    private volatile boolean payoutsDown;
+    private volatile boolean payoutReplyLost;
     private volatile Duration slowDelay = Duration.ofMillis(1500);
     private final Duration hang = Duration.ofSeconds(4);
 
@@ -61,6 +70,7 @@ public final class StubBank implements AutoCloseable {
         }
         server.setExecutor(executor);
         server.createContext("/charges", this::handle);
+        server.createContext("/payouts", this::handlePayout);
         server.start();
     }
 
@@ -78,6 +88,34 @@ public final class StubBank implements AutoCloseable {
         lookups.clear();
         refundPosts.clear();
         allChargePosts.set(0);
+        payoutsDown = false;
+        payoutReplyLost = false;
+        payouts.clear();
+        payoutPosts.clear();
+        payoutsMade.clear();
+    }
+
+    /** Every payout call, lookups included, answers 503. */
+    public void payoutsDown(boolean down) {
+        this.payoutsDown = down;
+    }
+
+    /** The bank pays but its answer to the payout never arrives, so only a lookup can tell. */
+    public void losePayoutReply(boolean lose) {
+        this.payoutReplyLost = lose;
+    }
+
+    public Optional<Payout> payout(UUID purchaseId) {
+        return Optional.ofNullable(payouts.get(purchaseId.toString()));
+    }
+
+    public int payoutRequests(UUID purchaseId) {
+        return count(payoutPosts, purchaseId);
+    }
+
+    /** How many times money left for this key: more than 1 would mean the seller was paid twice. */
+    public int payoutsMade(UUID purchaseId) {
+        return count(payoutsMade, purchaseId);
     }
 
     public void behave(Behaviour behaviour) {
@@ -131,6 +169,35 @@ public final class StubBank implements AutoCloseable {
                 lookup(exchange, path[2]);
             } else if (path.length == 4 && path[3].equals("refund") && method.equals("POST")) {
                 refund(exchange, path[2]);
+            } else {
+                reply(exchange, 404, "{}");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void handlePayout(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String[] path = exchange.getRequestURI().getPath().split("/");
+            if (payoutsDown) {
+                reply(exchange, 503, "{}");
+            } else if (path.length == 2 && exchange.getRequestMethod().equals("POST")) {
+                JsonNode request = json.readTree(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+                String key = request.get("idempotencyKey").asString();
+                count(payoutPosts, key).incrementAndGet();
+                Payout payout = new Payout(request.get("amount").asLong(), request.get("payee").asString());
+                boolean first = payouts.putIfAbsent(key, payout) == null;
+                if (first) {
+                    count(payoutsMade, key).incrementAndGet();
+                }
+                if (payoutReplyLost) {
+                    hangThenTimeOut(exchange);
+                } else {
+                    reply(exchange, first ? 201 : 200, "{\"status\":\"PAID\"}");
+                }
+            } else if (path.length == 3 && exchange.getRequestMethod().equals("GET")) {
+                reply(exchange, payouts.containsKey(path[2]) ? 200 : 404, "{\"status\":\"PAID\"}");
             } else {
                 reply(exchange, 404, "{}");
             }

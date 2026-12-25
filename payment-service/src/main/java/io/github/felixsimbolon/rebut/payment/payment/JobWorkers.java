@@ -25,12 +25,15 @@ class JobWorkers {
     private final ChargeService charges;
     private final RecheckService rechecks;
     private final RefundService refunds;
+    private final PayoutService payouts;
 
-    JobWorkers(JsonMapper json, ChargeService charges, RecheckService rechecks, RefundService refunds) {
+    JobWorkers(JsonMapper json, ChargeService charges, RecheckService rechecks, RefundService refunds,
+            PayoutService payouts) {
         this.json = json;
         this.charges = charges;
         this.rechecks = rechecks;
         this.refunds = refunds;
+        this.payouts = payouts;
     }
 
     @RabbitListener(queues = Queues.CHARGE)
@@ -46,6 +49,11 @@ class JobWorkers {
     @RabbitListener(queues = Queues.REFUND)
     void refund(String body) {
         handle(body, refunds::retry);
+    }
+
+    @RabbitListener(queues = Queues.PAYOUT)
+    void payout(String body) {
+        handle(body, payouts::retry);
     }
 
     private void handle(String body, BiFunction<UUID, Integer, JobResult> work) {

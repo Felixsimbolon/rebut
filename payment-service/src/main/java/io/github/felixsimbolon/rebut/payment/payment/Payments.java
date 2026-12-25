@@ -1,5 +1,6 @@
 package io.github.felixsimbolon.rebut.payment.payment;
 
+import io.github.felixsimbolon.rebut.contracts.payment.Purpose;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
@@ -12,6 +13,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Repository;
 
 /**
+ * The payments table, one row per order or per resale purchase (the order_id column holds either id).
  * Every change of status names the status it expects to leave, and reports whether it did.
  * Two things racing for the same payment cannot both win, and the loser skips its outbox message.
  * Callers run these inside their own transaction.
@@ -21,7 +23,7 @@ public class Payments {
 
     private static final String COLUMNS = """
             order_id, amount, payment_method, hold_expires_at, status, failure_reason,
-            first_unknown_at, refund_started_at, next_attempt_at, updated_at
+            first_unknown_at, refund_started_at, next_attempt_at, updated_at, purpose
             """;
 
     private final JdbcClient jdbc;
@@ -39,11 +41,11 @@ public class Payments {
 
     /** False if the order already has a payment: one payment per order, whatever messages arrive. */
     boolean create(UUID orderId, long amount, String paymentMethod, Instant holdExpiresAt, PaymentStatus status,
-            String failureReason, Instant now) {
+            String failureReason, Purpose purpose, Instant now) {
         return jdbc.sql("""
                         INSERT INTO payments (order_id, amount, payment_method, hold_expires_at, status, failure_reason,
-                                              created_at, updated_at)
-                        VALUES (:orderId, :amount, :method, :holdExpiresAt, :status, :failureReason, :now, :now)
+                                              purpose, created_at, updated_at)
+                        VALUES (:orderId, :amount, :method, :holdExpiresAt, :status, :failureReason, :purpose, :now, :now)
                         ON CONFLICT (order_id) DO NOTHING
                         """)
                 .param("orderId", orderId)
@@ -52,34 +54,39 @@ public class Payments {
                 .param("holdExpiresAt", utc(holdExpiresAt))
                 .param("status", status.name())
                 .param("failureReason", failureReason)
+                .param("purpose", purpose.name())
                 .param("now", utc(now))
                 .update() == 1;
     }
 
-    /** Moves to a final status for a charge. No job is due any more. */
-    boolean settle(UUID orderId, PaymentStatus from, PaymentStatus to, String failureReason, Instant now) {
+    /** Moves to a final status for a charge. No job is due any more. Empty if the payment was not in {@code from}. */
+    Optional<Purpose> settle(UUID orderId, PaymentStatus from, PaymentStatus to, String failureReason, Instant now) {
         return jdbc.sql("""
                         UPDATE payments SET status = :to, failure_reason = :failureReason, next_attempt_at = NULL, updated_at = :now
                         WHERE order_id = :orderId AND status = :from
+                        RETURNING purpose
                         """)
                 .param("orderId", orderId)
                 .param("from", from.name())
                 .param("to", to.name())
                 .param("failureReason", failureReason)
                 .param("now", utc(now))
-                .update() == 1;
+                .query(Purpose.class)
+                .optional();
     }
 
     /** CHARGING to UNKNOWN. The first re-check is due at nextAttemptAt. */
-    boolean markUnknown(UUID orderId, Instant now, Instant nextAttemptAt) {
+    Optional<Purpose> markUnknown(UUID orderId, Instant now, Instant nextAttemptAt) {
         return jdbc.sql("""
                         UPDATE payments SET status = 'UNKNOWN', first_unknown_at = :now, next_attempt_at = :next, updated_at = :now
                         WHERE order_id = :orderId AND status = 'CHARGING'
+                        RETURNING purpose
                         """)
                 .param("orderId", orderId)
                 .param("now", utc(now))
                 .param("next", utc(nextAttemptAt))
-                .update() == 1;
+                .query(Purpose.class)
+                .optional();
     }
 
     /** CHARGING to CHARGE_DEFERRED, after the circuit breaker refused the charge. The retry is due at nextAttemptAt. */
@@ -169,7 +176,8 @@ public class Payments {
                 instant(rs, "first_unknown_at"),
                 instant(rs, "refund_started_at"),
                 instant(rs, "next_attempt_at"),
-                instant(rs, "updated_at"));
+                instant(rs, "updated_at"),
+                Purpose.valueOf(rs.getString("purpose")));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
