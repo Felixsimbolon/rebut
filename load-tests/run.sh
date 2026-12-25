@@ -27,7 +27,8 @@
 #                  arrive earlier wait in the lobby and are drawn in random order. The queue wait then includes it.
 #   ADAPTIVE       1, with WAITING_ROOM=1, lets the gateway move the rate between MIN_RATE and MAX_RATE to keep the p95
 #                  of Order's answers under TARGET_P95 (a duration such as 500ms); those left out take its defaults
-#   PUSH           1 makes buyers hold the order stream (Server-Sent Events) instead of polling (the default).
+#   PUSH           1 makes buyers hold event streams (Server-Sent Events), the queue's and then the order's, instead
+#                  of polling (the default).
 #                  The gateway holds 2000 streams at once (gateway.stream.max-open); buyers above that poll and are
 #                  counted as failed requests.
 #   STATS_OUT      a directory to copy Gatling's report (index.html with the statistics table, and

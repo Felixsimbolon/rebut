@@ -77,8 +77,9 @@ import java.util.stream.Stream;
  * for the best available. A buyer who loses a seat ends as FAILED.
  *
  * <p>
- * With -Dpush=true a buyer holds the order stream (GET /orders/{id}/stream) instead of reading the order every second.
- * The default is polling. A buyer whose stream is refused (503 at the gateway's limit) counts it as failed and polls.
+ * With -Dpush=true a buyer holds the gateway's event streams instead of polling: the queue stream while in the queue,
+ * then the order stream. The default is polling. A buyer whose stream is refused (503 at the gateway's limit) counts it
+ * as failed and polls.
  */
 public class TicketRushSimulation extends Simulation {
 
@@ -112,8 +113,9 @@ public class TicketRushSimulation extends Simulation {
     private static final int MAX_QUEUE_POLLS = 600;
     /** How often a buyer holding a stream looks at what has arrived on it; this sends nothing. */
     private static final Duration STREAM_LOOK = Duration.ofMillis(200);
-    /** The status in an order stream message, which Gatling hands over as the JSON of the whole event. */
+    /** The status in a stream message, which Gatling hands over as the JSON of the whole event. */
     private static final Pattern STREAM_STATUS = Pattern.compile("\"status\":\"([A-Z_]+)\"");
+    private static final Pattern STREAM_TOKEN = Pattern.compile("\"admissionToken\":\"([^\"]+)\"");
 
     private static final Set<String> IN_QUEUE = Set.of("LOBBY", "WAITING");
     private static final Set<String> WAITING_FOR_TICKETS = Set.of("PENDING");
@@ -298,6 +300,45 @@ public class TicketRushSimulation extends Simulation {
                             .check(status().is(202), jsonPath("$.status").saveAs("status")))
                             .exec(waitWhile(WAITING_FOR_PAYMENT))));
 
+    private final SseMessageCheck firstPlace = sse.checkMessage("first place")
+            .check(jsonPath("$.data.status").saveAs("queue"),
+                    jsonPath("$.data.admissionToken").optional().saveAs("token"));
+
+    private static Session latestPlace(List<SseInboundMessage> messages, Session session) {
+        for (SseInboundMessage message : messages) {
+            Matcher status = STREAM_STATUS.matcher(message.message());
+            if (status.find()) {
+                session = session.set("queue", status.group(1));
+            }
+            Matcher token = STREAM_TOKEN.matcher(message.message());
+            if (token.find()) {
+                session = session.set("token", token.group(1));
+            }
+        }
+        return session;
+    }
+
+    /**
+     * With push, waits in the queue on the stream. What is left to wait after it, if anything, is polled. Gatling keeps
+     * an open stream in the session under its sseName, so that name differs from the "queue" the status is saved as.
+     */
+    private final ChainBuilder waitOnQueueStream = doIf(session -> PUSH && IN_QUEUE.contains(session.getString("queue")))
+            .then(exec(sse("queue stream").sseName("queueEvents")
+                    .get("/events/" + TARGET.eventId() + "/queue/me/stream")
+                    .header("Authorization", "#{auth}")
+                    .header("Accept", "text/event-stream")
+                    .await(30).on(firstPlace))
+                    // A refused stream is counted as failed; the buyer then polls.
+                    .exec(session -> session.set("queueStreaming", !session.isFailed()).markAsSucceeded())
+                    .doIf(session -> session.getBoolean("queueStreaming")).then(
+                            exec(session -> session.set("waitUntil",
+                                    System.currentTimeMillis() + POLL.toMillis() * MAX_QUEUE_POLLS))
+                                    .exec(asLongAs(session -> IN_QUEUE.contains(session.getString("queue"))
+                                            && System.currentTimeMillis() < session.getLong("waitUntil"))
+                                            .on(pause(STREAM_LOOK).exec(sse.processUnmatchedMessages("queueEvents",
+                                                    TicketRushSimulation::latestPlace))))
+                                    .exec(sse("queue stream close").sseName("queueEvents").close())));
+
     private final ChainBuilder joinAndWait = group("queue wait").on(
             exec(session -> session.set("queuePolls", 0))
                     .exec(stamp("joinSentMs"))
@@ -311,6 +352,7 @@ public class TicketRushSimulation extends Simulation {
                     .exitHereIfFailed()
                     .exec(stamp("joinDoneMs"))
                     .exec(noteFrom("positionAtJoin", "position"))
+                    .exec(waitOnQueueStream)
                     .exec(asLongAs(session -> IN_QUEUE.contains(session.getString("queue"))
                             && session.getInt("queuePolls") < MAX_QUEUE_POLLS)
                             .on(pause(session -> Duration.ofSeconds(Math.max(1, session.getInt("pollAfter"))))
@@ -392,7 +434,8 @@ public class TicketRushSimulation extends Simulation {
         }
         if (WAITING_ROOM) {
             assertions.add(details(all, "queue wait", "join queue").failedRequests().percent().lt(1.0));
-            assertions.add(details(all, "queue wait", "queue status").failedRequests().percent().lt(1.0));
+            assertions.add(details(all, "queue wait", PUSH ? "queue stream" : "queue status")
+                    .failedRequests().percent().lt(1.0));
             assertions.add(details("bot place order").successfulRequests().count().is(0L));
         }
         return assertions;
