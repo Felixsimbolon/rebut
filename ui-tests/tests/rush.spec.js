@@ -9,9 +9,11 @@ test("a rush runs and Buy it yourself reaches CONFIRMED", async ({ page }) => {
   // A real stack may still be running an earlier rush, and Start rush is off until it ends.
   if (stack && (await page.getByRole("button", { name: "Stop rush" }).isEnabled())) await page.getByRole("button", { name: "Stop rush" }).click();
 
-  // A small rush: plenty of tickets left for the manual buy.
-  await page.getByRole("spinbutton", { name: /^Buyers/ }).fill("20");
-  await page.getByRole("spinbutton", { name: /^Tickets/ }).fill("40");
+  // A small rush: 10 buyers take at most 40 of the 200 tickets, and the smallest stand has 30, so the manual buy here
+  // and, in stack mode, the store tests that run after this one still find tickets. With 20 buyers and 40 tickets the
+  // store test ran into SOLD_OUT in CI.
+  await page.getByRole("spinbutton", { name: /^Buyers/ }).fill("10");
+  await page.getByRole("spinbutton", { name: /^Tickets/ }).fill("200");
   await page.getByRole("spinbutton", { name: /^Bots/ }).fill("0");
   await page.getByRole("checkbox", { name: "Waiting room" }).uncheck();
   await page.getByRole("button", { name: "Start rush" }).click();
