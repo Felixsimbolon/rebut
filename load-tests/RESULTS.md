@@ -956,6 +956,48 @@ The figures are those of `s1/analysis.txt`, except the last column, which is my 
 
 The VM was deleted afterwards; the deletion is not recorded in the saved files. Files: `load-tests/target/gcp-2026-11-29-1515/` (not committed, `target/`), with the same layout as the first VM's directory.
 
+## Final round on the laptop (2026-12-26)
+
+Seven runs of the features added after the earlier series: numbered seats, event streams instead of polling, and the adaptive waiting room. **None is a clean run**: every run swapped more than 1,000 pages. The promise check passed in all seven, numbered seats included. The numbers say more about the laptop that day than about the features.
+
+### Method
+
+- **Stack.** `docker compose -f docker-compose.yml -f docker-compose.load.yml`, images built from `427d5e1` (the services did not change after it), started from nothing: every rebut image and volume had been removed from Docker Desktop before this round, so the Gatling container's Maven cache was empty too. Healthy on the first `up --wait` after 934 s.
+- **Runs.** One 200:40 warm-up (not a result), then six at 700:140 with a 10 s ramp, one after the other on the same containers with 20 s between runs, by `load-tests/run.sh` with `STATS_OUT`. `room-poll` and `room-fixed` have the same settings, so the second is a repeat of the first.
+- **Host.** The laptop has 4 logical CPUs and about 10 GB of RAM, of which Docker Desktop's VM takes about 4.9 GB. Other programs were running: in a sample taken earlier that day, VS Code held about 4.4 GB, Chrome 1.5 GB, Claude 1.2 GB and Edge 0.8 GB, and on 2026-12-25 another project's ML jobs had also been running. The host's idle CPU and free RAM were sampled for 5 seconds just before each run.
+
+### The runs
+
+| Run | Settings | Requests (failed) | Place order p50 / p95 (ms) | Queue wait p50 / p95 (ms) | Orders: confirmed / sold out / other | Swapped pages | Gateway limit hits | Host idle, free RAM |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| warm-up | 200:40 | 2,502 (0) | 29,736 / 33,560 | | 5 / 184 / 11 | 3,795 | 0 | 25.5%, 0.9 GB |
+| general | | 1,927 (121, 6.28%) | 21,712 / 57,572 | | 50 / 590 / 16 | 3,260 | 74 | 23.1%, 1.09 GB |
+| reserved | `RESERVED=1` | 2,868 (0) | 645 / 1,521 | | 56 / 289 / 355 | 1,201 | 29 | 83.2%, 0.75 GB |
+| room-poll | `WAITING_ROOM=1 ADMIT_RATE=40` | 2,634 (0) | 1,161 / 2,270 | 863 / 2,226 | 53 / 328 / 5 | 2,144 | 80 | 62.5%, 0.74 GB |
+| room-push | the same and `PUSH=1` | 3,889 (124, 3.19%) | 23,487 / 34,154 | 28,764 / 58,166 | 52 / 206 / 7 | 4,249 | 697 | 52.6%, 0.61 GB |
+| room-fixed | as room-poll | 3,968 (1, 0.03%) | 1,926 / 5,196 | 1,565 / 4,511 | 53 / 362 / 6 | 3,017 | 274 | 15.6%, 1.22 GB |
+| room-adaptive | room-poll and `ADAPTIVE=1` | 2,973 (0) | 3,737 / 7,215 | 1,768 / 8,435 | 57 / 157 / 10 | 1,466 | 0 | 29%, 0.85 GB |
+
+"Other" orders are `PAYMENT_FAILED`, `EXPIRED` and `REFUNDED`, and in the reserved run 352 `FAILED` (348 `SEATS_TAKEN`, 4 `NO_ADJACENT_SEATS`), which is how a buyer who named seats someone else held is refused. In the general and room-push runs some buyers have no order at all, because their place order request failed. Gateway limit hits are the growth of `max` in the gateway container's `memory.events` (limit 512 MiB) during the run; Order, Inventory, Payment and Notification, the other services measured, did not hit theirs.
+
+### The promises
+
+The shared consistency check (`VerifyLoadRunTest`) passed after every run: the counters add up to the total with nothing left held, every order's hold and bank charge agree, every confirmed order has its tickets with one owner each, and the notifications sent match the outcomes (16 to 67 per run). For the reserved run it also checked the seats: no seat taken twice, every held or sold seat with its hold, and every hold with all its seats. No resale happens in a rush, so the fourth promise's check ran on no rows. No bot order was accepted (none of these runs had bots).
+
+### What this shows
+
+- **Run to run, the laptop moved the numbers more than the settings did.** room-poll and room-fixed are the same run, and their place order p50 differs by 765 ms; the general run's p50 was 21.7 s, against 0.65 s in the reserved run, which started 21 s after it ended, on the same containers.
+- **The push run failed where the two polling runs with the same room did not.** It had 124 failed requests, 25 of them event streams answered 503 and 13 timeouts after 60 s, and the gateway hit its memory limit 697 times, against 80 and 274 in room-poll and room-fixed. Whether streams cost the gateway that memory, or the host was starved during that run, these runs do not separate.
+- **Numbered seats held under a 700 buyer rush**, by the check above.
+
+### What this does not settle
+
+- Any comparison between the settings: one swapped run each, on a host shared with other work.
+- Why the gateway sits near its limit: after the series it used 497 of 512 MiB while idle and had hit the limit 1,161 times since it started.
+- Two of every service under load (`SCALE=1`) and the cloud run at scale were not run.
+
+Files: `load-tests/target/final-2026-12-26/` (not committed, `target/`): per run the Gatling report, `simulation.log`, `buyers.csv`, `report.txt`, the run's log and the host sample.
+
 ## Old 512 MB default: stepped runs
 
 Everything from here to "What limited it" was measured with Order at 512 MB, before commit `20bb965`.

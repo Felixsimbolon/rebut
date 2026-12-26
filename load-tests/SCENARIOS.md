@@ -91,8 +91,8 @@ load-tests/run-scenario.sh soak   -Drate=2 -DrampSeconds=10 -DsoakMinutes=1
 ```
 
 The spike is run as before: `load-tests/run.sh 700 140 10`. Unlike that script, `run-scenario.sh` does not check the three
-promises afterwards. With `RESERVED=1`, `run.sh` rushes numbered seats instead (the script says how); that variant has not
-been run.
+promises afterwards. With `RESERVED=1`, `run.sh` rushes numbered seats instead (the script says how); that variant ran once on
+2026-12-26, swapped, and kept the promises (see `RESULTS.md`, "Final round on the laptop").
 
 The runner exits non-zero when a threshold is crossed. Gatling's report (`index.html`) has the response-time
 percentiles, requests per second, errors and the response time over time chart.
