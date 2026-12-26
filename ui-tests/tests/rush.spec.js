@@ -4,6 +4,8 @@ const { stack, url } = require("./helpers");
 test("a rush runs and Buy it yourself reaches CONFIRMED", async ({ page }) => {
   // ?idle keeps the simulation from starting a rush by itself, so the test starts it through the form.
   await page.goto(url(stack ? "/rush.html" : "/rush.html?idle"));
+  // Stop rush is off until the first snapshot says whether a rush is running, so wait for that snapshot first.
+  await expect(page.locator("#run-line")).not.toHaveText("Reading the rush state.");
   // A real stack may still be running an earlier rush, and Start rush is off until it ends.
   if (stack && (await page.getByRole("button", { name: "Stop rush" }).isEnabled())) await page.getByRole("button", { name: "Stop rush" }).click();
 
